@@ -2,10 +2,15 @@
   // Same targets as ./start.sh. Terminal > Run Task…
   "version": "2.0.0",
   "tasks": [
+    { "label": "local pod: guided setup and start", "detail": "Checks this machine, logs in, copies files, starts. Answer in the terminal.", "type": "shell", "command": "./apps/comfy-app/local-pod.sh", "presentation": { "focus": true, "panel": "dedicated" }, "problemMatcher": [] },
+    { "label": "local pod: start", "detail": "After the guided setup. Ctrl+C stops it.", "type": "shell", "command": "./apps/comfy-app/run-docker.sh", "presentation": { "focus": true, "panel": "dedicated" }, "problemMatcher": [] },
+    { "label": "local pod: stop", "detail": "Stops the local pod container", "type": "shell", "command": "docker stop comfy-local", "presentation": { "focus": true, "panel": "dedicated" }, "problemMatcher": [] },
+    { "label": "local pod: check models", "detail": "Which of the volume's models are missing here", "type": "shell", "command": "./apps/comfy-app/check-models.sh", "presentation": { "focus": true, "panel": "dedicated" }, "problemMatcher": [] },
     { "label": "start: comfy (ComfyUI on this Mac)", "type": "shell", "command": "./start.sh comfy", "isBackground": true, "problemMatcher": [] },
     { "label": "start: pods (API + dashboard :8000)", "type": "shell", "command": "./start.sh pods", "isBackground": true, "problemMatcher": [] },
     { "label": "start: desktop (Electron app)", "type": "shell", "command": "./start.sh desktop", "isBackground": true, "problemMatcher": [] },
     { "label": "start: dashboard (Vite hot reload :5173)", "type": "shell", "command": "./start.sh dashboard", "isBackground": true, "problemMatcher": [] },
+    { "label": "stop everything", "type": "shell", "command": "./start.sh stop", "problemMatcher": [] },
     { "label": "pod: list", "type": "shell", "command": "./start.sh pod list", "problemMatcher": [] },
     { "label": "test (merge gate)", "type": "shell", "command": "./start.sh test", "group": { "kind": "test", "isDefault": true }, "problemMatcher": [] }
   ]

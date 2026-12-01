@@ -17,6 +17,8 @@ Hi Binc, to run a local copy of our RunPod pod:
   git clone git@github.com:bluecollardev/comfy-workflow.git
   cd comfy-workflow/apps/comfy-app
   ./local-pod.sh
+Or in VS Code: open the comfy-workflow folder, then Terminal > Run Task >
+"local pod: guided setup and start".
 Have a GitHub token with read:packages ready, and the storage keys I'll send
 separately. We haven't run this on a Linux GPU box yet, so send me any errors.
 
