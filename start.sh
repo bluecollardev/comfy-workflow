@@ -135,6 +135,9 @@ case "${1:-help}" in
     # boot the app headless, call the core from the page, print what loaded, quit
     shift; load_env; ensure_app; ensure_ui; cd "$APP"
     RUNPOD_MANAGER_SMOKE=1 exec npx electron . ;;
+  pod-snapshot)
+    # write apps/comfy-app/pod.env and models-volume.tsv (what a pod is; read-only); run-docker.sh reproduces it
+    shift; load_env; ensure_app; cd "$APP"; exec npm run --silent pod:snapshot -- "$@" ;;
   comfy-image)
     # build the ComfyUI server image (apps/comfy-app/build.sh): --remote --wait on GitHub Actions, --push <ref> from here
     shift; cd apps/comfy-app; exec ./build.sh "$@" ;;

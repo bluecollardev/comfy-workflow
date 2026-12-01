@@ -99,6 +99,115 @@ home directory, which is why `setup.sh` rebuilds it.
 
 ## Run it in Docker (RunPod, Linux, Windows)
 
+### A local copy of the pod: `run-docker.sh`
+
+Runs what a RunPod pod runs, on your machine: the **same image** (pinned by
+digest), the **same environment**, and the volume's folders mounted where the pod
+has them (`/workspace/comfy-shared`, `project`, `plates`). All of it is read from
+`pod.env`. It is written for a Linux box with an NVIDIA card; on a Mac it runs on
+the CPU, which starts ComfyUI and loads the nodes but cannot render. What it
+cannot copy is the card itself: a pod's GPU, VRAM and RAM may differ from yours.
+
+**The scripts** (in `apps/comfy-app/` unless noted)
+
+| Script | What it does | Who runs it |
+|---|---|---|
+| `local-pod.sh` | **Start here:** asks step by step, then runs the two below. | The user. |
+| `pull-volume.sh` | Copies graphs, rounds, input and models from the volume. | The user, before the first start and after changes. |
+| `run-docker.sh` | Starts the local copy of the pod. | The user. |
+| `check-models.sh` | Lists missing models (`run-docker.sh` calls it). | The user, if wanted. |
+| `./start.sh pod-snapshot` (repo root) | Regenerates `pod.env` and the model list. | The repo owner. |
+
+**You need, once**
+
+- Docker, running (`docker info` works without `sudo`).
+- The NVIDIA driver and NVIDIA Container Toolkit
+  (`docker run --rm --gpus all ubuntu nvidia-smi` lists the card).
+- `git` and `rclone`.
+- A GitHub login with access to this repository, `bluecollardev/comfy-node-packs`
+  and the image package: `docker login ghcr.io` with a `read:packages` token.
+- RunPod S3 keys, to copy the volume's files.
+- Disk: tens of GB for the image, plus the models (about 400 GB for all of them).
+
+**Set it up**
+
+```bash
+git clone git@github.com:bluecollardev/comfy-workflow.git
+cd comfy-workflow/apps/comfy-app
+
+export RUNPOD_S3_ACCESS_KEY=... RUNPOD_S3_SECRET_KEY=...
+./pull-volume.sh graphs rounds input --dry-run   # what would be copied
+./pull-volume.sh graphs rounds input
+./pull-volume.sh models                          # large; stop and rerun whenever
+
+./run-docker.sh
+```
+
+Open http://127.0.0.1:8188 (8189 without a GPU). Ctrl+C or
+`docker stop comfy-local` stops it.
+
+`pull-volume.sh` only copies down. It writes nothing on the volume, deletes
+nothing, and never overwrites a file you already have, so a graph you edited
+stays yours (delete your copy to get the volume's again).
+
+**Settings** (environment variables, all optional)
+
+| Variable | Default | What it is |
+|---|---|---|
+| `COMFY_SHARED` | `~/ComfyUI-Shared` | The pod's `/workspace/comfy-shared`: `input/`, `output/`, `models/`, `workflows/`, `temp/rounds/`. |
+| `PROJECT_ROOT` | not mounted | The project tree. Graphs reach it by the paths they already name. Mounted writable. |
+| `PLATES_ROOT` | not mounted | The served plates, read-only. |
+| `COMFY_PORT` | `8188`, or `8189` without a GPU | The port on your machine. |
+| `COMFY_IMAGE` | the pod's, from `pod.env` | Another image; then it is not an exact copy. |
+
+**Models.** `run-docker.sh` says at each start which of the volume's models
+(`models-volume.tsv`) your folder lacks, then starts anyway.
+
+**Keeping it the same as the pods.** `pod.env` and `models-volume.tsv` are
+generated with `./start.sh pod-snapshot` by whoever has the app, and committed.
+Then on your side: `git pull`, `./pull-volume.sh ...`, `./run-docker.sh`.
+
+**If it does not start**
+
+| Message | What to do |
+|---|---|
+| `could not pull it` | `docker login ghcr.io`, and check you can read the package. |
+| `the submodule could not be fetched` | No access to `comfy-node-packs`, or SSH is not set up. |
+| `could not select device driver ... gpu` | The NVIDIA Container Toolkit is missing, or Docker was not restarted. |
+| `port is already allocated` | Set `COMFY_PORT`. |
+| `container name "/comfy-local" is already in use` | `docker stop comfy-local`. |
+
+On Linux the files the container writes are owned by `root`. It listens on this
+machine only.
+
+### Maintaining the local copy (repo owner)
+
+**When the pods change** (new image, settings, volume or models):
+
+```bash
+./start.sh pod-snapshot            # from the repo root; needs the app's RunPod S3 keys
+git diff apps/comfy-app/pod.env apps/comfy-app/models-volume.tsv
+```
+
+It rewrites `pod.env` from the app's Default Configuration and
+`models-volume.tsv` from the volume. No pod is started and no key is written.
+Read the diff, then commit both through a feature branch into `develop`. A pod
+created earlier may still run an older image than `pod.env` pins.
+
+**Before someone else uses it**
+
+1. Merge the scripts into the branch they will clone, or tell them the branch.
+2. Give them read access to this repository, to `comfy-node-packs`, and to the
+   `comfy-app` package on `ghcr.io` (package access is set separately).
+3. Give them RunPod S3 keys for `pull-volume.sh`: make a key just for them, so
+   it can be revoked. The script only copies down, but treat the key as able to
+   change the volumes.
+
+**The package script** behind the command is `npm run pod:snapshot` in
+`apps/runpod-dashboard` (`scripts/pod-snapshot.mjs`).
+
+### Building and running by hand
+
 ```bash
 cd apps/comfy-app
 ./build.sh                         # comfy-app:v26: ComfyUI at the pin, torch 2.12.1 CUDA 12.6, BincStereo + ShotPipe v26 from shared/nodes
