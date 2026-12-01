@@ -8,6 +8,19 @@ The message to send, and what to do before sending it. Details: [`README.md`](RE
 2. Binc can read `comfy-workflow`, `comfy-node-packs` and the `comfy-app` package on `ghcr.io` (package access is set separately).
 3. A RunPod S3 key made for Binc, sent privately and never written here.
 
+## The short way
+
+`./local-pod.sh` walks through the steps below, asking as it goes, so the message can be:
+
+```text
+Hi Binc, to run a local copy of our RunPod pod:
+  git clone git@github.com:bluecollardev/comfy-workflow.git
+  cd comfy-workflow/apps/comfy-app
+  ./local-pod.sh
+Have a GitHub token with read:packages ready, and the storage keys I'll send
+separately. We haven't run this on a Linux GPU box yet, so send me any errors.
+```
+
 ## The message
 
 ```text

@@ -112,6 +112,7 @@ cannot copy is the card itself: a pod's GPU, VRAM and RAM may differ from yours.
 
 | Script | What it does | Who runs it |
 |---|---|---|
+| `local-pod.sh` | **Start here:** asks step by step, then runs the two below. | The user. |
 | `pull-volume.sh` | Copies graphs, rounds, input and models from the volume. | The user, before the first start and after changes. |
 | `run-docker.sh` | Starts the local copy of the pod. | The user. |
 | `check-models.sh` | Lists missing models (`run-docker.sh` calls it). | The user, if wanted. |
