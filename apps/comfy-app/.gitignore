@@ -10,3 +10,4 @@ archive/
 custom_nodes/*/test-input/
 __pycache__/
 .DS_Store
+local-pod.paths

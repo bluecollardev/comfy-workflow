@@ -7,6 +7,10 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SNAP="$HERE/pod.env"
+SAVED="$HERE/local-pod.paths"   # the folders chosen last time (this machine only, ignored by git; no keys)
+saved() { sed -n "s/^$1=//p" "$SAVED" 2>/dev/null | head -n 1 || true; }
+# the host path the pod's graphs name for a mount (COMFY_LINKS in pod.env), when this machine has it
+usual() { local d; d="$(sed -n 's/^ENV COMFY_LINKS=//p' "$SNAP" | tr ';' '\n' | sed -n "s|=$1\$||p" | head -n 1)"; [ -n "$d" ] && [ -d "$d" ] && printf '%s' "$d" || true; }
 
 say() { printf '\n== %s\n' "$1"; }
 ask() { local a; read -r -p "$1 " a || { echo >&2; echo "no input: stopping" >&2; exit 1; }; printf '%s' "$a"; }
@@ -41,7 +45,8 @@ else
 fi
 
 say "3/4 Files from the volume"
-SHARED="$(path_of "Folder for ComfyUI-Shared [${COMFY_SHARED:-$HOME/ComfyUI-Shared}]:" "${COMFY_SHARED:-$HOME/ComfyUI-Shared}")"
+def="${COMFY_SHARED:-$(saved COMFY_SHARED)}"; def="${def:-$(usual /workspace/comfy-shared)}"; def="${def:-$HOME/ComfyUI-Shared}"
+SHARED="$(path_of "Folder for ComfyUI-Shared [$def]:" "$def")"
 export COMFY_SHARED="$SHARED"
 if command -v rclone >/dev/null && yes_no "Copy files from the volume now?" y; then
   parts=()
@@ -66,12 +71,18 @@ else
 fi
 
 say "4/4 Start"
-project="$(path_of "Project tree (CANALV2) folder, writable by graphs [${PROJECT_ROOT:-none}]:" "${PROJECT_ROOT:-}")"
-plates="$(path_of "Plates folder, read-only [${PLATES_ROOT:-none}]:" "${PLATES_ROOT:-}")"
+# Found for you: last time's answer, else the folder the pod's graphs name. Enter keeps it; "none" mounts nothing.
+project="${PROJECT_ROOT:-$(saved PROJECT_ROOT)}"; project="${project:-$(usual /workspace/project)}"
+plates="${PLATES_ROOT:-$(saved PLATES_ROOT)}"; plates="${plates:-$(usual /workspace/plates)}"
+project="$(path_of "Project tree (CANALV2), writable by graphs [${project:-none}]:" "$project")"
+plates="$(path_of "Plates, read-only [${plates:-none}]:" "$plates")"
+[ "$project" != none ] || project=""
+[ "$plates" != none ] || plates=""
 for d in "$project" "$plates"; do [ -z "$d" ] || [ -d "$d" ] || { echo "no such folder: $d" >&2; exit 1; }; done
 export PROJECT_ROOT="$project" PLATES_ROOT="$plates"
+printf 'COMFY_SHARED=%s\nPROJECT_ROOT=%s\nPLATES_ROOT=%s\n' "$SHARED" "${project:-none}" "${plates:-none}" > "$SAVED"
 if yes_no "Start ComfyUI now? (Ctrl+C stops it)" y; then
   unset RUNPOD_S3_ACCESS_KEY RUNPOD_S3_SECRET_KEY   # the server does not need them
   exec "$HERE/run-docker.sh"
 fi
-echo "to start it later: cd $HERE && COMFY_SHARED=\"$SHARED\"${project:+ PROJECT_ROOT=\"$project\"}${plates:+ PLATES_ROOT=\"$plates\"} ./run-docker.sh"
+echo "to start it later: $HERE/run-docker.sh (it remembers these folders)"

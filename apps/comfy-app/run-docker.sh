@@ -34,6 +34,11 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   docker pull --platform linux/amd64 "$IMAGE" || { echo "could not pull it: run 'docker login ghcr.io' with a token that has read:packages and access to the package.
 To run a locally built image instead (not an exact copy): ./build.sh && COMFY_IMAGE=comfy-app:contract-v27 ./run-docker.sh" >&2; exit 1; }
 fi
+# Folders chosen in ./local-pod.sh are used when the environment does not name others.
+saved() { sed -n "s/^$1=//p" "$HERE/local-pod.paths" 2>/dev/null | head -n 1 || true; }
+COMFY_SHARED="${COMFY_SHARED:-$(saved COMFY_SHARED)}"
+PROJECT_ROOT="${PROJECT_ROOT-$(saved PROJECT_ROOT)}"; [ "$PROJECT_ROOT" != none ] || PROJECT_ROOT=""
+PLATES_ROOT="${PLATES_ROOT-$(saved PLATES_ROOT)}"; [ "$PLATES_ROOT" != none ] || PLATES_ROOT=""
 SHARED="${COMFY_SHARED:-$HOME/ComfyUI-Shared}"
 case "$SHARED/" in */projects/desktop/*) echo "COMFY_SHARED cannot be under projects/desktop/: the container writes into it" >&2; exit 1 ;; esac
 mkdir -p "$SHARED"
