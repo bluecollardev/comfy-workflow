@@ -108,6 +108,15 @@ has them (`/workspace/comfy-shared`, `project`, `plates`). All of it is read fro
 the CPU, which starts ComfyUI and loads the nodes but cannot render. What it
 cannot copy is the card itself: a pod's GPU, VRAM and RAM may differ from yours.
 
+**The scripts** (in `apps/comfy-app/` unless noted)
+
+| Script | What it does | Who runs it |
+|---|---|---|
+| `pull-volume.sh` | Copies graphs, rounds, input and models from the volume. | The user, before the first start and after changes. |
+| `run-docker.sh` | Starts the local copy of the pod. | The user. |
+| `check-models.sh` | Lists missing models (`run-docker.sh` calls it). | The user, if wanted. |
+| `./start.sh pod-snapshot` (repo root) | Regenerates `pod.env` and the model list. | The repo owner. |
+
 **You need, once**
 
 - Docker, running (`docker info` works without `sudo`).
