@@ -27,3 +27,5 @@ so nothing outside can send to it.
 - With ComfyUI-Shared not mapped, nothing is copied and History says so.
 - Approved and Published also send files that are only on the volume to the storages: each is read once over the volume's S3 API through this PC (no pod) and keeps the volume's layout below
   `comfy-shared/output/`, as Generated does. `npm run storage:live` checks these paths against the real services; it is not part of the merge gate.
+
+Every route and its trigger in one table: [SYNC-ROUTES.md](SYNC-ROUTES.md).

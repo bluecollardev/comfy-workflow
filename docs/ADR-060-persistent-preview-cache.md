@@ -18,7 +18,7 @@ Status: accepted, 2026-11-25. Lucas: "on app refresh why do we have to reload al
 - **Version**: in the database name (`-v1`); a new version starts clean.
 - **Served**: from the cache as an object URL made on demand and revoked when the picture changes or the tile unmounts. A miss is fetched once (six at a time, one fetch per address however many tiles ask), kept, and shown. If the page cannot fetch it, the app's own reader is tried (as for DPX); if that fails too, the `<img>` loads the address itself, as before.
 - **Storage blocked** (private window, no IndexedDB): every access is guarded; the cache falls back to memory for the session and nothing breaks.
-- **Clear**: the existing Clear Preview Cache button in the Outputs window now clears this cache too.
+- **Clear**: the existing Clear Preview Cache button (in the Outputs window's Generate window, Previews tab) now clears this cache too.
 
 ## What is not cached
 
