@@ -95,7 +95,7 @@ test('picking a storage filters the gallery to its folders and files (videos inc
   await expect(m.locator('[data-testid="pod-outputs-storage-crumb"][data-prefix="renders/"]')).toBeVisible()
   await m.locator('[data-testid="pod-outputs-storage-crumb"][data-prefix=""]').click()
   await expect(m.getByTestId('pod-outputs-storage-folder')).toHaveText([/renders/, /plates/])
-  expect((api.state.storage.calls || []).filter((c) => c.browse).map((c) => `${c.browse}:${c.prefix}`)).toEqual(['wasabi:', 'wasabi:renders/', 'wasabi:'])
+  expect((api.state.storage.calls || []).filter((c) => c.browse).map((c) => `${c.browse}:${c.prefix}`)).toEqual(['wasabi:', 'wasabi:renders/', 'wasabi:renders/', 'wasabi:'])   // renders/ holds a folder: asked once for its level, once for everything below
   await m.getByTestId('pod-outputs-source-arrow').click()
   await m.locator('[data-testid="pod-outputs-source-option"][data-id="all"]').click()
   await expect(m.getByTestId('pod-outputs-storage')).toHaveCount(0)
@@ -128,11 +128,11 @@ test('Local filters to this PC output folder: folders as buttons, videos and fil
   const box = m.getByTestId('pod-outputs-source-box')
   await box.fill('local'); await box.press('Enter')
   await expect(m.getByTestId('pod-outputs-storage-folder')).toHaveText([/proxy_v004/, /deliver/])
-  await expect(m.locator('[data-testid="pod-outputs-run"][data-source="local"]')).toHaveCount(1)   // notes.txt at the top
+  await expect(m.locator('[data-testid="pod-outputs-run"][data-source="local"]')).toHaveCount(2)   // notes.txt at the top, and deliver/'s files below it
   await m.locator('[data-testid="pod-outputs-storage-folder"][data-name="deliver"]').click()
   const run = m.locator('[data-testid="pod-outputs-run"][data-source="local"]')
   await expect(run).toContainText('clip.mov'); await expect(run).toContainText('clip.mp4')
-  expect(api.state.localOutputs.calls).toEqual(['', 'deliver/'])
+  expect(api.state.localOutputs.calls).toEqual(['', '', 'deliver/'])
 })
 
 test('the x button clears the Source back to All Sources (and is absent by default)', async ({ page, api }) => {
@@ -161,4 +161,37 @@ test('the window opens at the output folder itself (prefix empty) when no round 
   await expect.poll(() => (api.state.outputCalls || []).length).toBeGreaterThan(0)
   const first = api.state.outputCalls.find((c) => !c.all)
   expect(first.prefix).toBe('')
+})
+
+test('a storage folder that holds only folders shows the files below it, grouped by folder; the top of the bucket is not listed below', async ({ page, api }) => {
+  const m = await open(page, api)
+  const f = (name) => ({ name, bytes: 10, modified: '2026-11-21T09:00:00' })
+  api.state.storage.trees = { wasabi: { '': { folders: ['BKK'], files: [] }, 'BKK/': { folders: ['qc'], files: [] }, 'BKK/qc/': { folders: ['shot-2', 'shot-10'], files: [f('sheet.csv')] }, 'BKK/qc/shot-2/': { folders: [], files: [f('two.mov')] }, 'BKK/qc/shot-10/': { folders: [], files: [f('ten.mov')] } } }
+  await m.getByTestId('pod-outputs-source-arrow').click()
+  await m.getByTestId('pod-outputs-source-option').filter({ hasText: 'Wasabi' }).click()
+  await expect(m.getByTestId('pod-outputs-storage-folder')).toHaveText([/BKK/])
+  const groups = m.locator('[data-testid="pod-outputs-run"][data-source="storage"]')
+  await expect(groups).toHaveCount(0)
+  await m.locator('[data-testid="pod-outputs-storage-folder"][data-name="BKK"]').click()
+  await expect(groups).toHaveCount(3)
+  for (const [i, folder] of ['BKK/qc', 'BKK/qc/shot-2', 'BKK/qc/shot-10'].entries()) await expect(groups.nth(i)).toHaveAttribute('data-prompt', `storage:wasabi:${folder}`)   // the open folder first, then by name (2 before 10)
+  await expect(m.getByTestId('pod-outputs-storage-folder')).toHaveText([/qc/])   // the folders stay for drilling down
+  await expect(m.getByTestId('pod-outputs-empty')).toHaveCount(0)
+})
+
+test('Save To ComfyUI-Shared: a volume run copies its files from output/, a storage folder copies the whole folder', async ({ page, api }) => {
+  const m = await open(page, api)
+  const plans = () => (api.state.sourcesync?.calls || []).filter((c) => c.plan).map((c) => c.plan)
+  await m.getByTestId('pod-outputs-source-arrow').click()
+  await m.getByTestId('pod-outputs-source-option').filter({ hasText: /^\s*Volume \(\d+\)/ }).click()
+  for (const n of ['proxy_v004', 'archival-080', 'clip']) await m.locator(`[data-testid="pod-outputs-folder"][data-name="${n}"]`).click()
+  await m.getByTestId('outputs-save-shared').first().click()
+  await expect(m.getByTestId('bucket-download-plan')).toBeVisible()
+  expect(plans()[0]).toMatchObject({ source: { type: 'volume' }, prefix: 'comfy-shared/output/proxy_v004/archival-080/clip/', files: ['clip.mp4'] })
+  await m.getByTestId('bucket-download-close').click()
+  await m.getByTestId('pod-outputs-source-box').fill('wasabi'); await m.getByTestId('pod-outputs-source-box').press('Enter')
+  await m.locator('[data-testid="pod-outputs-storage-folder"][data-name="renders"]').click()
+  await m.getByTestId('pod-outputs-save-folder').click()
+  await expect(m.getByTestId('bucket-download-plan')).toBeVisible()
+  expect(plans().at(-1)).toMatchObject({ source: { type: 'storage', storage_id: 'wasabi' }, prefix: 'renders/' })
 })

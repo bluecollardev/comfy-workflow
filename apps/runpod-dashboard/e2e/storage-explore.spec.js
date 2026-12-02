@@ -74,3 +74,21 @@ test('The BH exchange bucket Explore is an icon only: no text, an Explore label 
   await b.click()
   await expect(page.getByTestId('bucket-modal')).toBeVisible()
 })
+
+test('Explore downloads: a folder or one file is planned, shown, then copied under ComfyUI-Shared/output at the same place', async ({ page, api }) => {
+  api.state.storage = { adapters: JSON.parse(JSON.stringify(ADAPTERS)) }
+  const d = await openVolumes(page)
+  await d.locator('[data-testid="volume-storage"][data-id="wasabi"]').getByTestId('volume-storage-explore').click()
+  const m = page.getByTestId('bucket-modal'), panel = m.getByTestId('bucket-download-panel')
+  await m.locator('[data-testid="bucket-row"][data-name="renders"]').getByTestId('bucket-download').click()
+  await expect(m.getByTestId('bucket-download-plan')).toBeVisible()
+  const plans = () => (api.state.sourcesync.calls || []).filter((c) => c.plan).map((c) => c.plan)
+  expect(plans()[0]).toMatchObject({ source: { type: 'storage', storage_id: 'wasabi' }, prefix: 'renders/' })
+  await m.getByTestId('bucket-download-start').click()
+  await expect(m.getByTestId('bucket-download-job')).toHaveAttribute('data-state', 'done')
+  await m.getByTestId('bucket-download-close').click()
+  await expect(panel).toHaveCount(0)
+  await m.locator('[data-testid="bucket-row"][data-name="readme.txt"]').getByTestId('bucket-download').click()
+  await expect(m.getByTestId('bucket-download-plan')).toBeVisible()
+  expect(plans().at(-1)).toMatchObject({ prefix: '', files: ['readme.txt'] })
+})

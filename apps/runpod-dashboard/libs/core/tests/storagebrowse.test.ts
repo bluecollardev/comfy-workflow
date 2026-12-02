@@ -74,3 +74,16 @@ describe('storagebrowse.signGet (a storage object for the page)', () => {
     await expect(sb.signGet('s3file://storage.nope/a.mov')).rejects.toThrow()
   })
 })
+
+describe('storagebrowse.browse recursive', () => {
+  it('lists every object under the folder once, named below it, without markers or dot folders, and says when there is more', async () => {
+    const seen: string[][] = []
+    const o = (Key: string) => ({ Key, Size: 5, LastModified: '2026-11-18T10:30:00+00:00' })
+    sb.setAws(async (args) => { seen.push(args); return { code: 0, stdout: JSON.stringify({ Contents: [o('renders/'), o('renders/a.mov'), o('renders/shot-1/b.mov'), o('renders/.previews/x.jpg')], NextToken: 'n' }), stderr: '' } })
+    const r = await sb.browse('wasabi', 'renders', true)
+    expect(r.folders).toEqual([])
+    expect(r.files).toEqual([{ name: 'a.mov', bytes: 5, modified: '2026-11-18T10:30:00' }, { name: 'shot-1/b.mov', bytes: 5, modified: '2026-11-18T10:30:00' }])
+    expect(r.truncated).toBe(true)
+    expect(seen[0].slice(0, 8)).toEqual(['s3api', 'list-objects-v2', '--bucket', 'bh-wasabi', '--prefix', 'renders/', '--max-items', '5000'])
+  })
+})

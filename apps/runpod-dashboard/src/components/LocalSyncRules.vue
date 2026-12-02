@@ -7,17 +7,22 @@
         <div class="fw-semibold">{{ $t('volumes.pull') }}</div>
         <div class="form-text mt-0 mb-2" data-testid="sync-pull-help">{{ $t('volumes.localPullHelp') }}</div>
         <div v-if="!volumes.length" class="small text-body-secondary" data-testid="local-receives-none">{{ $t('volumes.none') }}</div>
+        <div class="mb-3" data-testid="local-pull-on_change">
+          <div class="fw-semibold small">{{ $t('volumes.localPullOn') }}</div>
+          <template v-for="v in volumes" :key="v.id">
+            <div v-if="forms[v.id]" class="form-check form-switch ps-0 d-flex flex-wrap align-items-center gap-2 small mb-0 py-1" data-testid="local-onchange-pull" :data-id="v.id">
+              <input :id="`lp-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="forms[v.id].pull" data-testid="volume-autosync-pull" @change="setFlag(forms[v.id], 'pull', $event.target.checked)" />
+              <label class="mb-0" :for="`lp-${v.id}`">{{ $t('volumes.onChangeFrom', { name: v.name || v.id }) }}</label>
+              <span v-if="forms[v.id].pull && !EVENTS.some((ev) => has(v.id, ev))" class="text-warning">{{ $t('volumes.onChangeNotTicked') }}</span>
+            </div>
+          </template>
+        </div>
         <div v-for="v in volumes" :key="v.id" class="border rounded p-2 mb-2" data-testid="local-receives" :data-id="v.id">
           <div class="fw-semibold small">{{ v.name || v.id }}</div>
           <div class="d-flex flex-wrap gap-3 small">
             <label v-for="ev in EVENTS" :key="ev" class="d-flex align-items-center gap-1 mb-0" :title="$t(`volumes.eventWhen.${ev}`)">
               <input type="checkbox" class="form-check-input mt-0" :checked="has(v.id, ev)" :disabled="busy" data-testid="local-event-tick" :data-event="ev" @change="tick(v.id, ev, $event.target)" />{{ $t(`storage.event.${ev}`) }}
             </label>
-          </div>
-          <div v-if="forms[v.id]" class="d-flex flex-wrap align-items-center gap-2 small mt-1" data-testid="local-onchange-pull">
-            <input :id="`lp-${v.id}`" type="checkbox" class="form-check-input mt-0" :checked="forms[v.id].pull" data-testid="volume-autosync-pull" @change="setFlag(forms[v.id], 'pull', $event.target.checked)" />
-            <label class="mb-0" :for="`lp-${v.id}`">{{ $t('volumes.onChangeFrom', { name: v.name || v.id }) }}</label>
-            <span class="text-body-secondary">({{ $t('volumes.saveInPush') }})</span>
           </div>
         </div>
         <div v-for="s in storages" :key="s.id" class="border rounded p-2 mb-2" data-testid="local-pull-storage" :data-id="s.id">
@@ -36,11 +41,12 @@
       <div class="col-12 col-xl-6" data-testid="sync-push">
         <div class="fw-semibold">{{ $t('volumes.push') }}</div>
         <div class="form-text mt-0 mb-2" data-testid="sync-push-help">{{ $t('volumes.localPushHelp') }}</div>
-        <div class="fw-semibold small">{{ $t('volumes.onChange') }}</div>
+        <div class="fw-semibold small">{{ $t('volumes.localPushOn') }}</div>
+        <div class="form-text mt-0 mb-1">{{ $t('volumes.localPushWhat') }}</div>
         <div v-for="v in volumes" :key="v.id" class="border rounded p-2 mb-2" data-testid="local-sends" :data-id="v.id">
           <template v-if="forms[v.id]">
-            <div class="d-flex align-items-center gap-2 small">
-              <input :id="`lu-${v.id}`" type="checkbox" class="form-check-input mt-0" :checked="forms[v.id].push" data-testid="volume-autosync-push" @change="setFlag(forms[v.id], 'push', $event.target.checked)" />
+            <div class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0">
+              <input :id="`lu-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="forms[v.id].push" data-testid="volume-autosync-push" @change="setFlag(forms[v.id], 'push', $event.target.checked)" />
               <label class="mb-0" :for="`lu-${v.id}`">{{ $t('volumes.onChangeTo', { name: v.name || v.id }) }}</label>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2 mt-1">

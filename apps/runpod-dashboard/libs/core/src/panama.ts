@@ -135,6 +135,30 @@ export async function browse(prefix: string, opts: { aws?: import('./podpull.js'
   return { bucket: bucket(), prefix: dir, folders, files, truncated }
 }
 
+/** How many objects a listing of everything under a folder stops at. */
+export const DEEP_CAP = 5000
+/** `s3api list-objects-v2 --output json` as files named by their path under `dir`. Folder markers and dot folders (the app's own caches) are left out. */
+export function parseObjects(out: string, dir: string): { files: { name: string; bytes: number; modified: string }[]; truncated: boolean } {
+  const j = out.trim() ? JSON.parse(out) as { Contents?: { Key: string; Size: number; LastModified: string }[]; NextToken?: string } : {}
+  const files = (j.Contents ?? []).map((o) => ({ name: o.Key.slice(dir.length), bytes: Number(o.Size), modified: String(o.LastModified).slice(0, 19) }))
+    .filter((f) => f.name && !f.name.endsWith('/') && !f.name.split('/').slice(0, -1).some((s) => s.startsWith('.')))
+  return { files, truncated: !!j.NextToken }
+}
+export const deepArgs = (b: string, dir: string): string[] => ['s3api', 'list-objects-v2', '--bucket', b, '--prefix', dir, '--max-items', String(DEEP_CAP), '--output', 'json']
+
+/** Every object under a folder of the exchange bucket, read-only, at most DEEP_CAP. */
+export async function browseDeep(prefix: string, opts: { aws?: import('./podpull.js').AwsRunner } = {}) {
+  const dir = browsePrefix(prefix), k = appKeys()
+  if (!k && !opts.aws) { const s = status(); if (!s.configured) throw bad(s.reason || 'No Panama keys: enter them in Default Configuration.') }
+  const args = [...deepArgs(bucket(), dir), ...(k ? [] : ['--profile', profile()]), '--region', region()]
+  const env: Record<string, string> = k ? { AWS_ACCESS_KEY_ID: k.id, AWS_SECRET_ACCESS_KEY: k.secret, AWS_REGION: region() } : {}
+  const run = opts.aws ?? (await import('./podpull.js')).defaultAws
+  let r
+  try { r = await run(args, env, { stallMs: 60_000 }) } catch (e) { throw bad(`The bucket could not be read: ${scrub(String((e as Error).message))}`) }
+  if (r.code !== 0) throw bad(`The bucket could not be read: ${scrub(r.stderr || r.stdout)}`)
+  return { bucket: bucket(), prefix: dir, ...parseObjects(r.stdout, dir) }
+}
+
 /** What is on this PC for a round: nothing, some of it, all of it but never checked, or all of it and verified (the done marker). */
 export interface Staged { state: 'none' | 'partial' | 'unverified' | 'complete'; present: number; expected: number | null; missing: number | null }
 export interface Round { name: string; staged: boolean; state: Staged['state']; present: number; expected: number | null; missing: number | null; bytes: number }

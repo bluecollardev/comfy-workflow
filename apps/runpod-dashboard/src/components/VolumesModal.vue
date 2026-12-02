@@ -34,7 +34,11 @@
     </BRow>
     <div class="form-text mb-3">{{ $t('volumes.createHelp', { cost: (draft.size_gb * 0.07).toFixed(2) }) }}</div>
     </template>
-    <h6 class="mb-2">{{ $t('volumes.listTitle') }}</h6>
+    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+      <h6 class="mb-0 me-auto">{{ $t('volumes.listTitle') }}</h6>
+      <BButton size="sm" variant="outline-light" :disabled="rows.every((r) => collapsed[r.id])" data-testid="volumes-collapse-all" @click="setAll(true)"><i class="fa-solid fa-angles-up me-1"></i>{{ $t('volumes.collapseAll') }}</BButton>
+      <BButton size="sm" variant="outline-light" :disabled="!rows.some((r) => collapsed[r.id])" data-testid="volumes-expand-all" @click="setAll(false)"><i class="fa-solid fa-angles-down me-1"></i>{{ $t('volumes.expandAll') }}</BButton>
+    </div>
     <div class="list-group" data-testid="volumes-list">
       <div v-if="store.loading && !store.volumes.length" class="list-group-item text-body-secondary"><BSpinner small class="me-2" />{{ $t('volumes.loading') }}</div>
       <div v-if="!store.loading && !store.volumes.length" class="list-group-item text-body-secondary" data-testid="volumes-empty">{{ $t('volumes.none') }}</div>
@@ -42,6 +46,7 @@
       <template v-if="r.kind === 'volume'"><div v-for="v in [r.item]" :key="v.id" class="list-group-item" :class="{ 'vol-over': overId === v.id && dragId !== v.id, 'opacity-50': dragId === v.id }" data-testid="volume" :data-id="v.id" @dragover="dragOver($event, v.id)" @drop.prevent="dropRow(v.id)">
         <div class="d-flex align-items-start gap-3">
           <span class="text-body-secondary mt-1" style="cursor: grab" draggable="true" role="button" :title="$t('volumes.dragHandle')" :aria-label="$t('volumes.dragHandle')" data-testid="volume-drag-handle" @dragstart="dragStart($event, v.id)" @dragend="dragEnd"><i class="fa-solid fa-grip-vertical"></i></span>
+          <button type="button" class="btn btn-link p-0 text-body-secondary vol-chev mt-1" :aria-expanded="!collapsed[v.id]" :aria-label="$t(collapsed[v.id] ? 'volumes.expandRow' : 'volumes.collapseRow')" :title="$t(collapsed[v.id] ? 'volumes.expandRow' : 'volumes.collapseRow')" data-testid="volume-toggle" @click="toggle(v.id)"><i class="fa-solid" :class="collapsed[v.id] ? 'fa-chevron-right' : 'fa-chevron-down'"></i></button>
           <i class="fa-solid fa-hard-drive fs-5 text-body-secondary mt-1"></i>
           <div class="flex-grow-1 lh-sm overflow-hidden">
             <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -52,7 +57,7 @@
               <BBadge v-if="v.s3" variant="info" text-indicator :title="$t('volumes.s3Title')" data-testid="volume-s3">S3</BBadge>
             </div>
             <small class="text-body-secondary d-block" data-testid="volume-facts">{{ $t('volumes.facts', { size: v.size_gb, dc: v.datacenter, cost: v.cost_per_month.toFixed(2) }) }}</small>
-            <div class="small mt-1" data-testid="volume-pods">
+            <div v-show="!collapsed[v.id]" class="small mt-1" data-testid="volume-pods">
               <template v-if="v.pods.length">
                 <span class="text-body-secondary me-1">{{ $t('volumes.attachedTo') }}</span>
                 <BBadge v-for="p in v.pods" :key="p.id" :variant="p.status === 'running' ? 'success' : p.status === 'starting' ? 'warning' : 'secondary'" class="me-1 fw-normal" :title="p.via === 'config' ? $t('volumes.viaConfig') : $t('volumes.viaRunpod', { status: p.status })" data-testid="volume-pod" :data-pod="p.id">
@@ -71,7 +76,7 @@
             <template v-else>
               <span v-if="!v.is_default" v-tip="$t('volumes.useAsDefault')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.useAsDefault')" data-testid="volume-use-default" @click="store.useAsDefault(v)"><i class="fa-regular fa-star"></i></BButton></span>
               <span v-tip="v.is_shared ? $t('volumes.notShared') : $t('volumes.makeShared')" class="tipwrap"><BButton size="sm" class="vol-icon" :variant="v.is_shared ? 'success' : 'outline-light'" :disabled="store.busyId === v.id" :aria-label="v.is_shared ? $t('volumes.notShared') : $t('volumes.makeShared')" data-testid="volume-set-shared" @click="store.setShared(v.is_shared ? null : v)"><i class="fa-solid fa-share-nodes"></i></BButton></span>
-              <BButton size="sm" variant="outline-light" class="text-nowrap px-2" :disabled="store.busyId === v.id" :title="$t('volumes.syncTitle')" :aria-label="$t('volumes.sync')" data-testid="volume-sync-btn" @click="ui.syncFor = { volumeId: v.id, volumeName: v.name }"><i class="fa-solid fa-arrows-rotate"></i></BButton>
+              <BButton size="sm" :variant="BTN[volumeState(v.id)]" class="text-nowrap px-2" :disabled="store.busyId === v.id" :title="syncTitle(volumeState(v.id), $t('volumes.syncTitle'))" :data-sync="volumeState(v.id)" :aria-label="$t('volumes.sync')" data-testid="volume-sync-btn" @click="ui.syncFor = { volumeId: v.id, volumeName: v.name }"><i class="fa-solid fa-arrows-rotate"></i></BButton>
               <span v-tip="$t('volumes.browse')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.browse')" data-testid="volume-browse" :title="$t('volumes.browse')" @click="browsing = v"><i class="fa-solid fa-folder-open"></i></BButton></span>
               <span v-tip="$t('volumes.clone')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.clone')" data-testid="volume-clone" @click="cloning = v"><i class="fa-solid fa-clone"></i></BButton></span>
               <span v-tip="$t('volumes.resize')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.resize')" data-testid="volume-resize" @click="resizing = v.id; resizeTo = v.size_gb + 20"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></BButton></span>
@@ -80,12 +85,13 @@
             </template>
           </div>
         </div>
-        <VolumeSyncRules v-if="volForms[v.id]" :volume="v" :volumes="store.volumes" :storages="sendStorages" :settings="volAuto[v.id] || null" :rules="rules" :form="volForms[v.id]" @changed="refreshRules" />
+        <VolumeSyncRules v-if="volForms[v.id]" v-show="!collapsed[v.id]" :volume="v" :volumes="store.volumes" :storages="sendStorages" :settings="volAuto[v.id] || null" :rules="rules" :form="volForms[v.id]" @changed="refreshRules" />
       </div>
       </template>
       <template v-if="r.kind === 'storage'"><div v-for="s in [r.item]" :key="s.id" class="list-group-item" :class="{ 'vol-over': overId === s.id && dragId !== s.id, 'opacity-50': dragId === s.id }" data-testid="volume-storage" :data-id="s.id" @dragover="dragOver($event, s.id)" @drop.prevent="dropRow(s.id)">   <!-- an S3-compatible storage adapter: laid out like a volume row, read-only here -->
         <div class="d-flex align-items-start gap-3">
           <span class="text-body-secondary mt-1" style="cursor: grab" draggable="true" role="button" :title="$t('storage.dragHandle')" :aria-label="$t('storage.dragHandle')" data-testid="storage-row-drag-handle" @dragstart="dragStart($event, s.id)" @dragend="dragEnd"><i class="fa-solid fa-grip-vertical"></i></span>
+          <button type="button" class="btn btn-link p-0 text-body-secondary vol-chev mt-1" :aria-expanded="!collapsed[s.id]" :aria-label="$t(collapsed[s.id] ? 'volumes.expandRow' : 'volumes.collapseRow')" :title="$t(collapsed[s.id] ? 'volumes.expandRow' : 'volumes.collapseRow')" data-testid="volume-toggle" @click="toggle(s.id)"><i class="fa-solid" :class="collapsed[s.id] ? 'fa-chevron-right' : 'fa-chevron-down'"></i></button>
           <i class="fa-solid fa-bucket fs-5 text-body-secondary mt-1"></i>
           <div class="flex-grow-1 lh-sm overflow-hidden">
             <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -99,7 +105,7 @@
               <BBadge :variant="s.ready ? 'success' : 'warning'" :title="s.problem || ''" data-testid="volume-storage-ready">{{ s.ready ? $t('volumes.storageReady') : $t('volumes.storageNotReady', { problem: s.problem || '' }) }}</BBadge>
             </div>
             <small v-if="s.bucket" class="text-body-secondary d-block" :title="usageTitle(s)" data-testid="volume-storage-size">{{ sizeLine(s) }}</small>
-            <div class="small mt-1" data-testid="volume-storage-usedby">
+            <div v-show="!collapsed[s.id]" class="small mt-1" data-testid="volume-storage-usedby">
               <span class="text-body-secondary me-1">{{ $t('volumes.usedBy') }}</span>
               <template v-if="usedEvents(s.id).length"><BBadge v-for="e in usedEvents(s.id)" :key="e" variant="secondary" class="me-1 fw-normal" data-testid="volume-storage-event" :data-event="e">{{ $t(`storage.event.${e}`) }}</BBadge></template>
               <span v-else class="text-body-secondary">{{ $t('volumes.usedByNone') }}</span>
@@ -107,7 +113,7 @@
           </div>
           <div class="vol-side d-flex flex-wrap gap-1 justify-content-end align-items-start flex-shrink-0">
             <span v-tip="$t('volumes.bhExplore')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="!s.ready" :aria-label="$t('volumes.bhExplore')" :title="$t('volumes.bhExplore')" data-testid="volume-storage-explore" @click="exploreStorage = s"><i class="fa-solid fa-folder-open"></i></BButton></span>
-            <span v-tip="storageSyncReason(s) || $t('volumes.syncStorageTitle')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="!!storageSyncReason(s)" :title="storageSyncReason(s) || $t('volumes.syncStorageTitle')" :aria-label="$t('volumes.sync')" data-testid="storage-sync-btn" @click="syncBucket(s)"><i class="fa-solid fa-arrows-rotate"></i></BButton></span>
+            <span v-tip="storageSyncReason(s) || syncTitle(storageState(s.id), $t('volumes.syncStorageTitle'))" class="tipwrap"><BButton size="sm" class="vol-icon" :variant="BTN[storageState(s.id)]" :disabled="!!storageSyncReason(s)" :title="storageSyncReason(s) || syncTitle(storageState(s.id), $t('volumes.syncStorageTitle'))" :data-sync="storageState(s.id)" :aria-label="$t('volumes.sync')" data-testid="storage-sync-btn" @click="syncBucket(s)"><i class="fa-solid fa-arrows-rotate"></i></BButton></span>
             <span v-tip="$t('volumes.storageEraseNotBuilt')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-danger" disabled :aria-label="$t('volumes.erase')" :title="$t('volumes.storageEraseNotBuilt')" data-testid="storage-erase-btn"><i class="fa-solid fa-eraser"></i></BButton></span>
             <span v-tip="storageDeleteReason(s) || $t('volumes.storageDeleteTitle')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-danger" :disabled="busyStorage === s.id || !!storageDeleteReason(s)" :aria-label="$t('volumes.delete')" :title="storageDeleteReason(s) || $t('volumes.storageDeleteTitle')" data-testid="storage-delete-btn" @click="confirmUnlink(s)"><i class="fa-solid fa-trash"></i></BButton></span>
           </div>
@@ -117,7 +123,8 @@
       <div v-if="r.kind === 'local'" class="list-group-item" :class="{ 'vol-over': overId === 'local' && dragId !== 'local', 'opacity-50': dragId === 'local' }" data-testid="volume-local" @dragover="dragOver($event, 'local')" @drop.prevent="dropRow('local')">   <!-- the built-in volume: this PC's ComfyUI-Shared folder, always one, never created or deleted here -->
         <div class="d-flex align-items-start gap-3">
           <span class="text-body-secondary mt-1" style="cursor: grab" draggable="true" role="button" :title="$t('volumes.dragHandle')" :aria-label="$t('volumes.dragHandle')" data-testid="local-drag-handle" @dragstart="dragStart($event, 'local')" @dragend="dragEnd"><i class="fa-solid fa-grip-vertical"></i></span>
-          <i class="fa-solid fa-computer fs-5 text-body-secondary mt-1"></i>
+          <button type="button" class="btn btn-link p-0 text-body-secondary vol-chev mt-1" :aria-expanded="!collapsed['local']" :aria-label="$t(collapsed['local'] ? 'volumes.expandRow' : 'volumes.collapseRow')" :title="$t(collapsed['local'] ? 'volumes.expandRow' : 'volumes.collapseRow')" data-testid="volume-toggle" @click="toggle('local')"><i class="fa-solid" :class="collapsed['local'] ? 'fa-chevron-right' : 'fa-chevron-down'"></i></button>
+          <i class="fa-solid fa-computer fs-5 mt-1" :class="localState === 'auto' ? 'text-success' : localState === 'events' ? 'text-warning' : 'text-body-secondary'" :title="localState ? $t(localState === 'auto' ? 'volumes.syncAuto' : 'volumes.syncEvents') : undefined" data-testid="volume-local-icon" :data-sync="localState"></i>
           <div class="flex-grow-1 lh-sm overflow-hidden">
             <div class="d-flex align-items-center gap-2 flex-wrap">
               <span class="fw-semibold" data-testid="volume-local-name">{{ $t('volumes.localTitle') }}</span>
@@ -129,11 +136,12 @@
           </div>
           <span v-tip="$t('volumes.bhExplore')" class="tipwrap flex-shrink-0"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="!local.path" :aria-label="$t('volumes.bhExplore')" :title="$t('volumes.bhExplore')" data-testid="volume-local-explore" @click="exploreLocal = true"><i class="fa-solid fa-folder-open"></i></BButton></span>
         </div>
-        <LocalSyncRules :volumes="store.volumes" :auto="volAuto" :forms="volForms" :rules="rules" :storages="storages" :storage-reason="storageSyncReason" @pull="syncBucket" @changed="refreshRules" />
+        <LocalSyncRules v-show="!collapsed.local" :volumes="store.volumes" :auto="volAuto" :forms="volForms" :rules="rules" :storages="storages" :storage-reason="storageSyncReason" @pull="syncBucket" @changed="refreshRules" />
       </div>
       <div v-if="r.kind === 'bh'" class="list-group-item" :class="{ 'vol-over': overId === 'bh' && dragId !== 'bh', 'opacity-50': dragId === 'bh' }" data-testid="volume-bh" @dragover="dragOver($event, 'bh')" @drop.prevent="dropRow('bh')">   <!-- the BH exchange bucket: not a RunPod volume, read-only -->
         <div class="d-flex align-items-start gap-3">
           <span class="text-body-secondary mt-1" style="cursor: grab" draggable="true" role="button" :title="$t('volumes.dragHandle')" :aria-label="$t('volumes.dragHandle')" data-testid="bh-drag-handle" @dragstart="dragStart($event, 'bh')" @dragend="dragEnd"><i class="fa-solid fa-grip-vertical"></i></span>
+          <button type="button" class="btn btn-link p-0 text-body-secondary vol-chev mt-1" :aria-expanded="!collapsed['bh']" :aria-label="$t(collapsed['bh'] ? 'volumes.expandRow' : 'volumes.collapseRow')" :title="$t(collapsed['bh'] ? 'volumes.expandRow' : 'volumes.collapseRow')" data-testid="volume-toggle" @click="toggle('bh')"><i class="fa-solid" :class="collapsed['bh'] ? 'fa-chevron-right' : 'fa-chevron-down'"></i></button>
           <i class="fa-solid fa-bucket fs-5 text-body-secondary mt-1"></i>
           <div class="flex-grow-1 lh-sm overflow-hidden">
             <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -147,7 +155,7 @@
             <span v-tip="bhSyncReason || $t('volumes.syncBhTitle')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="!!bhSyncReason" :title="bhSyncReason || $t('volumes.syncBhTitle')" :aria-label="$t('volumes.sync')" data-testid="bh-sync-btn" @click="syncBucket({ id: 'panama-s3', name: $t('syncTargets.bhBucket') })"><i class="fa-solid fa-arrows-rotate"></i></BButton></span>
           </div>
         </div>
-        <BhPublishing />
+        <BhPublishing v-show="!collapsed.bh" />
       </div>
       </template>
     </div>
@@ -274,6 +282,24 @@ const rows = computed(() => {
   const pos = new Map(rowOrder.value.map((id, i) => [id, i]))
   return all.map((r, i) => ({ r, i })).sort((a, b) => (pos.has(a.r.id) ? pos.get(a.r.id) : 1e9) - (pos.has(b.r.id) ? pos.get(b.r.id) : 1e9) || a.i - b.i).map((x) => x.r)   // unlisted rows go after the listed ones in the default order; an id that is gone is ignored
 })
+// The sync button's colour: green when Auto Sync (On Change) moves files for this row, yellow when it syncs on events only, plain when nothing is set up. Saved settings only.
+const RULE_EVENTS = ['generated', 'approved', 'published']
+const destsOf = (id) => RULE_EVENTS.flatMap((e) => rules.value[id]?.[e] ?? rules.value['*']?.[e] ?? [])
+const autoOn = (id) => !!volAuto[id]?.enabled
+const localPulls = (id) => RULE_EVENTS.some((e) => (rules.value[id]?.[e] || []).some((d) => d.type === 'local'))
+const volumeState = (id) => (autoOn(id) ? 'auto' : destsOf(id).length ? 'events' : '')
+const storageState = (id) => (store.volumes.some((v) => autoOn(v.id) && volAuto[v.id].pull !== false && destsOf(v.id).some((d) => d.type === 'storage' && d.id === id)) ? 'auto' : usedEvents(id).length || localPulls(id) ? 'events' : '')
+const localState = computed(() => (store.volumes.some((v) => autoOn(v.id) && (volAuto[v.id].push || (volAuto[v.id].pull !== false && destsOf(v.id).some((d) => d.type === 'local')))) ? 'auto' : store.volumes.some((v) => destsOf(v.id).some((d) => d.type === 'local')) || storages.value.some((x) => localPulls(x.id)) ? 'events' : ''))
+const BTN = { auto: 'outline-success', events: 'outline-warning', '': 'outline-light' }
+const syncTitle = (state, rest) => (state ? `${t(state === 'auto' ? 'volumes.syncAuto' : 'volumes.syncEvents')}. ${rest}` : rest)
+// Collapsed rows show their name and facts only. Remembered on this computer; everything is open the first time.
+const COLLAPSED_KEY = 'volumes.collapsed'
+const readCollapsed = () => { try { return Object.fromEntries(JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]').map((id) => [id, true])) } catch { return {} } }
+const collapsed = ref(readCollapsed())
+function setCollapsed(next) { collapsed.value = next; try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(Object.keys(next).filter((id) => next[id]))) } catch { /* not remembered */ } }
+const toggle = (id) => setCollapsed({ ...collapsed.value, [id]: !collapsed.value[id] })
+const setAll = (v) => setCollapsed(v ? Object.fromEntries(rows.value.map((r) => [r.id, true])) : {})
+watch(() => windowSave.failed.value, (failed) => { if (failed) setAll(false) })   // a refused save says why inside its row
 const dragId = ref(''), overId = ref('')
 let fromId = ''
 function dragStart(e, id) {
@@ -351,6 +377,7 @@ async function confirmRemove(v) {
 .tipwrap { display: inline-block; }
 .tipwrap > :disabled { pointer-events: none; }   /* a disabled button swallows hover: the wrapper gets it instead, so its tooltip (the reason) shows */   /* the tooltip sits on this wrapper: a disabled button gets no mouse events of its own */
 .vol-over { box-shadow: inset 0 2px 0 var(--bs-primary); }
+.vol-chev { width: 1rem; flex-shrink: 0; }
 .vol-icon { width: 2rem; padding-left: 0; padding-right: 0; }   /* the same square for every action */
-.vol-side { max-width: 16rem; }
+.vol-side { max-width: 18rem; }
 </style>

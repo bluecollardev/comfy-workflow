@@ -204,7 +204,7 @@ const seqRun = (i, n = 3) => ({ prompt_id: `seq${i}0000-1111`, workflow: `rounds
 const openPreviews = async (page) => { await page.getByTestId('pod-outputs-previews').click(); await expect(page.getByTestId('pod-outputs-previews-modal')).toBeVisible(); await page.getByTestId('pod-outputs-previews-modal').getByRole('tab', { name: 'Previews' }).click() }   // the Previews tab (the window opens on Render Sequences)
 const flat = () => makeDpx({ width: 16, height: 8, bits: 16, fn: () => 0 })
 
-test('DPX previews: nothing loads by itself, even scrolling; a click loads one tile once; Load all loads the rest one at a time; reopening uses the cache; an empty first frame says so', async ({ page, api }) => {
+test('DPX previews: nothing loads by itself, even scrolling; a click loads one tile once; Load all loads the rest; reopening uses the cache; an empty first frame says so', async ({ page, api }) => {
   api.state.history.runs['pod-aaaaaaaa'] = [{ ...seqRun(1), outputs: Array.from({ length: 30 }, (_, i) => seqRun(i + 1).outputs).flat() }]   // thirty sequences: some far below the fold
   const hits = {}
   let live = 0, peak = 0
@@ -229,7 +229,7 @@ test('DPX previews: nothing loads by itself, even scrolling; a click loads one t
   await expect.poll(() => Object.keys(hits).length, { timeout: 15000 }).toBe(1)
   await expect(m.getByTestId('outputs-dpx-thumb').first()).toBeVisible({ timeout: 15000 })
   expect(Object.keys(hits)[0].endsWith('.0000.dpx')).toBe(true)
-  // Load all: the rest, one frame at a time, each once (s2's first frame is flat: a badge, not a black square)
+  // Load all: the rest, each once (one at a time here: the fixtures set the concurrency to 1) (s2's first frame is flat: a badge, not a black square)
   await openPreviews(page)
   await page.getByTestId('pod-outputs-previews-modal').getByTestId('pod-outputs-load-previews').click()
   await expect.poll(() => Object.keys(hits).length, { timeout: 30000 }).toBe(30)
@@ -244,6 +244,32 @@ test('DPX previews: nothing loads by itself, even scrolling; a click loads one t
   await m.getByTestId('outputs-tile').last().scrollIntoViewIfNeeded()
   await expect.poll(async () => m.getByTestId('outputs-dpx-thumb').count(), { timeout: 15000 }).toBe(29)   // and the rest as they scroll in
   for (const n of Object.keys(before)) if (!n.startsWith('s2_')) expect(hits[n], n).toBe(before[n])
+})
+
+test('DPX previews: Generate all reads four frames at once, each once, and Stop ends all four', async ({ page, api }) => {
+  api.state.history.runs['pod-aaaaaaaa'] = [{ ...seqRun(1), outputs: Array.from({ length: 12 }, (_, i) => seqRun(i + 1).outputs).flat() }]
+  const hits = {}
+  let live = 0, peak = 0
+  await page.context().route('**/view?*', async (r) => {
+    const name = decodeURIComponent(/filename=([^&]+)/.exec(r.request().url())[1]); if (name.endsWith('.json')) return r.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: 'no record' })
+    hits[name] = (hits[name] || 0) + 1
+    live++; peak = Math.max(peak, live); await new Promise((res) => setTimeout(res, 600)); live--
+    return r.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: dpx(0) }).catch(() => {})   // a stopped one has gone
+  })
+  await page.addInitScript(() => { window.__THUMB_CONCURRENCY__ = 4; try { indexedDB.deleteDatabase('pod-manager-thumbs') } catch { /* none */ } })
+  await page.goto('/')
+  await podCard(page, 'ComfyUI-Dev').getByTestId('pod-outputs').click()
+  await openPreviews(page)
+  const g = page.getByTestId('pod-outputs-previews-modal')
+  await g.getByTestId('pod-outputs-load-previews').click()
+  await expect.poll(() => peak, { timeout: 15000 }).toBe(4)
+  await g.getByTestId('pod-outputs-stop-previews').click()
+  const asked = Object.keys(hits).length
+  await page.waitForTimeout(1500)
+  expect(Object.keys(hits)).toHaveLength(asked)   // nothing more is started after Stop
+  await g.getByTestId('pod-outputs-load-previews').click()
+  await expect(g.getByTestId('pod-outputs-previews-counts')).toHaveText('12 ready · 0 waiting · 0 failed', { timeout: 20000 })
+  expect(peak).toBe(4)
 })
 
 // A preview or a list never spins forever (docs/ADR-045): a visible end for every case.

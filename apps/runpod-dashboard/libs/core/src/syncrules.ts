@@ -86,6 +86,13 @@ export function storageIdsFor(ev: Event, volumeId?: string | null): string[] {
   const f = load(), own = volumeId && VOLUME_ID.test(volumeId) ? f.rules[volumeId]?.[ev] : undefined
   return (own ?? f.rules[ALL]?.[ev] ?? []).filter((d) => d.type === 'storage').map((d) => (d as { id: string }).id)
 }
+/** Everywhere a volume sends, whatever the event: Auto Sync (On Change) follows this (docs/ADR-046, "Following the volume's Push"). */
+export function sendsTo(volumeId: string): { local: boolean; storages: string[] } {
+  const storages = new Set<string>()
+  let local = false
+  for (const ev of EVENTS) { for (const id of storageIdsFor(ev, volumeId)) storages.add(id); if (wantsLocal(ev, volumeId)) local = true }
+  return { local, storages: [...storages] }
+}
 /** Whether a (volume, event) also copies to this PC (docs/ADR-072): the same list rule as storageIdsFor. */
 export function wantsLocal(ev: Event, volumeId?: string | null): boolean {
   const f = load(), own = volumeId && VOLUME_ID.test(volumeId) ? f.rules[volumeId]?.[ev] : undefined

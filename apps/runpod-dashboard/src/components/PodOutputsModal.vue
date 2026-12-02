@@ -1,14 +1,14 @@
 <template>
   <BModal :model-value="true" :title="$t('outputs.title', { name: pod.name })" size="xl" scrollable lazy no-footer data-testid="pod-outputs-modal" @update:model-value="(v) => !v && $emit('close')">
-    <div class="d-flex align-items-center gap-2 mb-2" data-testid="pod-outputs-toolbar">
-      <span class="small text-body-secondary">{{ $t('outputs.buttonTitle') }}</span>
-      <div class="ms-auto d-flex gap-2">   <!-- the buttons sit at the right, whatever else shows -->
-        <BButton v-if="all.length > 1" variant="outline-light" size="sm" class="text-nowrap" :disabled="!canZip || zipping || !anyBase" :title="canZip ? '' : $t('outputs.zipApp')" data-testid="pod-outputs-zip-all" @click="zipAll"><BSpinner v-if="zipping" small class="me-1" /><i v-else class="fa-solid fa-file-zipper me-1"></i>{{ $t('outputs.zipAllRuns') }}</BButton>
-        <BButton variant="outline-light" size="sm" class="text-nowrap" data-testid="pod-outputs-clear-previews" :title="$t('outputs.dpx.clearCacheTitle')" @click="clearPreviews"><i class="fa-regular fa-trash-can me-1"></i>{{ $t('outputs.dpx.cached', { n: cachedCount }) }} · {{ $t('outputs.dpx.clearCache') }}</BButton>
-        <BButton variant="outline-light" size="sm" class="text-nowrap" data-testid="pod-outputs-previews" :title="$t('outputs.dpx.previewsTitle')" @click="previewsOpen = true"><BSpinner v-if="batchRunning || renderJob" small class="me-1" /><i v-else class="fa-regular fa-images me-1"></i>{{ batchRunning ? $t('outputs.dpx.generating', { done: batchDone, total: batchTotal }) : $t('outputs.dpx.previews') }}<span v-if="renderJob" class="ms-1 text-info" data-testid="pod-outputs-render-button-status">· {{ renderJob.state === 'pulling' ? $t('outputs.render.buttonSyncing') : $t('outputs.render.buttonRendering', { done: renderJob.frames_done || 0, total: renderJob.frames_total || 0 }) }}</span></BButton>
-        <BButton v-if="genItems.length && !publishStore.old" variant="outline-light" size="sm" class="text-nowrap" :title="$t('delivery.buttonTitle')" data-testid="pod-outputs-delivery" @click="deliveryOpen = true"><i class="fa-solid fa-clapperboard me-1"></i>{{ $t('delivery.button') }}</BButton>
+    <div class="mb-2" data-testid="pod-outputs-toolbar">
+      <div class="small text-body-secondary mb-2">{{ $t('outputs.buttonTitle') }}</div>
+      <div class="d-flex justify-content-end gap-2 flex-nowrap">   <!-- one row: Save and Publish carry their words, the rest are icons (the words stay as tooltip and accessible name) -->
+        <BButton v-if="canSave && all.length > 1" variant="outline-light" size="sm" class="text-nowrap" data-testid="pod-outputs-save-all" @click="saveFiles(all.flatMap((r) => r.files), $t('outputs.title'))"><i class="fa-solid fa-hard-drive me-1"></i>{{ $t('volumes.saveShared') }}</BButton>
+        <span v-if="all.length > 1" v-tip="canZip ? $t('outputs.tipZipAll') : $t('outputs.zipApp')" class="tipwrap"><BButton variant="outline-light" size="sm" class="text-nowrap" :disabled="!canZip || zipping || !anyBase" data-testid="pod-outputs-zip-all" @click="zipAll"><BSpinner v-if="zipping" small class="me-1" /><i v-else class="fa-solid fa-file-zipper"></i><span class="visually-hidden">{{ $t('outputs.zipAllRuns') }}</span></BButton></span>
+        <BButton variant="outline-light" size="sm" class="text-nowrap" data-testid="pod-outputs-previews" v-tip="$t('outputs.dpx.tipGenerate')" @click="previewsOpen = true"><BSpinner v-if="batchRunning || renderJob" small class="me-1" /><i v-else class="fa-regular fa-images"></i><span :class="batchRunning ? 'ms-1' : 'visually-hidden'">{{ batchRunning ? $t('outputs.dpx.generating', { done: batchDone, total: batchTotal }) : $t('outputs.dpx.previews') }}</span><span v-if="renderJob" class="ms-1 text-info" data-testid="pod-outputs-render-button-status">· {{ renderJob.state === 'pulling' ? $t('outputs.render.buttonSyncing') : $t('outputs.render.buttonRendering', { done: renderJob.frames_done || 0, total: renderJob.frames_total || 0 }) }}</span></BButton>
+        <BButton v-if="genItems.length && !publishStore.old" variant="outline-light" size="sm" class="text-nowrap" v-tip="$t('outputs.tipDelivery')" data-testid="pod-outputs-delivery" @click="deliveryOpen = true"><i class="fa-solid fa-clapperboard"></i><span class="visually-hidden">{{ $t('delivery.button') }}</span></BButton>
         <BButton v-if="!publishStore.old" variant="outline-light" size="sm" class="text-nowrap" :title="$t('publish.buttonTitle')" data-testid="pod-outputs-publish" @click="publishOpen = true"><i class="fa-solid fa-cloud-arrow-up me-1"></i>{{ $t('publish.button') }}</BButton>
-        <BButton variant="outline-light" size="sm" class="text-nowrap" data-testid="pod-outputs-refresh" @click="refresh"><i class="fa-solid fa-rotate me-1"></i>{{ $t('outputs.refresh') }}</BButton>
+        <BButton variant="outline-light" size="sm" class="text-nowrap" data-testid="pod-outputs-refresh" v-tip="$t('outputs.tipRefresh')" @click="refresh"><i class="fa-solid fa-rotate"></i><span class="visually-hidden">{{ $t('outputs.refresh') }}</span></BButton>
       </div>
     </div>
     <div v-if="!srcStorage && !base && !s3ok" class="alert alert-warning py-2 small" data-testid="pod-outputs-offline">{{ $t('outputs.startPod', { volume: volumeName || pod.name }) }}</div>
@@ -52,6 +52,7 @@
       </div>
     </div>
     <div v-if="!srcStorage && !(activeVolumeId && (vol.ok || vol.loading))" class="d-flex align-items-center gap-3 small mb-1" data-testid="pod-outputs-stereo-toggle-row"><label class="mb-0"><input v-model="showStereo" type="checkbox" class="form-check-input me-1" data-testid="pod-outputs-show-stereo" />{{ $t('outputs.showStereo') }}</label></div>
+    <div v-if="dl" class="dl-sticky"><DownloadPanel :key="dl.key" :items="dl.items" :label="dl.label" @close="dl = null" /></div>
     <div v-if="srcStorage" class="mb-3" data-testid="pod-outputs-storage">   <!-- a storage (Wasabi, S3, the BH bucket) or this PC as the Source: its folders as buttons, its videos and files below, read-only -->
       <nav class="d-flex align-items-center gap-1 flex-wrap small mb-1" :aria-label="$t('outputs.volumeBreadcrumb')" data-testid="pod-outputs-storage-breadcrumb">
         <i class="fa-solid text-body-secondary me-1" :class="srcStorage === LOCAL ? 'fa-laptop' : 'fa-bucket'"></i>
@@ -60,8 +61,10 @@
       </nav>
       <div v-if="stor.loading" class="text-body-secondary small" data-testid="pod-outputs-storage-loading"><BSpinner small class="me-2" />{{ $t('volumes.bhLoading') }}</div>
       <div v-else-if="stor.error" class="alert alert-warning py-1 px-2 small d-flex align-items-center gap-2 mb-1" data-testid="pod-outputs-storage-error">{{ stor.error }}<BButton size="sm" variant="outline-primary" @click="goStorage(stor.prefix)">{{ $t('volumes.bhRetry') }}</BButton></div>
-      <div v-else class="d-flex gap-1 flex-wrap" data-testid="pod-outputs-storage-folders"><BButton v-for="f in stor.folders" :key="f" variant="outline-light" size="sm" data-testid="pod-outputs-storage-folder" :data-name="f" @click="goStorage(`${stor.prefix}${f}/`)"><i class="fa-regular fa-folder me-1"></i>{{ f }}</BButton><span v-if="!stor.folders.length && !stor.files.length" class="text-body-secondary small">{{ $t('volumes.bhEmpty') }}</span></div>
-      <div v-if="stor.truncated" class="text-warning small mt-1">{{ $t('volumes.bhTruncated') }}</div>
+      <div v-else class="d-flex gap-1 flex-wrap" data-testid="pod-outputs-storage-folders"><BButton v-for="f in stor.folders" :key="f" variant="outline-light" size="sm" data-testid="pod-outputs-storage-folder" :data-name="f" @click="goStorage(`${stor.prefix}${f}/`)"><i class="fa-regular fa-folder me-1"></i>{{ f }}</BButton><span v-if="!stor.folders.length && !stor.files.length" class="text-body-secondary small">{{ $t('volumes.bhEmpty') }}</span><BButton v-if="canSave && (stor.folders.length || stor.files.length)" variant="outline-light" size="sm" class="ms-auto" data-testid="pod-outputs-save-folder" @click="saveFolder"><i class="fa-solid fa-hard-drive me-1"></i>{{ $t('volumes.saveFolder') }}</BButton></div>
+      <div v-if="stor.truncated" class="text-warning small mt-1">{{ $t(stor.deepTruncated ? 'outputs.belowTruncated' : 'volumes.bhTruncated') }}</div>
+      <div v-if="stor.deepLoading" class="text-body-secondary small mt-1" data-testid="pod-outputs-storage-below-loading"><BSpinner small class="me-2" />{{ $t('outputs.belowLoading') }}</div>
+      <div v-if="stor.deepError" class="alert alert-warning py-1 px-2 small mt-1 mb-0" data-testid="pod-outputs-storage-below-error">{{ stor.deepError }}</div>
     </div>
     <div v-if="!srcStorage && activeVolumeId && (vol.ok || vol.loading)" class="mb-3" data-testid="pod-outputs-volume">
       <div class="d-flex align-items-center gap-2 flex-wrap small mb-2" data-testid="pod-outputs-scope">
@@ -114,7 +117,7 @@
       <input v-model="onlyShot" type="checkbox" class="form-check-input mt-0" />{{ $t('outputs.onlyShot', { shot }) }}
       <span v-if="onlyShot && hidden" class="text-body-secondary">{{ $t('outputs.hiddenRuns', { n: hidden }) }}</span>
     </label>
-    <div v-if="!all.length && !vol.loading" class="text-body-secondary small" data-testid="pod-outputs-empty">{{ vol.ok ? $t('outputs.volumeNoRuns') : $t(onlyShot && runs.length ? 'outputs.noRunsShot' : 'outputs.noRuns', { shot }) }}</div>
+    <div v-if="!all.length && !vol.loading && !(srcStorage && (stor.loading || stor.deepLoading))" class="text-body-secondary small" data-testid="pod-outputs-empty">{{ vol.ok ? $t('outputs.volumeNoRuns') : $t(onlyShot && runs.length ? 'outputs.noRunsShot' : 'outputs.noRuns', { shot }) }}</div>
     <div v-for="r in runsPage.rows" :key="r.prompt_id" class="mb-4" data-testid="pod-outputs-run" :data-prompt="r.prompt_id" :data-source="r.source || 'pod'">
       <div class="d-flex align-items-baseline gap-2 flex-wrap mb-2 small" data-testid="pod-outputs-run-title">
         <template v-if="r.source === 'volume' || r.source === 'storage' || r.source === 'local'"><span class="fw-semibold font-monospace" data-testid="pod-outputs-folder-name" :title="`output/${r.folder}`">{{ r.folder.split('/').pop() || $t('outputs.volumeRoot') }}</span><span class="text-body-secondary font-monospace">{{ r.folder.split('/').slice(0, -1).join('/') }}</span></template>
@@ -134,7 +137,7 @@
       <div v-if="r.chunk_count > 1 && chunksOpen[r.prompt_id]" class="small text-body-secondary mb-2" data-testid="pod-outputs-chunk-list">
         <div v-for="c in r.chunks" :key="c.prompt_id" class="font-monospace" data-testid="pod-outputs-chunk-row" :data-prompt="c.prompt_id">{{ c.prompt_id.slice(0, 8) }} · {{ $t('outputs.chunkRow', { when: c.started_at ? new Date(c.started_at).toLocaleString() : '?', s: c.duration_s ?? '?', files: c.files.length }) }}</div>
       </div>
-      <OutputsGallery hide-incomplete :stereo="showStereo" :files="r.files" :total-files="r.totalFiles || 0" :base="baseFor(r)" :scope="volumeId || pod.id" :volume-name="volumeName" :offline="!baseFor(r)" :zip-name="`${runName(r) || pod.name}-${idOf(r)}.zip`" :pod-id="pod.id" :pod-running="podRunning" />
+      <OutputsGallery hide-incomplete :stereo="showStereo" :files="r.files" :total-files="r.totalFiles || 0" :base="baseFor(r)" :scope="volumeId || pod.id" :volume-name="volumeName" :offline="!baseFor(r)" :zip-name="`${runName(r) || pod.name}-${idOf(r)}.zip`" :pod-id="pod.id" :pod-running="podRunning" :savable="canSave" @save="(files) => saveFiles(files, runName(r) || pod.name)" />
     </div>
       <div v-if="all.length > PAGE_SIZES[0]" class="d-flex align-items-center justify-content-end flex-wrap gap-3 mt-2 mb-3" data-testid="outputs-bottom-pager">
         <div class="d-flex align-items-center gap-2" data-testid="outputs-bottom-pager-nav">
@@ -211,6 +214,9 @@
           <span v-if="genCounts.failed" class="small text-warning">{{ $t('outputs.dpx.generatingFailed', { n: genCounts.failed }) }}</span>
         </div>
       </div>
+      <div class="d-flex justify-content-end">
+        <BButton variant="outline-secondary" size="sm" data-testid="pod-outputs-clear-previews" v-tip="$t('outputs.dpx.tipClear', { n: cachedCount })" @click="clearPreviews"><i class="fa-regular fa-trash-can me-1"></i>{{ $t('outputs.dpx.clearCache') }}</BButton>
+      </div>
       </div>
       <div v-show="genTab === 1" role="tabpanel" data-testid="pod-outputs-tab-render">
       <RenderSequences v-model:skip-existing="skipExisting" :pod="pod" :items="genItems" :thumbs="genThumbs" :scope="volumeId || pod.id" :volume-name="volumeName" :skipped="genSkipped" :scope-label="genScopeLabel" @play="previewsOpen = false" @publish="publishOpen = true" />
@@ -223,6 +229,9 @@
 
 <script setup>
 /** PodOutputsModal: every file the pod's finished runs produced (from ComfyUI's history), run by run, in the reusable OutputsGallery (viewer, download). With a network volume it also browses the volume's comfy-shared/output/ by folder over RunPod's S3 API, no pod needed (docs/ADR-045). */
+import DownloadPanel from './DownloadPanel.vue'
+import { useConfirmStore } from '../stores/confirm'
+import { outputItems, sharedDir } from '../utils/shareddir'
 import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch, watchEffect } from 'vue'
 import { mergeChunkRuns, frameUnions } from '../utils/chunkruns'
 import OutputsGallery from './OutputsGallery.vue'
@@ -272,26 +281,58 @@ const storageBucket = computed(() => (srcStorage.value === LOCAL ? t('outputs.so
 const storageCrumbs = computed(() => stor.prefix.split('/').filter(Boolean).map((name, i, a) => ({ name, prefix: a.slice(0, i + 1).join('/') + '/' })))
 let storSeq = 0
 async function goStorage(prefix) {
-  const mine = ++storSeq; stor.loading = true; stor.error = ''
+  const mine = ++storSeq; Object.assign(stor, { loading: true, error: '', deepLoading: false, deepError: '', deepTruncated: false })
   try {
     const r = srcStorage.value === LOCAL ? await localOutputsAPI.browse(prefix) : await storageAPI.browse(srcStorage.value, prefix)
     if (mine !== storSeq) return
     Object.assign(stor, { prefix: r.prefix ?? prefix, folders: r.folders, files: r.files, truncated: !!r.truncated })
+    stor.loading = false
+    if (r.folders.length && (srcStorage.value === LOCAL || prefix)) await loadBelow(mine, prefix)   // the top of a bucket is the whole bucket: not listed below
   } catch (e) { if (mine === storSeq) { stor.error = errorText(e); stor.folders = []; stor.files = [] } } finally { if (mine === storSeq) stor.loading = false }
 }
+/** The files of the folders below the open one, in one listing, shown grouped by folder. The folder buttons are already on screen while it runs. */
+async function loadBelow(mine, prefix) {
+  stor.deepLoading = true
+  try {
+    const r = srcStorage.value === LOCAL ? await localOutputsAPI.browse(prefix, true) : await storageAPI.browse(srcStorage.value, prefix, true)
+    if (mine === storSeq && !r.folders.length) Object.assign(stor, { files: r.files, truncated: stor.truncated || !!r.truncated, deepTruncated: !!r.truncated })   // an answer with folders is a core that predates `recursive`
+  } catch (e) { if (mine === storSeq) stor.deepError = errorText(e) } finally { if (mine === storSeq) stor.deepLoading = false }
+}
+/** One group for the open folder's own files and one for each folder below that has files (a file's name is its path below the open folder). */
 const storageRuns = computed(() => {
   if (!srcStorage.value || !stor.files.length) return []
-  const sub = stor.prefix.replace(/\/$/, '')
-  return [{ prompt_id: `storage:${srcStorage.value}:${stor.prefix || '.'}`, started_at: stor.files.map((f) => f.modified).sort().pop() || null, duration_s: null, workflow: '', guess: '', saved: false, source: srcStorage.value === LOCAL ? 'local' : 'storage', folder: sub,
-    files: stor.files.map((f) => ({ filename: f.name, subfolder: sub, type: 'output', kind: kindOf(f.name), bytes: f.bytes, modified: f.modified })) }]
+  const open = stor.prefix.replace(/\/$/, ''), groups = new Map()
+  for (const f of stor.files) {
+    const cut = f.name.lastIndexOf('/'), sub = cut < 0 ? open : `${stor.prefix}${f.name.slice(0, cut)}`
+    if (!groups.has(sub)) groups.set(sub, [])
+    groups.get(sub).push({ filename: f.name.slice(cut + 1), subfolder: sub, type: 'output', kind: kindOf(f.name), bytes: f.bytes, modified: f.modified })
+  }
+  return [...groups.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((sub) => ({ prompt_id: `storage:${srcStorage.value}:${sub || '.'}`, started_at: groups.get(sub).map((f) => f.modified).sort().pop() || null,
+    duration_s: null, workflow: '', guess: '', saved: false, source: srcStorage.value === LOCAL ? 'local' : 'storage', folder: sub, files: groups.get(sub) }))
 })
 function useStorage(id) {
   srcStorage.value = id; srcVol.value = ''; sourceFilter.value = id === LOCAL ? 'local' : 'storage'
   Object.assign(stor, { prefix: '', folders: [], files: [], error: '', truncated: false })
   goStorage('')
 }
+// ----- Save To ComfyUI-Shared (DownloadPanel): from a storage, or the network volume over its S3 API; This PC's files are already here -----
+const dl = ref(null)
+let asked = 0
+const canSave = computed(() => (srcStorage.value ? srcStorage.value !== LOCAL : !!activeVolumeId.value && s3ok.value))
+const saveSource = () => (srcStorage.value ? { source: { type: 'storage', storage_id: srcStorage.value }, base: '' } : { source: { type: 'volume', volume_id: activeVolumeId.value }, base: 'comfy-shared/output' })
+async function saveFiles(files, label) {
+  dl.value = null
+  const items = outputItems(files, { ...saveSource(), shared: await sharedDir() })
+  if (items.length) dl.value = { key: ++asked, label, items }
+}
+async function saveFolder() {
+  dl.value = null
+  const shared = await sharedDir(), prefix = stor.prefix
+  dl.value = { key: ++asked, label: prefix || storageBucket.value, items: [{ source: saveSource().source, prefix, dest: shared ? `${shared}/output/${prefix}`.replace(/\/$/, '') : '' }] }
+}
 const emit = defineEmits(['close', 'refresh'])
 const deliveryOpen = ref(false)
+const confirm = useConfirmStore()
 const ui = useUiStore(), mountsStore = useMountsStore(), podsStore = usePodsStore()
 const canZip = !!core?.files?.downloadZip, zipping = ref(false)
 // The pod's Shot (the card's field) narrows the list to that shot's runs; "All Shots", or no shot, shows every run. A checkbox turns it off.
@@ -396,7 +437,7 @@ const cachedCount = ref(0)
 const countCached = async () => { try { cachedCount.value = await sharedThumbs().count() } catch { cachedCount.value = 0 } }
 onMounted(countCached)
 watch(() => previewBus.cacheVer, countCached)
-/** Sequences still without a preview (not yet made, waiting for a click, or failed): what "Generate all previews" will work through, one at a time; one already in the cache is a hit and costs no download. */
+/** Sequences still without a preview (not yet made, waiting for a click, or failed): what "Generate all previews" will work through, a few at a time; one already in the cache is a hit and costs no download. */
 const previewsOpen = ref(false)
 /** Generation Errors (N): the Frame Previews job's error and failed frames (utils/framejob.js), the preview batch's failed sequences, and this pod's graph failures (failures.list). Nothing new is stored. */
 const graphFails = ref([])
@@ -511,7 +552,7 @@ async function resumeForPreviews(p) { if (!window.confirm(t('outputs.frames.resu
 /** The folders of videos in scope: the same job makes each video's first-frame poster there (item kind 'posters', ffmpeg on the pod), so a video tile shows an image and loads no player until play is clicked. */
 const videoDirs = computed(() => [...new Set(genRuns.value.flatMap((r) => r.files || []).filter((f) => f.kind === 'video' && f.type !== 'temp' && f.subfolder).map((f) => f.subfolder))])
 function generateFrames() { startJob({ podId: props.pod.id, items: [...frameSeqs.value.map((q) => ({ src_dir: q.src_dir, frames: q.frames, stem: q.stem })), ...videoDirs.value.map((d) => ({ src_dir: d, kind: 'posters' }))], skipExisting: skipExisting.value }) }
-async function clearPreviews() { try { await sharedThumbs().clear(); await sharedImages().clear(); previewsStore.clearResults(); probeGen++; for (const k of Object.keys(probeMap)) delete probeMap[k]; previewBus.resetTick++; probe(previewItems.value) } finally { cachedCount.value = 0 } }
+async function clearPreviews() { if (!(await confirm.ask(t('outputs.dpx.clearConfirm', { n: cachedCount.value }), { okLabel: t('outputs.dpx.clearCache') }))) return; try { await sharedThumbs().clear(); await sharedImages().clear(); previewsStore.clearResults(); probeGen++; for (const k of Object.keys(probeMap)) delete probeMap[k]; previewBus.resetTick++; probe(previewItems.value) } finally { cachedCount.value = 0 } }
 const volumeId_ = computed(() => props.volumeId)
 const go = (prefix) => { if (allActive.value || (scope.value === 'all' && volAll.running)) setScope('folder'); return loadVolume(prefix) }
 /** Folders the volume says are empty (folder_info): greyed with (empty), and hidden by default. */
@@ -639,6 +680,9 @@ onMounted(() => probe(previewItems.value))
 </script>
 
 <style scoped>
+.tipwrap { display: inline-block; }
+.tipwrap > :disabled { pointer-events: none; }
+.dl-sticky { position: sticky; top: 0; z-index: 5; background: var(--bs-modal-bg, #212529); }
 .row-label { width: 3.5rem; flex: none; }   /* Source and Show labels share a width so their inputs start at the same left edge */
 /* the Generate window's scope alert stays on screen while the body scrolls; its Bootstrap background is opaque */
 /* a normal block at the top of the body (it scrolls away with the content); the folder list is at most five rows, then it scrolls inside its box */
