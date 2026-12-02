@@ -33,6 +33,9 @@ import * as pods from './pods.js'
 import { Collector, PushWatch, nodeWatch, realTimer, type Timer, type WatchFn } from './autosyncpush.js'
 import * as store from './autosyncstore.js'
 import * as syncrun from './syncrun.js'
+import * as publish from './publish.js'
+import * as storage from './storage.js'
+import * as syncrules from './syncrules.js'
 
 export { get, set as setSettings, forget, getVolume as getVolumeSettings } from './autosyncstore.js'
 export type { Settings, Conflict } from './autosyncstore.js'
@@ -81,6 +84,9 @@ export interface Deps {
   pullDirs(podId: string): string[]
   pushDirs(podId: string): string[]
   watch: WatchFn
+  /** the volume's Push destinations, and the on-change copy to its storages */
+  sendsTo(volumeId: string): { local: boolean; storages: string[] }
+  toStorages(volumeId: string, storages: string[], files: storage.PodFile[], again: Set<string>): Promise<string[]>
   timer: Timer
 }
 
@@ -98,6 +104,15 @@ async function remoteFiles(volumeId: string, entries: Entry[]): Promise<Remote[]
   for (const [d, want] of byDir) { try { add(await changes.listRows(volumeId, `comfy-shared/${d}`, false), want) } catch { /* skipped */ } await yieldLoop() }
   return [...out.values()]
 }
+/** Straight from a running pod on the volume when there is one; files over one PUT, or with no pod, are read from the volume through this PC. */
+async function sendToStorages(volumeId: string, storages: string[], files: storage.PodFile[], again: Set<string>): Promise<string[]> {
+  const pod = (await publish.runningPodsOn(volumeId).catch(() => []))[0]
+  const direct = pod ? files.filter((f) => f.bytes <= publish.PUT_MAX_BYTES) : [], relayed = files.filter((f) => !direct.includes(f))
+  const out: string[] = []
+  if (pod && direct.length) out.push(...await storage.uploadFromPod('change', pod, direct, undefined, volumeId, { storages, again }))
+  if (relayed.length) out.push(...await storage.uploadFromVolume('change', volumeId, relayed, undefined, { storages, again }))
+  return out
+}
 const realDeps = (): Deps => ({
   now: () => Date.now(),
   podName: (id) => podNameOf(id),
@@ -114,6 +129,8 @@ const realDeps = (): Deps => ({
   pullDirs: (id) => [...(cfgOf(id).pull_shared ?? mounts.PULL_SHARED_DEFAULT)],
   pushDirs: (id) => [...syncrun.effectiveShared({ pod_id: id })],
   watch: nodeWatch,
+  sendsTo: (vol) => syncrules.sendsTo(vol),
+  toStorages: sendToStorages,
   timer: realTimer,
 })
 let deps: Deps = realDeps()
@@ -244,6 +261,8 @@ async function cycle(podId: string, mode: Mode): Promise<void> {
       fail(rt, 'This pod has no network volume to follow: set one in its configuration.'); return
     }
     rt.item.volume_id = vol; rt.item.pod_name = deps.podName(podId)
+    // a pod following its volume brings files here only when This PC is one of the volume's Push destinations (a person's Sync Now still does)
+    if (mode !== 'now' && store.via(podId) === 'volume' && !deps.sendsTo(vol).local) { Object.assign(rt.item, { state: 'idle', error: '', summary: "This PC is not ticked in the volume's Push" }); return }
     const root = deps.localRoot(podId)
     if (!root) { fail(rt, 'Map ComfyUI-Shared first: set the ComfyUI-Shared folder in Configuration, Folders (Default Configuration or this pod\'s own), so Auto sync knows where to put the files.'); return }
     const key = `${vol}:${podId}`   // a cursor per pod on the volume: pods that pull different folders must not eat each other's events
@@ -547,6 +566,50 @@ async function syncWatchers(): Promise<void> {
 // ----- the timer -----
 
 let ticking = false
+// ----- on change, volume -> storages -----
+const storageBusy = new Set<string>(), storageRetry = new Map<string, number>()
+/** The volumes whose Push switch is on and whose Push names a storage. */
+const storageVolumes = (): { volume_id: string; storages: string[] }[] =>
+  Object.entries(store.volumeEntries()).filter(([, s]) => s.enabled && s.pull).map(([volume_id]) => ({ volume_id, storages: deps.sendsTo(volume_id).storages })).filter((v) => v.storages.length)
+/** What changed under output/ since the last look goes to the volume's storages. Only changes after it was switched on; additive; the cursor moves when everything landed. */
+export async function storageCycle(volumeId: string, storages: string[]): Promise<void> {
+  if (storageBusy.has(volumeId) || store.loadState().paused || deps.now() < (storageRetry.get(volumeId) ?? 0)) return
+  storageBusy.add(volumeId)
+  try {
+    const key = `${volumeId}:storages`
+    const cursor = store.loadState().cursors[key]
+    if (!cursor) { const end = await withDeadline(deps.tail(volumeId), PLAN_TIMEOUT_MS, 'The change journal'); store.updateState((x) => { x.cursors[key] = end }); return }
+    let next = cursor
+    const entries: Entry[] = [], rewritten = new Set<string>()
+    for (let page = 0; page < 5; page++) {
+      const f = await withDeadline(deps.feed(volumeId, next), PLAN_TIMEOUT_MS, 'The change journal')
+      for (const e of f.events) {
+        if (e.op === 'deleted') continue
+        const exact = (e.paths ?? (e.path ? [e.path] : undefined))?.filter((p) => underDirs(p, ['output']))
+        if (exact) { if (exact.length) entries.push({ paths: exact }); if (e.op === 'modified') exact.forEach((p) => rewritten.add(p)) }
+        else if (e.prefix && (underDirs(e.prefix, ['output']) || 'output'.startsWith(e.prefix))) entries.push({ prefix: e.prefix })
+      }
+      next = f.cursor || next
+      if (!f.more) break
+    }
+    let young = false
+    const files: storage.PodFile[] = [], again = new Set<string>()
+    for (const r of entries.length ? await withDeadline(deps.files(volumeId, entries), PLAN_TIMEOUT_MS, 'The volume listing') : []) {
+      try { journal.sharedPath(r.path) } catch { continue }
+      if (!underDirs(r.path, ['output']) || r.path.split('/').some((x) => x.startsWith('.'))) continue
+      const m = Date.parse(r.modified)
+      if (Number.isFinite(m) && deps.now() - m < STABLE_MS && deps.now() - m > -86_400_000) { young = true; continue }   // may still be being written
+      const name = r.path.slice('output/'.length)
+      files.push({ source_key: `comfy-shared/${r.path}`, key: name, bytes: r.bytes })
+      if (rewritten.has(r.path)) again.add(name)
+    }
+    const warns = files.length ? await deps.toStorages(volumeId, storages, files, again) : []
+    if (warns.length) { storageRetry.set(volumeId, deps.now() + RETRY_MS); history.record({ kind: 'change', area: 'volume', action: 'auto sync to storage failed', what: volumeId, detail: warns.slice(0, 5).join('; ') }) }
+    else if (!young) store.updateState((x) => { x.cursors[key] = next })
+  } catch (e) { storageRetry.set(volumeId, deps.now() + RETRY_MS); history.record({ kind: 'change', area: 'volume', action: 'auto sync to storage failed', what: volumeId, detail: publish.redact((e as Error).message) }) }
+  finally { storageBusy.delete(volumeId) }
+}
+
 /** One pass: each Auto sync pod with Pull on plans (and starts) a pull; the push watchers are kept in step with the settings. Never throws. */
 export async function tick(): Promise<void> {
   if (ticking) return
@@ -556,6 +619,7 @@ export async function tick(): Promise<void> {
     await refreshVolumes().catch(() => undefined)
     for (const { pod_id, settings } of store.enabledPods()) { if (settings.pull) await cycle(pod_id, 'tick').catch(() => undefined) }
     await syncWatchers().catch(() => undefined)
+    for (const v of storageVolumes()) void storageCycle(v.volume_id, v.storages)   // not awaited: a long upload never holds the tick
   } finally { ticking = false }
 }
 let timer: ReturnType<typeof setInterval> | null = null
@@ -564,6 +628,7 @@ export function start(everyMs = TICK_MS): void {
   changes.start(() => {
     const by = new Map<string, Set<string>>()
     for (const { pod_id } of store.enabledPods()) { const v = syncrun.volumeIdFor(pod_id); if (v) { const s = by.get(v) ?? new Set(); extraDirs(pod_id).forEach((d) => s.add(d)); by.set(v, s) } }
+    for (const v of storageVolumes()) if (!by.has(v.volume_id)) by.set(v.volume_id, new Set())   // looked at even with no pod
     return [...by].map(([volume_id, s]) => ({ volume_id, extra: [...s] }))
   })
   if (timer) return

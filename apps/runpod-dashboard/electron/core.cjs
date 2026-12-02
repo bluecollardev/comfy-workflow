@@ -157,7 +157,7 @@ const TABLE = {
     watch: (c) => c.autosync.watch(),
   },
   localoutputs: {   // the Outputs window's Local source: this PC's ComfyUI-Shared/output/, one folder at a time, read-only
-    browse: (c, prefix) => c.localoutputs.browse(String(prefix ?? '')),
+    browse: (c, prefix, recursive) => c.localoutputs.browse(String(prefix ?? ''), recursive === true),
   },
   storage: {   // docs/ADR-063 Storage adapters: S3-compatible places files go to (publish mirrors) and come from; Wasabi and your own are records, never code
     list: (c) => c.storage.list(),
@@ -170,7 +170,7 @@ const TABLE = {
     uploads: (c, id) => c.storage.uploadJobs(id ? String(id) : undefined),   // the Upload On jobs (running, then newest finished) for the Queue
     cancelUpload: (c, id) => c.storage.cancelUpload(String(id || '')),
     usage: (c, id) => c.storageusage.usage(String(id || '')),   // the bucket's size, listed in the background (poll it); read-only
-    browse: (c, id, prefix) => c.storagebrowse.browse(String(id || ''), String(prefix ?? '')),   // one level of the bucket, read-only (Network Volumes > Storage > Explore)
+    browse: (c, id, prefix, recursive) => c.storagebrowse.browse(String(id || ''), String(prefix ?? ''), recursive === true),   // one level of the bucket, read-only (Network Volumes > Storage > Explore)
   },
   syncrules: {   // docs/ADR-069 Configure Sync: for each (volume, event), send to which storages; '*' = all volumes
     get: (c, volumeId) => c.syncrules.get(String(volumeId || '*')),

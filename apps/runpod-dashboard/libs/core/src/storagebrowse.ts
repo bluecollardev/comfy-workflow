@@ -53,18 +53,19 @@ const scrub = (t: string, keys: (string | undefined)[]): string => {
   return s.replace(/\b(AKIA|ASIA)[A-Z0-9]{12,}\b/g, '***')
 }
 
-/** One level of an adapter's bucket: `prefix` is a folder in the bucket ('' = the top). */
-export async function browse(id: string, prefix: string = ''): Promise<StorageListing> {
+/** One level of an adapter's bucket: `prefix` is a folder in the bucket ('' = the top). With `recursive`, every file under it instead (named by its path below `prefix`, no folders, at most panama.DEEP_CAP). */
+export async function browse(id: string, prefix: string = '', recursive: boolean = false): Promise<StorageListing> {
   id = String(id || ''); const dir = cleanPrefix(prefix)
   const view = (await storage.list()).adapters.find((a) => a.id === id)
   if (!view) throw bad(`no storage adapter ${id}`)
   if (id === storage.PANAMA_ID) {
+    if (recursive) { const d = await panama.browseDeep(dir, awsFn ? { aws: awsFn } : {}); return { id, bucket: d.bucket, prefix: d.prefix, folders: [], files: d.files, truncated: d.truncated } }
     const r = await panama.browse(dir, awsFn ? { aws: awsFn } : {})
     return { id, bucket: r.bucket, prefix: r.prefix, folders: r.folders.map((f) => f.name), files: r.files.map((f) => ({ name: f.name, bytes: f.bytes, modified: f.modified })), truncated: r.truncated }
   }
   let env: Record<string, string>, common: string[], keys: (string | undefined)[]
   if (id === storage.PUBLISH_ID) {
-    if (view.bucket && view.bucket === panama.bucket()) return { ...(await browse(storage.PANAMA_ID, dir)), id }   // the same bucket and keys as the exchange (ADR-065)
+    if (view.bucket && view.bucket === panama.bucket()) return { ...(await browse(storage.PANAMA_ID, dir, recursive)), id }   // the same bucket and keys as the exchange (ADR-065)
     throw bad('This destination has its own keys, which only the publisher can read: browsing it needs an accessor exported from storage.ts')
   } else {
     const r = record(id) ?? (id === storage.WASABI_ID ? { id } : undefined)
@@ -76,9 +77,9 @@ export async function browse(id: string, prefix: string = ''): Promise<StorageLi
   }
   const run = awsFn ?? podpull.defaultAws
   let r: podpull.AwsResult
-  try { r = await run(['s3', 'ls', `s3://${view.bucket}/${dir}`, ...common], env, { stallMs: 60_000 }) } catch (e) { throw bad(`The bucket could not be read: ${scrub(String((e as Error).message), keys)}`) }
+  try { r = await run([...(recursive ? panama.deepArgs(view.bucket, dir) : ['s3', 'ls', `s3://${view.bucket}/${dir}`]), ...common], env, { stallMs: 60_000 }) } catch (e) { throw bad(`The bucket could not be read: ${scrub(String((e as Error).message), keys)}`) }
   if (r.code !== 0 && !(r.code === 1 && !r.stdout.trim() && !r.stderr.trim())) throw bad(`The bucket could not be read: ${r.transient ? 'The storage did not answer (the connection failed)' : scrub(r.stderr || r.stdout, keys)}`)
-  return { id, bucket: view.bucket, prefix: dir, ...parseLs(r.stdout) }
+  return { id, bucket: view.bucket, prefix: dir, ...(recursive ? { folders: [], ...panama.parseObjects(r.stdout, dir) } : parseLs(r.stdout)) }
 }
 
 /** The address a page uses for one object of a storage: `s3file://storage.<id>/<url-encoded key>` (the same read-only protocol as a volume's files, served by the main process). */

@@ -188,6 +188,15 @@ export function forEvent(ev: Event, volumeId?: string | null): Access[] {
   for (const id of syncrules.storageIdsFor(ev, volumeId)) { const r = id === PUBLISH_ID || id === PANAMA_ID ? undefined : recOf(s, id); if (r && r.enabled && !problemOf(r)) out.push(accessOf(r)) }
   return out
 }
+/** What made an upload: an event, or a change seen by Auto Sync. */
+export type Cause = Event | 'change'
+/** `storages`: send to these instead of the event's rule. `again`: keys sent even when the same size is already there (the file was rewritten). */
+export interface SendOpts { storages?: string[]; again?: Set<string> }
+/** The named storages that can be written to now. */
+function ready(ids: string[]): Access[] {
+  const s = read()
+  return ids.flatMap((id) => { const r = isRealStorage(id) ? recOf(s, id) : undefined; return r && r.enabled && !problemOf(r) ? [accessOf(r)] : [] })
+}
 /** For syncrules: a storage that can be a destination (Wasabi or your own; never the BH bucket). */
 export const isRealStorage = (id: string): boolean => id !== PUBLISH_ID && id !== PANAMA_ID && !!recOf(read(), id)
 /** For syncrules' one-time migration: each real storage's old events and volumes (docs/ADR-064/068), only those with an event that sends. */
@@ -201,8 +210,9 @@ async function thereSameBytes(m: Access, bytes: number, key: string): Promise<bo
 }
 async function thereSame(m: Access, abs: string, key: string): Promise<boolean> { try { return await thereSameBytes(m, (await stat(abs)).size, key) } catch { return false } }
 /** docs/ADR-072: what has just reached a storage also comes down when This PC pulls from it. Best effort, and loaded only when asked for (an import cycle otherwise). */
-function pullBack(ev: Event, storageId: string, keys: string[]): void {
-  if (keys.length && syncrules.storageWantsLocal(ev, storageId)) void import('./localcopy.js').then((c) => c.fromStorage(ev, storageId, keys)).catch(() => undefined)
+function pullBack(ev: Cause, storageId: string, keys: string[]): void {
+  const as = ev === 'change' ? syncrules.EVENTS.find((e) => syncrules.storageWantsLocal(e, storageId)) : ev
+  if (as && keys.length && syncrules.storageWantsLocal(as, storageId)) void import('./localcopy.js').then((c) => c.fromStorage(as, storageId, keys)).catch(() => undefined)
 }
 /** Upload files on an event to every adapter that listens; weights never go. Returns warnings (a failed copy is one, never an error). */
 export async function uploadOn(ev: Event, files: { abs: string; key: string }[], signal?: AbortSignal, volumeId?: string | null): Promise<string[]> {
@@ -255,8 +265,8 @@ export async function test(id: string): Promise<{ ok: boolean; detail: string }>
 
 /** docs/ADR-064: the POD sends its own files to every adapter that listens to this event: a signed link per file, `curl -T` on the pod, nothing through this PC. A file over 5 GB is a warning (one PUT is the limit); a file already there at the same size is skipped. Returns warnings. */
 export interface PodFile { /** the key under /workspace on the pod */ source_key: string; /** the key below the adapter's directory */ key: string; bytes: number }
-export async function uploadFromPod(ev: Event, pod: publish.PodRef, files: PodFile[], signal?: AbortSignal, volumeId?: string | null): Promise<string[]> {
-  const out: string[] = [], list = forEvent(ev, volumeId); if (!list.length) return out
+export async function uploadFromPod(ev: Cause, pod: publish.PodRef, files: PodFile[], signal?: AbortSignal, volumeId?: string | null, o: SendOpts = {}): Promise<string[]> {
+  const out: string[] = [], list = o.storages ? ready(o.storages) : forEvent(ev as Event, volumeId); if (!list.length) return out
   const ok = files.filter((f) => !publish.isWeight(f.source_key))
   const job = uploads.open({ event: ev, targets: list.map((m) => m.name), source: 'pod', source_name: pod.name, files_total: ok.length * list.length, bytes_total: ok.reduce((a, f) => a + (f.bytes > publish.PUT_MAX_BYTES ? 0 : f.bytes), 0) * list.length, signal })
   try {
@@ -267,7 +277,7 @@ export async function uploadFromPod(ev: Event, pod: publish.PodRef, files: PodFi
         if (job.signal.aborted) break
         const name = f.key.split('/').pop() ?? f.key; job.current(f.key)
         if (f.bytes > publish.PUT_MAX_BYTES) { const w = `${m.name}: ${name}: over 5 GB, not uploaded (multipart is a later step)`; out.push(w); job.warn(w); job.file('failed', 0); continue }
-        if (await thereSameBytes(m, f.bytes, f.key)) { skipped++; there.push(f.key); job.file('skipped', 0); continue }
+        if (!o.again?.has(f.key) && await thereSameBytes(m, f.bytes, f.key)) { skipped++; there.push(f.key); job.file('skipped', 0); continue }
         const r = await publish.podPutTo(pod, f.source_key, f.bytes, m, `${m.prefix}${f.key}`, job.signal).catch((e) => ({ ok: false, error: publish.redact((e as Error).message) }))
         if (r.ok) { sent++; there.push(f.key); job.file('sent', f.bytes) } else if (!job.signal.aborted) { const w = `${m.name}: ${name}: ${publish.redact(r.error)}`; out.push(w); job.warn(w); job.file('failed', 0) }
       }
@@ -280,8 +290,8 @@ export async function uploadFromPod(ev: Event, pod: publish.PodRef, files: PodFi
 
 /** Files that are only on the network volume go to every adapter that listens to this event, with no pod: each is read once over the volume's S3 API into a temporary file
  * on this PC, copied on, and removed. Skips and warnings as for the other uploads. */
-export async function uploadFromVolume(ev: Event, volumeId: string, files: PodFile[], signal?: AbortSignal): Promise<string[]> {
-  const out: string[] = [], list = forEvent(ev, volumeId); if (!list.length) return out
+export async function uploadFromVolume(ev: Cause, volumeId: string, files: PodFile[], signal?: AbortSignal, o: SendOpts = {}): Promise<string[]> {
+  const out: string[] = [], list = o.storages ? ready(o.storages) : forEvent(ev as Event, volumeId); if (!list.length) return out
   const ok = files.filter((f) => !publish.isWeight(f.source_key)); if (!ok.length) return out
   const v = await publish.volumeS3Access(volumeId)
   if (!v.ok) return [`the volume cannot be read: ${v.reason}`]
@@ -294,7 +304,7 @@ export async function uploadFromVolume(ev: Event, volumeId: string, files: PodFi
       if (job.signal.aborted) break
       const name = f.key.split('/').pop() ?? f.key, need: Access[] = []
       job.current(f.key)
-      for (const m of list) { if (await thereSameBytes(m, f.bytes, f.key)) { sent.get(m.id)!.there.push(f.key); job.file('skipped', 0) } else need.push(m) }
+      for (const m of list) { if (!o.again?.has(f.key) && await thereSameBytes(m, f.bytes, f.key)) { sent.get(m.id)!.there.push(f.key); job.file('skipped', 0) } else need.push(m) }
       if (!need.length) continue
       const tmp = join(dir, 'file')
       const got = await runAws(['s3', 'cp', `s3://${v.bucket}/${f.source_key}`, tmp, '--region', v.region, '--endpoint-url', v.endpoint], venv, { signal: job.signal, stallMs: 300_000 })

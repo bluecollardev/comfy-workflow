@@ -21,6 +21,7 @@
         <BButton size="sm" variant="outline-light" class="py-0 ms-auto" data-testid="volume-files-expand" @click="expandAll"><i class="fa-solid fa-angles-down me-1"></i>{{ $t('volumes.expandAll') }}</BButton>
         <BButton size="sm" variant="outline-light" class="py-0" data-testid="volume-files-collapse" @click="collapsed = new Set(openable)"><i class="fa-solid fa-angles-up me-1"></i>{{ $t('volumes.collapseAll') }}</BButton>
       </div>
+      <DownloadPanel v-if="dl" :key="dl.key" :items="dl.items" :label="dl.label" @close="dl = null" />
       <div class="explorer rounded p-2" data-testid="volume-files-tree">
         <div v-for="r in rows" :key="r.path" class="d-flex align-items-center gap-2 small row-line" :style="{ paddingLeft: `${r.depth * 1.25}rem` }" data-testid="volume-files-row" :data-path="r.path" :data-depth="r.depth">
           <button v-if="r.hasKids" type="button" class="caret" :aria-expanded="!collapsed.has(r.path)" data-testid="volume-files-toggle" @click="toggle(r.path)"><i class="fa-solid" :class="collapsed.has(r.path) ? 'fa-chevron-right' : 'fa-chevron-down'"></i></button>
@@ -30,6 +31,7 @@
           <BButton v-if="r.edge" size="sm" variant="outline-light" class="py-0 ms-1 text-nowrap" :disabled="working" :title="$t('volumes.listInsideTitle')" data-testid="volume-files-inside" @click="list(r.path)"><i class="fa-solid fa-magnifying-glass-plus me-1"></i>{{ $t('volumes.listInside') }}</BButton>
           <span class="ms-auto text-body-secondary">{{ fmt(r.bytes) }}</span>
           <span class="share"><span class="share-bar" :style="{ width: `${r.share}%` }"></span></span>
+          <span class="act"><BButton v-if="savable(r.path)" size="sm" variant="link" class="p-0" :disabled="!volume?.s3" :title="volume?.s3 ? $t('volumes.saveShared') : $t('volumes.saveNeedsS3')" :aria-label="$t('volumes.saveShared')" data-testid="volume-files-save" @click="save(r.path)"><i class="fa-solid fa-download"></i></BButton></span>
         </div>
       </div>
     </template>
@@ -46,6 +48,8 @@ import { volumesAPI } from '../api/volumes'
 import { errorText } from '../stores/toast'
 import { fmtBytes as fmt } from '../utils/studioTree'
 import { useUiStore } from '../stores/ui'
+import DownloadPanel from './DownloadPanel.vue'
+import { sharedDir } from '../utils/shareddir'
 
 const props = defineProps({ volume: { type: Object, default: null } })
 const ui = useUiStore()
@@ -75,6 +79,15 @@ const rows = computed(() => {
 })
 const toggle = (p) => { const s = new Set(collapsed.value); s.has(p) ? s.delete(p) : s.add(p); collapsed.value = s }
 const expandAll = () => { collapsed.value = new Set() }
+// ----- save a folder of comfy-shared/ to the same place under ComfyUI-Shared (over the volume's S3 API) -----
+const dl = ref(null)
+let asked = 0
+const savable = (p) => p.startsWith(`${root}/comfy-shared/`)
+async function save(p) {
+  dl.value = null
+  const rel = p.slice(root.length + 1), shared = await sharedDir()
+  dl.value = { key: ++asked, label: rel, items: [{ source: { type: 'volume', volume_id: props.volume.id }, prefix: `${rel}/`, dest: shared ? `${shared}/${rel.slice('comfy-shared/'.length)}` : '' }] }
+}
 function stop() { if (timer) { clearInterval(timer); timer = null } }
 /** Add a finished listing: its entries, and the folders at its far edge (three levels below the folder listed) as ones whose insides are still unknown. New folders start closed; the folder just listed opens. */
 const seen = new Set()
@@ -99,7 +112,7 @@ async function list(path) {
   try { job.value = await volumesAPI.browse(props.volume.id, path === '/workspace' ? '' : path); timer = setInterval(poll, 2000) } catch (e) { working.value = false; error.value = errorText(e) }
 }
 function close() { stop(); if (job.value && working.value) volumesAPI.cancel(job.value.id).catch(() => {}); emit('close') }
-watch(() => props.volume?.id, async (id) => { stop(); job.value = null; plan.value = null; error.value = ''; entries.value = new Map(); edge.value = new Set(); collapsed.value = new Set(); seen.clear(); working.value = false; if (id) { try { plan.value = await volumesAPI.plan(id) } catch { /* the start says why */ } } }, { immediate: true })
+watch(() => props.volume?.id, async (id) => { stop(); dl.value = null; job.value = null; plan.value = null; error.value = ''; entries.value = new Map(); edge.value = new Set(); collapsed.value = new Set(); seen.clear(); working.value = false; if (id) { try { plan.value = await volumesAPI.plan(id) } catch { /* the start says why */ } } }, { immediate: true })
 onBeforeUnmount(stop)
 </script>
 
@@ -108,6 +121,7 @@ onBeforeUnmount(stop)
 .row-line { padding-top: 0.15rem; padding-bottom: 0.15rem; border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
 .caret { width: 1rem; background: none; border: 0; padding: 0; color: var(--bs-secondary-color); font-size: 0.7rem; }
 .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act { width: 1.5rem; flex: none; text-align: right; }
 .share { width: 5rem; height: 0.35rem; background: rgba(255, 255, 255, 0.08); border-radius: 0.2rem; overflow: hidden; flex: none; }
 .share-bar { display: block; height: 100%; background: #508cff; }
 </style>

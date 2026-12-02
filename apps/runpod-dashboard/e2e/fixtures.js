@@ -14,6 +14,9 @@ const POD_VOLUME = { id: 'kceera10qh', name: 'comfy-workspace', datacenter: 'EUR
 
 // What the pod manager's tools/list answers in the fake: untagged tools grouped by name, an enum, a default,
 // a required field, a nested property and a destructive tool (confirm is required).
+/** Every file under a folder of a fake tree, named by its path below it (what browse with `recursive` answers). */
+const filesBelow = (T, pre, at = '') => [...(T[pre + at]?.files || []).map((f) => ({ ...f, name: at + f.name })), ...(T[pre + at]?.folders || []).flatMap((d) => filesBelow(T, pre, `${at}${d}/`))]
+
 export const POD_MANAGER_DEFS = [
   { name: 'list_agents', description: 'List all agents in the MOE pool with their status', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_pool_status', description: 'Get detailed status of the entire agent pool', inputSchema: { type: 'object', properties: {} } },
@@ -589,6 +592,7 @@ export async function mockApi(page, state) {
       if (lo.fail) return json({ detail: lo.fail }, 400)
       const T = lo.trees || { '': { folders: ['proxy_v004', 'deliver'], files: [{ name: 'notes.txt', bytes: 120, modified: '2026-11-20T10:00:00' }] }, 'deliver/': { folders: [], files: [{ name: 'clip.mov', bytes: 5242880, modified: '2026-11-21T09:00:00' }, { name: 'clip.mp4', bytes: 1048576, modified: '2026-11-21T09:01:00' }] }, 'proxy_v004/': { folders: [], files: [] } }
       const d = T[query.prefix || '']; if (!d) return json({ detail: `Not a folder of the local output: ${query.prefix}` }, 400)
+      if (query.recursive) return json({ prefix: query.prefix || '', folders: [], files: filesBelow(T, query.prefix || ''), truncated: false })
       return json({ prefix: query.prefix || '', folders: d.folders, files: d.files, truncated: false })
     }
     // Configure Sync rules (ADR-069): state.syncrules = { rules: { '<volume id | *>': { generated: [Dest], approved: [Dest], published: [Dest] } }, calls: [], old }
@@ -629,6 +633,7 @@ export async function mockApi(page, state) {
         if (!a.ready) return json({ detail: a.problem || 'Add a bucket, a region and keys first' }, 400)
         const T = (sg.trees || {})[a.id] || { '': { folders: ['renders', 'plates'], files: [{ name: 'readme.txt', bytes: 2048, modified: '2026-11-20T10:30:00' }] }, 'renders/': { folders: ['shot-001'], files: [{ name: 'a.mov', bytes: 5242880, modified: '2026-11-21T09:00:00' }] }, 'renders/shot-001/': { folders: [], files: [{ name: 'frame-0001.exr', bytes: 1048576, modified: '2026-11-21T09:05:00' }] }, 'plates/': { folders: [], files: [] } }
         const d = T[pre]; if (!d) return json({ detail: `Not a folder in the bucket: ${pre}` }, 400)
+        if (query.recursive) return json({ id: a.id, bucket: a.bucket, prefix: pre, folders: [], files: filesBelow(T, pre), truncated: false })
         return json({ id: a.id, bucket: a.bucket, prefix: pre, folders: d.folders, files: d.files, truncated: false })
       }
       if (method === 'GET' && path === '/storage/uploads') return json({ jobs: sg.uploads || [] })

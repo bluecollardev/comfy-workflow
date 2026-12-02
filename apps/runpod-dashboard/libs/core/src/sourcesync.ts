@@ -22,7 +22,7 @@ const WORKERS = 3, BREAKER = 5, MAX_FAILED_KEPT = 2000, MAX_NAMES = 20
 
 export type Source = { type: 'volume'; volume_id: string } | { type: 'storage'; storage_id: string }
 export interface SourceRef { type: 'volume' | 'storage'; id: string; name: string }
-export interface Req { source: Source; prefix?: string; skip_folders?: string[]; dest_dir?: string }
+export interface Req { source: Source; prefix?: string; skip_folders?: string[]; dest_dir?: string; /** only these files directly in `prefix` (names, no folders) */ files?: string[] }
 export interface Folder { name: string; files: number; bytes: number; skipped: boolean; reason?: string; /** where this folder lands on this PC (a volume source with the mapped folders) */ dir?: string }
 export interface Plan {
   plan_id: string; source: SourceRef; prefix: string; dest: { dir: string; note?: string; dirs?: { name: string; dir: string }[] }
@@ -45,7 +45,7 @@ const defaults = (): Deps => ({ now: () => Date.now(), workers: WORKERS, free: a
 let deps: Deps = defaults()
 export const setDeps = (d: Partial<Deps> | null) => { deps = d ? { ...deps, ...d } : defaults() }
 
-interface PlanRec { id: string; req: { source: Source; prefix: string; skip: string[]; dest_dir?: string }; ac: AbortController; state: PlanStatus['state']; seen: number; error?: string; plan?: Plan; todo: Item[]; done: Set<string>; at: number; done_p?: Promise<void> }
+interface PlanRec { id: string; req: { source: Source; prefix: string; skip: string[]; only?: string[]; dest_dir?: string }; ac: AbortController; state: PlanStatus['state']; seen: number; error?: string; plan?: Plan; todo: Item[]; done: Set<string>; at: number; done_p?: Promise<void> }
 interface JobRec { view: Job; ac: AbortController; items: Item[]; failed: Item[]; source: Source; plan_id: string; done: Promise<void>; stop?: () => void; ended: boolean }
 const plans = new Map<string, PlanRec>(), jobs = new Map<string, JobRec>()
 type Finished = Job & { _failed?: Item[]; _source?: Source }
@@ -133,11 +133,12 @@ export async function plan(req: Req): Promise<{ plan_id: string }> {
     if (!absDir(dest_dir)) throw bad('dest_dir must be a full folder path on this PC (no "..")')
     if (source.type === 'volume' && !prefix) throw bad('dest_dir with a volume needs a prefix naming one folder (the mapped folders are used otherwise)')
   }
+  if (r.files !== undefined && (!Array.isArray(r.files) || !r.files.length || r.files.some((x) => typeof x !== 'string' || !x || x.includes('/')))) throw bad('files is a list of file names in the prefix folder')
   sourceOf(source)   // refuses early: a storage that is not ready, or not of this kind
   if (source.type === 'storage' && !dest_dir && !(mounts.load().folders['comfy-shared'] || '').trim()) throw bad('No local folder is mapped for a storage download: map ComfyUI-Shared in Default Configuration, or give dest_dir.')
   const id = `ss-plan-${deps.now().toString(36)}-${(++seq).toString(36)}`
   for (const [k, p] of plans) if (deps.now() - p.at > PLAN_KEEP_MS) plans.delete(k)
-  const rec: PlanRec = { id, req: { source, prefix, skip: (r.skip_folders ?? []).map(String), ...(dest_dir ? { dest_dir } : {}) }, ac: new AbortController(), state: 'listing', seen: 0, todo: [], done: new Set(), at: deps.now() }
+  const rec: PlanRec = { id, req: { source, prefix, skip: (r.skip_folders ?? []).map(String), ...(r.files ? { only: r.files.map(String) } : {}), ...(dest_dir ? { dest_dir } : {}) }, ac: new AbortController(), state: 'listing', seen: 0, todo: [], done: new Set(), at: deps.now() }
   plans.set(id, rec)
   rec.done_p = doPlan(rec).catch((e) => { if (rec.ac.signal.aborted) rec.state = 'cancelled'; else { rec.state = 'failed'; rec.error = scrub((e as Error).message) } })
   return { plan_id: id }
@@ -180,6 +181,7 @@ async function doPlan(rec: PlanRec): Promise<void> {
       if (k.key.endsWith('/') || !k.key.startsWith(u.relStrip)) continue
       const rel = k.key.slice(u.relStrip.length), top = rel.includes('/') ? rel.split('/')[0] : TOP_NAME
       if (!rel) continue
+      if (rec.req.only && !rec.req.only.includes(rel)) continue
       if (!safeSub(rel)) { unsafeN++; if (unsafeNames.length < MAX_NAMES) unsafeNames.push(rel.slice(0, 120)); continue }
       if (publish.isWeight(rel)) { weights++; continue }
       const f = folders.get(top) ?? { name: top, files: 0, bytes: 0, skipped: false }

@@ -9,8 +9,8 @@
         <div class="mb-3" data-testid="sync-pull-on_change">
           <div class="fw-semibold small">{{ $t('volumes.onChange') }}</div>
           <div class="form-text mt-0 mb-1">{{ $t('volumes.onChangePullHelp') }}</div>
-          <div class="d-flex align-items-center gap-2 small py-1">
-            <input :id="`oc-push-${volume.id}`" type="checkbox" class="form-check-input mt-0" :checked="form.push" @change="setFlag(form, 'push', $event.target.checked)" data-testid="volume-autosync-push" />
+          <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0">
+            <input :id="`oc-push-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.push" @change="setFlag(form, 'push', $event.target.checked)" data-testid="volume-autosync-push" />
             <label class="mb-0" :for="`oc-push-${volume.id}`">{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</label>
           </div>
         </div>
@@ -30,6 +30,15 @@
       <div class="col-12 col-xl-6" data-testid="sync-push">
         <div class="fw-semibold">{{ $t('volumes.push') }}</div>
         <div class="form-text mt-0 mb-2" data-testid="sync-push-help">{{ $t('volumes.pushHelp') }}</div>
+        <div class="mb-3" data-testid="sync-push-on_change">
+          <div class="fw-semibold small">{{ $t('volumes.onChange') }}</div>
+          <div class="form-text mt-0 mb-1">{{ $t('volumes.onChangePushHelp') }}</div>
+          <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0">
+            <input :id="`oc-pull-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.pull" @change="setFlag(form, 'pull', $event.target.checked)" data-testid="volume-autosync-pull" />
+            <label class="mb-0" :for="`oc-pull-${volume.id}`">{{ $t('volumes.toTicked') }}</label>
+          </div>
+          <div v-if="form.pull && !destinations" class="form-text text-warning mt-0" data-testid="volume-autosync-nowhere">{{ $t('volumes.onChangeNowhere') }}</div>
+        </div>
         <div v-for="ev in PUSH" :key="ev" class="mb-3" :data-testid="`sync-push-${ev}`">
           <div class="fw-semibold small">{{ $t(`storage.event.${ev}`) }}</div>
           <div class="form-text mt-0 mb-1" data-testid="volume-event-help">{{ $t(`volumes.eventWhen.${ev}`) }}</div>
@@ -46,14 +55,6 @@
           </div>
           <div v-for="v in otherVolumes" :key="v.id" class="d-flex align-items-center gap-2 small py-1 text-body-secondary" data-testid="volume-event-notbuilt" data-kind="volume" :data-id="v.id" :data-event="ev">
             <input type="checkbox" class="form-check-input mt-0" disabled /><span>{{ $t('volumes.rulesSendsVolume', { name: v.name || v.id }) }}</span><span class="badge text-bg-secondary fw-normal">{{ $t('syncTargets.notBuilt') }}</span>
-          </div>
-        </div>
-        <div class="mb-2" data-testid="sync-push-on_change">
-          <div class="fw-semibold small">{{ $t('volumes.onChange') }}</div>
-          <div class="form-text mt-0 mb-1">{{ $t('volumes.onChangePushHelp') }}</div>
-          <div class="d-flex align-items-center gap-2 small py-1">
-            <input :id="`oc-pull-${volume.id}`" type="checkbox" class="form-check-input mt-0" :checked="form.pull" @change="setFlag(form, 'pull', $event.target.checked)" data-testid="volume-autosync-pull" />
-            <label class="mb-0" :for="`oc-pull-${volume.id}`">{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</label>
           </div>
         </div>
       </div>
@@ -104,6 +105,7 @@ const has = (ev, id) => list(ev).some((d) => d.id === id)
 // no rule of its own for an event: the All Volumes rules (volume '*') apply, said once
 const inherited = (ev) => !(own.value?.[ev] || []).length && (props.rules['*']?.[ev] || []).length > 0
 const otherVolumes = computed(() => props.volumes.filter((v) => v.id !== props.volume.id))
+const destinations = computed(() => PUSH.some((ev) => effective(ev).some((d) => d.type === 'storage' || d.type === 'local')))
 const count = computed(() => PUSH.reduce((n, ev) => n + list(ev).length + (hasLocal(ev) ? 1 : 0), 0))
 const summary = computed(() => `${t(props.settings?.enabled ? 'volumes.rulesAutoOn' : 'volumes.rulesAutoOff')}${newest.value ? ` (${newest.value.state})` : ''} · ${t('volumes.rulesRulesCount', { n: count.value })}`)
 async function tick(ev, id, box) {

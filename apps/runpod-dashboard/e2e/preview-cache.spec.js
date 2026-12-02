@@ -1,4 +1,4 @@
-import { test, expect, podCard } from './fixtures'
+import { test, expect, podCard, answerConfirm } from './fixtures'
 import { makeDpx } from '../src/utils/dpx-fixture.mjs'
 
 // Lucas, 2026-11-25: "on app refresh why do we have to reload all the previews, add a cache for this that survives restart." The small preview pictures (the pod's frame JPEGs, posters, thumbnails) are
@@ -69,7 +69,9 @@ test('a picture whose size or time changed is fetched again, and Clear Preview C
   expect(seen.jpgs.filter((f) => f === 'stamp-test.jpg').length).toBe(2)   // the second ask was the cache; the changed stamp went to the pod again
   const stats = await page.evaluate(async () => (await import('/src/utils/imgcache.js')).sharedImages().stats())
   expect(stats.count).toBeGreaterThanOrEqual(N)
-  await modal.getByTestId('pod-outputs-clear-previews').click()
+  await modal.getByTestId('pod-outputs-previews').click()
+  await page.getByTestId('pod-outputs-clear-previews').click()
+  await answerConfirm(page)
   await expect.poll(async () => page.evaluate(async () => (await import('/src/utils/imgcache.js')).sharedImages().stats().then((s) => s.count))).toBe(0)
 })
 

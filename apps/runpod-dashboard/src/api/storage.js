@@ -22,7 +22,7 @@ const ipc = core && {
   setDefault: guard((id) => core.invoke('storage', 'setDefault', [id]), mustRestart),
   uploads: guard(() => core.invoke('storage', 'uploads', []), { jobs: [] }),
   cancelUpload: guard((id) => core.invoke('storage', 'cancelUpload', [id]), mustRestart),
-  browse: guard((id, prefix) => core.invoke('storage', 'browse', [id, prefix || '']), mustRestart),
+  browse: guard((id, prefix, recursive) => core.invoke('storage', 'browse', [id, prefix || '', !!recursive]), mustRestart),
   usage: guard((id) => core.invoke('storage', 'usage', [id]), NO_USAGE),
 }
 const http = {
@@ -35,7 +35,7 @@ const http = {
   setDefault: guard(async (id) => (await axios.put(`${API_BASE}/storage/default`, { id })).data, mustRestart),
   uploads: guard(async () => (await axios.get(`${API_BASE}/storage/uploads`)).data, { jobs: [] }),
   cancelUpload: guard(async (id) => (await axios.post(`${API_BASE}/storage/uploads/${encodeURIComponent(id)}/cancel`)).data, mustRestart),
-  browse: guard(async (id, prefix) => (await axios.get(`${API_BASE}/storage/${encodeURIComponent(id)}/browse`, { params: { prefix: prefix || '' } })).data, mustRestart),
+  browse: guard(async (id, prefix, recursive) => (await axios.get(`${API_BASE}/storage/${encodeURIComponent(id)}/browse`, { params: { prefix: prefix || '', ...(recursive ? { recursive: 1 } : {}) } })).data, mustRestart),
   usage: guard(async (id) => (await axios.get(`${API_BASE}/storage/${encodeURIComponent(id)}/usage`)).data, NO_USAGE),
 }
 const raw = ipc || http
@@ -50,7 +50,7 @@ export const storageAPI = {
   setDefault: async (id) => { const r = (await raw.setDefault(id)) || {}; return { old: false, adapters: (r.adapters || []) } },
   reorder: async (ids) => { const r = (await raw.reorder(ids)) || {}; return { old: false, adapters: (r.adapters || []) } },
   /** One level of the bucket, read-only: { prefix, folders: string[], files: [{ name, bytes, modified }], truncated }. */
-  browse: async (id, prefix = '') => { const r = (await raw.browse(id, prefix)) || {}; return { ...r, prefix: r.prefix ?? prefix, folders: Array.isArray(r.folders) ? r.folders : [], files: Array.isArray(r.files) ? r.files : [] } },
+  browse: async (id, prefix = '', recursive = false) => { const r = (await raw.browse(id, prefix, recursive)) || {}; return { ...r, prefix: r.prefix ?? prefix, folders: Array.isArray(r.folders) ? r.folders : [], files: Array.isArray(r.files) ? r.files : [] } },
   /** What the bucket holds (read-only, listed by the core): { bytes, objects, as_of, state: 'done' | 'listing' | 'failed', objects_so_far?, error?, price_per_tb_month: number | null }. */
   usage: async (id) => { const r = (await raw.usage(id)) || {}; return { bytes: 0, objects: 0, as_of: '', price_per_tb_month: null, ...r } },
 }

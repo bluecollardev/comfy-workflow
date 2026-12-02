@@ -1,4 +1,4 @@
-import { test, expect, podCard, queueTab } from './fixtures'
+import { test, expect, podCard, queueTab, answerConfirm } from './fixtures'
 import { makeDpx } from '../src/utils/dpx-fixture.mjs'
 
 // The Generate window: what it generates for (This folder / All outputs), the always-visible scope alert, and previews counts that are exact without a tile having been on screen (docs/ADR-051).
@@ -109,8 +109,9 @@ test('the preview counts are exact without scrolling: cached previews are ready,
   await m.locator('[data-testid="outputs-tile"]').last().scrollIntoViewIfNeeded()   // tiles coming into view change nothing
   g = await openGenerate(page); await expect(g.getByTestId('pod-outputs-previews-counts')).toHaveText('5 ready · 0 waiting · 0 failed')
   await closeGenerate(page)
-  await page.getByTestId('pod-outputs-modal').getByTestId('pod-outputs-clear-previews').click()
   g = await openGenerate(page)
+  await g.getByTestId('pod-outputs-clear-previews').click()
+  await answerConfirm(page)
   await expect(g.getByTestId('pod-outputs-previews-counts')).toHaveText('0 ready · 5 waiting · 0 failed')
   await expect(g.getByTestId('pod-outputs-load-previews')).toHaveText('Generate all previews (5)')
 })
