@@ -105,6 +105,12 @@ describe('the S3 transport', () => {
     process.env.RUNPOD_S3_ACCESS_KEY = 'env_x'
     expect(sync.s3Env().AWS_ACCESS_KEY_ID).toBe('env_x')   // the environment wins
   })
+
+  it('runs aws with the app keys and no profile or session token left in the shell', () => {
+    const base = { PATH: '/bin', AWS_PROFILE: 'panama', AWS_DEFAULT_PROFILE: 'old', AWS_SESSION_TOKEN: 'tok', AWS_ACCESS_KEY_ID: 'shell', AWS_SECRET_ACCESS_KEY: 'shell' }
+    const env = sync.s3ProcessEnv((n) => ({ RUNPOD_S3_ACCESS_KEY: 'k', RUNPOD_S3_SECRET_KEY: 's' } as Record<string, string>)[n] ?? '', base)
+    expect(env).toEqual({ PATH: '/bin', AWS_ACCESS_KEY_ID: 'k', AWS_SECRET_ACCESS_KEY: 's' })
+  })
 })
 
 describe('the pull plan', () => {

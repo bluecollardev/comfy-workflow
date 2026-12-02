@@ -147,6 +147,12 @@ export function s3Env(lookup: (name: string) => string = settings.lookup): Recor
   return { AWS_ACCESS_KEY_ID: access, AWS_SECRET_ACCESS_KEY: secret }
 }
 
+/** The whole environment an `aws` call to RunPod's S3 runs in: the app's keys over the shell's. A profile or session token left in the shell (AWS_PROFILE, AWS_DEFAULT_PROFILE, AWS_SESSION_TOKEN) would sign with the wrong credentials (SignatureDoesNotMatch on CreateMultipartUpload), so they are dropped, as panama.ts does. */
+export function s3ProcessEnv(lookup: (name: string) => string = settings.lookup, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const { AWS_PROFILE: _p, AWS_DEFAULT_PROFILE: _d, AWS_SESSION_TOKEN: _t, ...rest } = base
+  return { ...rest, ...s3Env(lookup) }
+}
+
 export interface S3Options { mountPath?: string; dryRun?: boolean; exclude?: string[]; /** a push over S3 skips symbolic links (`--no-follow-symlinks`): following one is how a 2.1 TB tree fills a volume; rsync copies a link as a link, so the two transports agree that the contents are not sent */ noFollow?: boolean }
 
 // cp --recursive, not sync: sync struggles past 10,000 files (ADR-007 G), so the push goes folder by folder; a rerun
