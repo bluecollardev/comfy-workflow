@@ -410,7 +410,7 @@ export async function countFor(request: SyncRequest, client?: rp.RunPodClient, e
   }
   const transport = await transportFor(req.pod_id, client)
   const mountPath = configFor(req.pod_id).mount_path || '/workspace'
-  const wd = await plannedDeletes(req, steps, transport, mountPath, exec, new AbortController().signal, transport.kind === 's3' ? { ...process.env, ...sync.s3Env(settings.lookup) } : process.env).catch((e) => { if (e instanceof CoreError) throw e; return { items: [] as syncdelete.Match[], bytes: 0 } })
+  const wd = await plannedDeletes(req, steps, transport, mountPath, exec, new AbortController().signal, transport.kind === 's3' ? sync.s3ProcessEnv(settings.lookup) : process.env).catch((e) => { if (e instanceof CoreError) throw e; return { items: [] as syncdelete.Match[], bytes: 0 } })
   const dw = wantsDelete(req) ? { would_delete: wd.items, would_delete_bytes: wd.bytes } : {}
   if (transport.kind !== 'ssh') return { all: withRoom({}, none), ...dw }
   const progress = sync.progressFlag(await rsyncVersion())   // openrsync refuses --info=progress2 even on a dry run
@@ -527,7 +527,7 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
   if (req.direction === 'push' && !req.paths && !dry) for (const w of await symlinkWarnings(steps, transport.kind === 's3')) send(w)
   const mountPath = cfg.mount_path || '/workspace'
   const progress = dry || transport.kind !== 'ssh' ? '--progress' : sync.progressFlag(await rsyncVersion())
-  const env = transport.kind === 's3' ? { ...process.env, ...sync.s3Env(settings.lookup) } : process.env
+  const env = transport.kind === 's3' ? sync.s3ProcessEnv(settings.lookup) : process.env
   const parallel = req.paths ? parallelFor(req.pod_id) : Math.max(1, cfg.sync_parallel || 1)
   const held = idle.entry(req.pod_id)?.minutes
   if (held) idle.register(req.pod_id, 0)   // not stopped mid-copy; restored below
