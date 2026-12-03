@@ -149,6 +149,11 @@ function loadPreviews() {
   previewsStore.start(dpxMissing.value.map((r) => ({ key: tkey(r), job: tjob(r), name: r.name })), props.volume?.name || '', lvPath.value, false, '')
 }
 const stopPreviews = () => previewsStore.stop()
+function openFile(r) {   // an image or a video opens the viewer; a DPX frame opens the DPX viewer on that frame, the folder's DPX files as its sequence
+  if (!isDpx(r.name)) { viewing.value = { file: fileOf(r) }; return }
+  const seq = (lv.value?.files || []).filter((f) => isDpx(f.name))
+  dpx.value = { frames: seq.map(fileOf), start: Math.max(0, seq.findIndex((f) => f.name === r.name)) }
+}
 async function goLevel(p) {
   const mine = ++lvSeq
   lvLoading.value = true; lvError.value = ''; lvFilter.value = ''; resetThumbs()
