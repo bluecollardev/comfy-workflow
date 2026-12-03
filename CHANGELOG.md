@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.8.9 (2026-12-03)
+
+- **fix(electron): `spawn aws ENOENT` when the app is opened from Finder or the Dock.** A packaged app gets launchd's bare PATH, so Homebrew's `aws` was invisible to auto sync, publish, delete and the Panama import. The app now adds `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin` (those that exist) to its PATH at startup. `electron/tool-path.cjs`, 3 tests. The AWS CLI still has to be installed (`brew install awscli`).
+
 ## v1.8.0 (2026-11-28)
 
 - **feat(sync): rules per event and per volume** (ADR-069, ADR-072): Generated, Approved and Published each send to storages and to This PC. This PC can also pull from a storage on those events, or by hand (Pull Now). Auto Sync (On Change) stays on the volume and This PC rows.
