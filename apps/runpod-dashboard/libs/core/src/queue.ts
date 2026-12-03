@@ -149,7 +149,12 @@ const realDeps: Deps = {
     if (!vol) throw new CoreError(400, `The network volume "${want}" is not one of your volumes: pick a volume for the import.`)
     if (!vol.is_default) await volumes.useAsDefault(want)
   },
-  cardPrice: async (gpu) => (await pods.gpuMenu()).gpus.find((g) => g.value === gpu)?.price ?? null,
+  cardPrice: async (gpu) => {
+    const menu = (await pods.gpuMenu()).gpus
+    // auto = the cheapest card in stock among the cards auto may pick: price it at that card
+    if (gpu === 'auto') { const ps = menu.filter((g) => g.value !== 'auto' && (g as { auto?: boolean }).auto && g.in_stock && g.price != null).map((g) => g.price as number); return ps.length ? Math.min(...ps) : null }
+    return menu.find((g) => g.value === gpu)?.price ?? null
+  },
   stopPod: async (id) => { await pods.stop(id) },
   planPull: async (round, shots) => { const p = await podpull.plan(round, shots?.length ? { shots } : {}); return { price_per_hour: p.price_per_hour, ceiling_minutes: p.ceiling_minutes, bytes: p.bytes } },
   pull: async (round, shots) => podpull.pull(round, shots?.length ? { shots } : {}),
@@ -277,7 +282,12 @@ async function readyOutputs(o: ImportOpts, by: string): Promise<OutputsChoice> {
 const outputsRec = (out: OutputsChoice) => ({ ...(out.generate_outputs ? { generate_outputs: true } : {}), ...(out.publish ? { publish: out.publish } : {}), ...(out.generate_outputs && out.convert_rec709 !== undefined ? { convert_rec709: out.convert_rec709 } : {}) })
 const outputsWords = (out: OutputsChoice) => (out.generate_outputs ? `; then generate the outputs${out.convert_rec709 === false ? ' (tag only: the frames\' signal kept)' : ' (converted to Rec.709)'}${out.publish ? ` and publish them to ${out.publish.slack ? 'S3 and Slack' : 'S3'}` : ''}` : '')
 
+function checkRoundName(round: string): void {
+  const bad = pods.roundNameProblem(round)
+  if (bad) throw new CoreError(400, `${bad} (got ${JSON.stringify(String(round).slice(0, 80))}): give the round's own folder name, not a path.`)
+}
 async function planBase(round: string, o: ImportOpts = {}): Promise<ImportPlan> {
+  checkRoundName(round)
   if (o.source === 'volume') return planVolumeImport(round, o)
   if (o.source && o.source !== 'panama-s3') throw new CoreError(400, `Unknown source "${o.source}": use panama-s3 (BH) or volume.`)
   checkCards(o)
@@ -304,6 +314,7 @@ const volumeIdOf = (o: ImportOpts) => (o.volume_id || volumeround.defaultVolumeI
 
 /** What running a volume round's shots would do and cost, before it does anything: the shots (locked ones listed and refused when asked for), the graphs as the Workflows panel names them, and the estimate against the caps. Reads the volume's listing only. */
 export async function planVolumeImport(round: string, o: ImportOpts = {}): Promise<ImportPlan> {
+  checkRoundName(round)
   refuseOverwrite(o)
   checkCards(o)
   const volumeId = volumeIdOf(o)
@@ -330,7 +341,7 @@ export async function planVolumeImport(round: string, o: ImportOpts = {}): Promi
   const limit = [cap, remaining].filter((x): x is number => x != null).reduce<number | null>((a, x) => (a == null ? x : Math.min(a, x)), null)
   const over = limit != null && est != null && est > limit
   const assumption = `${graphs} graph(s) x ${secs} s each (${med.seconds != null ? `the median of ${med.samples} run(s) in the History` : `no run in the History: the default ${volumeround.DEFAULT_SECONDS_PER_GRAPH} s`}) x the pod's hourly price (${poolPrice != null ? `$${poolPrice}/h for the pool card ${poolGpu()}` : 'the pool card has no price'}; a card chosen for a shot is priced at its own).${severalCards(o) ? ` ${MOST_EXPENSIVE}` : ''}`
-  const blocked = refused.length ? `${refused.join(', ')} ${refused.length === 1 ? 'is' : 'are'} locked (client-approved, or under 04_GRAPH): listed for reference, never run (Binc's rules).` : over ? `The estimate $${est} passes the ${cap != null && est! > cap ? `cap $${cap}` : `USD ${remaining} left of the agent spend cap`}: raise the cap on purpose, or choose fewer shots.` : est == null ? 'The pool card has no price: choose a card for the shots.' : undefined
+  const blocked = refused.length ? `${refused.join(', ')} ${refused.length === 1 ? 'is' : 'are'} locked (client-approved, or under 04_GRAPH): listed for reference, never run (Binc's rules).` : over ? `The estimate $${est} passes the ${cap != null && est! > cap ? `cap $${cap}` : `USD ${remaining} left of the agent spend cap`}: raise the cap on purpose, or choose fewer shots.` : est == null ? `The pool card (${poolGpu()}) has no price right now: it is not in stock at the volume's datacenter, or RunPod could not be reached. Choose a card for each shot, or change the default card in Default Configuration.` : undefined
   return { round, shots, price_per_hour: poolPrice, pull_hours: 0, est_total_usd: est, max_pods: max, cost_cap_usd: cap, cap_enabled: capOn, over_cap: over,
     source: 'volume', volume_id: volumeId, graphs, graphs_by_shot: graphsBy, seconds_per_graph: secs, samples: med.samples, locked: info.locked, refused, remaining_usd: remaining, assumption, ...(blocked ? { blocked } : {}) }
 }
@@ -373,6 +384,7 @@ const newId = (p: string) => `${p}-${deps.now().getTime().toString(36)}-${(seq++
 
 /** Queue the import: one pull, one run per shot. `approved_by` is the one approval for everything it starts. */
 export async function importRound(round: string, o: ImportOpts = {}): Promise<ImportRec> {
+  checkRoundName(round)
   if (o.source === 'volume') return importVolumeRound(round, o)
   const by = (o.approved_by || '').trim()
   if (!by) throw new CoreError(400, 'An import spends money on pods: say who approves it (approved_by).')
