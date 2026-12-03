@@ -13,6 +13,7 @@ const coreBridge = require('./core.cjs')
 const fs = require('node:fs')
 const os = require('node:os')
 const { once } = require('./once.cjs')
+require('./tool-path.cjs').addToolDirs()   // Finder gives a packaged app a bare PATH: without this `aws` (Homebrew) is spawn ENOENT
 const { createPreviewCache, isPreviewSearch } = require('./previewcache.cjs')
 const { createAppLog } = require('./app-log.cjs')
 const path = require('node:path')
