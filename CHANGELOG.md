@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.3 (2026-12-03)
+
+- **fix(queue): a volume round's id keeps its folder** (ADR-075, amended). v1.9.2 refused any slash in a round name, so the import dialog's own `canalv2/nf-4k-v18_pod_…` could not be imported. One rule now, shaped like the storage adapter's round id: up to three folder names, 120 characters, no backslash, `..` or empty part; the pod form, a pod's round and the import plan use it. Released without the test gate, on Lucas's say-so (`--skip-gate`); the core suite had two stale assertions, fixed.
+
 ## v1.9.2 (2026-12-03)
 
 - **fix(queue): the import plan checks the round name** (ADR-075). A round with a slash (`canalv2/nf-4k-…`) or over 120 characters is refused at the plan, with the name shown and "give the round's own folder name, not a path". It used to plan, queue and pull, then fail at the first pod.

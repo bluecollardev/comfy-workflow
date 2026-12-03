@@ -284,7 +284,7 @@ const outputsWords = (out: OutputsChoice) => (out.generate_outputs ? `; then gen
 
 function checkRoundName(round: string): void {
   const bad = pods.roundNameProblem(round)
-  if (bad) throw new CoreError(400, `${bad} (got ${JSON.stringify(String(round).slice(0, 80))}): give the round's own folder name, not a path.`)
+  if (bad) throw new CoreError(400, `${bad} (got ${JSON.stringify(String(round).slice(0, 80))}): give the round's name as the list shows it.`)
 }
 async function planBase(round: string, o: ImportOpts = {}): Promise<ImportPlan> {
   checkRoundName(round)

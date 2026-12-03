@@ -149,13 +149,18 @@ async function recordPod(action: history.PodAction, podId: string, client?: rp.R
   } catch { /* never in the way */ }
 }
 
-const ROUND_BAD = 'A round name is at most 120 characters and has no slash'
-/** The one rule for a round name (a folder under rounds/): the pod forms, the pod's round and the import plan all use it, so a bad name fails where it is typed, not at the first pod. */
-export function roundNameProblem(r: unknown): string | null { const v = String(r ?? '').trim(); return v.length > 120 || /[\\/]/.test(v) ? ROUND_BAD : null }
+const ROUND_BAD = 'A round name is at most 120 characters; a round on a volume may sit in up to two folders (folder/round), with no backslash, empty part or ..'
+/** The one rule for a round name: a folder under rounds/, or `<folder>/<round>` for a volume round an adapter holds in a folder (ADR-073, volumeround.roundId). The pod forms, a pod's round and the import plan all use it. */
+export function roundNameProblem(r: unknown): string | null {
+  const v = String(r ?? '').trim()
+  if (!v) return null
+  const parts = v.split('/')
+  return v.length > 120 || v.includes('\\') || parts.length > 3 || parts.some((x) => !x || x === '.' || x === '..') ? ROUND_BAD : null
+}
 
 export async function create(req: CreatePodRequest, client?: rp.RunPodClient, credentialsEnv: Record<string, string> = {}, note?: string): Promise<PodStatus> {
   if (!req.name?.trim()) throw bad('A pod needs a name')
-  if (req.round && (req.round.length > 120 || /[\\/]/.test(req.round))) throw bad('A round name is at most 120 characters and has no slash')   // before anything is spent
+  { const bad1 = roundNameProblem(req.round); if (bad1) throw bad(bad1) }   // before anything is spent
   const { cfg, own } = effectiveConfig(req)
   const { input, idleMinutes, ranked } = plan(req, cfg, credentialsEnv)
   if (mounts.dryRun(cfg)) {
@@ -182,7 +187,7 @@ export async function create(req: CreatePodRequest, client?: rp.RunPodClient, cr
 /** A new pod goes into the round it was asked for (ADR-039); returns the round, or '' for none. */
 function putInRound(id: string, round?: string): string {
   const r = String(round ?? '').trim()
-  if (r.length > 120 || /[\\/]/.test(r)) throw bad('A round name is at most 120 characters and has no slash')
+  { const bad1 = roundNameProblem(r); if (bad1) throw bad(bad1) }
   if (r) podrounds.set(id, r)
   return r
 }
@@ -332,7 +337,7 @@ export async function rename(podId: string, name: string, client?: rp.RunPodClie
 /** Put a pod in a round (ADR-039), or take it out with an empty round. A map on our side only; the pod is not touched. */
 export async function setRound(podId: string, round: string, client?: rp.RunPodClient): Promise<{ pod_id: string; round: string | null }> {
   const r = String(round ?? '').trim()
-  if (r.length > 120 || /[\\/]/.test(r)) throw bad('A round name is at most 120 characters and has no slash')
+  { const bad1 = roundNameProblem(r); if (bad1) throw bad(bad1) }
   await get(podId, client)   // a clear 404 for a pod that is not there
   podrounds.set(podId, r)
   history.record({ kind: 'pod', action: 'moved', pod_id: podId, name: podnames.get(podId) || podId, detail: r ? `put in round ${r}` : 'taken out of its round' })
