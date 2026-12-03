@@ -306,6 +306,12 @@ describe('a rounds folder under workflows/ and a chosen adapter (ADR-073)', () =
     expect(c).toMatchObject({ adapter: 'canal-rounds-layout', shots: ['archival-080'] }); expect(c.graphs.map((g) => g.path)).toEqual([`canalv2/${CAN}/archival-080/archival-080_pod_x/archival-080_pod.json`])
     expect(await volumeround.describeRound(VOL, `canalv2/${NF}`, nf)).toMatchObject({ adapter: 'nf-rounds-layout', shots: ['nf-01'] })
   })
+  it('a named adapter that finds nothing does not hide a round another adapter can read', async () => {
+    const forced = await volumeround.describeRound(VOL, `canalv2/${NF}`, { aws: nfAws, adapter: 'canal-rounds-layout' })   // the canal adapter finds no nf graphs: the nf adapter is asked
+    expect(forced).toMatchObject({ adapter: 'nf-rounds-layout', shots: ['nf-01'] })
+    const plain = await volumeround.describeRound(VOL, `canalv2/${CAN}`, { aws: nfAws, adapter: 'nf-rounds-layout' })
+    expect(plain).toMatchObject({ adapter: 'canal-rounds-layout', shots: ['archival-080'] })
+  })
   it('reads the root and the adapter from the settings, falls back to the adapter\'s own root, and refuses a root that climbs out', async () => {
     process.env.ROUNDS_ROOT = 'canalv2'; process.env.ROUNDS_ADAPTER = 'nf-rounds-layout'
     try { expect((await volumeround.describeRound(VOL, NF, { aws: nfAws })).shots).toEqual(['nf-01']) } finally { delete process.env.ROUNDS_ROOT; delete process.env.ROUNDS_ADAPTER }

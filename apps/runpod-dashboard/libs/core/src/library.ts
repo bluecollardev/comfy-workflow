@@ -85,7 +85,7 @@ async function volumeItems(o: ListOpts): Promise<LibraryItem[]> {
       } catch (e) { out.push({ source: 'volume', id: n, name: n, kind: 'round', volume_id: id, shots: [], staged: true, verified: false, importable: false, note: (e as Error).message }) }
     }
   }
-  await Promise.all([worker(), worker(), worker()])
+  await Promise.all(Array.from({ length: 8 }, () => worker()))   // eight rounds read at once: read-only S3 listings
   return out.sort((x, y) => x.name.localeCompare(y.name))
 }
 
