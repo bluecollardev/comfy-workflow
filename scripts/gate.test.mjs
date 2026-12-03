@@ -50,3 +50,19 @@ test('a skip needs a reason and is recorded with it', () => {
 test('the fingerprint is stable and ignores the order files were created in', () => {
   const root = repo(); const a = fingerprint(root); const b = fingerprint(root); assert.equal(a.sha, b.sha); assert.ok(a.files >= 3); rmSync(root, { recursive: true, force: true })
 })
+test('a fast pass is enough for a patch and not for a minor; a full pass is enough for both', () => {
+  const root = repo(); write(root, ['core', 'smoke'], 'fast')
+  assert.equal(check(root).ok, true); assert.match(check(root).message, /\(fast\)/)
+  const r = check(root, { require: 'full' }); assert.equal(r.ok, false); assert.match(r.message, /fast gate passed/)
+  write(root, ['core', 'browser', 'electron'], 'full'); assert.equal(check(root, { require: 'full' }).ok, true); assert.equal(check(root).ok, true); rmSync(root, { recursive: true, force: true })
+})
+test('a record from before the levels counts as full', () => {
+  const root = repo(); write(root, ['core']); const f = join(root, '.gate/last-pass.json'); const rec = JSON.parse(readFileSync(f, 'utf8')); delete rec.level; writeFileSync(f, JSON.stringify(rec))
+  assert.equal(check(root, { require: 'full' }).ok, true); rmSync(root, { recursive: true, force: true })
+})
+test('a fast pass warns when no full gate has passed for a week', () => {
+  const root = repo(); write(root, ['core'], 'fast'); assert.match(check(root).message, /no full gate has ever passed/)
+  write(root, ['core'], 'full'); write(root, ['core'], 'fast')
+  assert.doesNotMatch(check(root).message, /WARNING/)
+  assert.match(check(root, { now: Date.now() + 8 * 86_400_000, maxAgeHours: 24 * 9 }).message, /8 days ago/); rmSync(root, { recursive: true, force: true })
+})

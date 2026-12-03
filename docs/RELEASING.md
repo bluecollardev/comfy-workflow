@@ -47,3 +47,7 @@ An unsigned Mac app is blocked on macOS 15 and later. `./start.sh package mac` (
 - `CSC_NAME="Developer ID Application: Name (TEAMID)"` (or `CSC_LINK` and `CSC_KEY_PASSWORD` for a .p12), and
 - `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` (an app-specific password), `APPLE_TEAM_ID`.
 This needs an Apple Developer ID Application certificate from a paid Apple Developer account. Until it exists, the download page offers the Terminal `curl` install (no quarantine flag, so no warning) and the Open Anyway steps.
+
+## The gate has two levels (2026-12-03)
+
+`./start.sh test --fast` (core, MCP, IPC, unit and the smoke list `e2e/smoke.txt`, about two minutes) is enough for `release patch`. A minor, a major or an explicit version needs `./start.sh test` (everything, about ten minutes). A fast pass warns when no full pass has been recorded for a week. ADR-005, amendment 2026-12-03.

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // The release gate (docs/ADR-005, amended 2026-11-19): `./start.sh test` writes a pass record when EVERY suite passes; `./start.sh release` refuses
 // unless the record matches the code about to be released. A deliberate skip is allowed only with a reason, and is recorded.
-//   node scripts/gate.mjs write [--suites "core,mcp,ipc,unit,browser,electron"]
-//   node scripts/gate.mjs check [--max-age-hours 24]       exit 0 = a current pass exists, exit 1 = not
+//   node scripts/gate.mjs write [--suites "core,mcp,ipc,unit,browser,electron"] [--level full|fast]
+//   node scripts/gate.mjs check [--max-age-hours 24] [--require full|fast]   exit 0 = a current pass exists, exit 1 = not
+// Two levels (ADR-005, amended 2026-12-03): `full` is every suite; `fast` is core, mcp, ipc, unit and the smoke list of browser files (e2e/smoke.txt). A patch release accepts either;
+// a minor, a major or an explicit version needs `full`. A full pass is also kept in .gate/last-full.json, so a patch can warn when none has run for a week.
 //   node scripts/gate.mjs skip --reason "Lucas: no tests for this patch"
 // The fingerprint covers what the tests exercise (apps/runpod-dashboard, start.sh, scripts) and NOT what a release itself changes (package.json,
 // package-lock.json, build/build-info.json), so a pass stays valid through the version bump and the build-info commit.
@@ -28,22 +30,32 @@ export function fingerprint(root) {
 const gateDir = (root) => join(root, '.gate')
 const passFile = (root) => join(gateDir(root), 'last-pass.json')
 
-export function write(root, suites = []) {
+const fullFile = (root) => join(gateDir(root), 'last-full.json')
+export function write(root, suites = [], level = 'full') {
   const fp = fingerprint(root)
   mkdirSync(gateDir(root), { recursive: true })
-  const rec = { at: new Date().toISOString(), head: git(root, ['rev-parse', 'HEAD']).trim(), fingerprint: fp.sha, files: fp.files, suites }
+  const rec = { at: new Date().toISOString(), head: git(root, ['rev-parse', 'HEAD']).trim(), fingerprint: fp.sha, files: fp.files, suites, level }
   writeFileSync(passFile(root), JSON.stringify(rec, null, 2) + '\n')
+  if (level === 'full') writeFileSync(fullFile(root), JSON.stringify({ at: rec.at, head: rec.head }, null, 2) + '\n')
   return rec
 }
+/** Days since the last FULL pass on any code, or null when there never was one. */
+export function daysSinceFull(root, now = Date.now()) {
+  try { return (now - new Date(JSON.parse(readFileSync(fullFile(root), 'utf8')).at).getTime()) / 86_400_000 } catch { return null }
+}
 /** { ok, message } : ok only when a pass exists, is not older than maxAgeHours and was recorded for exactly this code. */
-export function check(root, { maxAgeHours = 24, now = Date.now() } = {}) {
+export function check(root, { maxAgeHours = 24, now = Date.now(), require = 'fast' } = {}) {
   if (!existsSync(passFile(root))) return { ok: false, message: 'No passing gate on record. Run ./start.sh test (core, MCP, IPC, unit, browser and the real app) first.' }
   let rec; try { rec = JSON.parse(readFileSync(passFile(root), 'utf8')) } catch { return { ok: false, message: 'The gate record is unreadable. Run ./start.sh test again.' } }
   const ageH = (now - new Date(rec.at).getTime()) / 3_600_000
   if (!(ageH >= 0) || ageH > maxAgeHours) return { ok: false, message: `The last passing gate is ${Number.isFinite(ageH) ? Math.round(ageH) + ' hours' : 'of unknown age'} old (limit ${maxAgeHours}). Run ./start.sh test again.` }
   const fp = fingerprint(root)
   if (fp.sha !== rec.fingerprint) return { ok: false, message: 'The code changed since the last passing gate (' + rec.at + '). Run ./start.sh test again on this code.' }
-  return { ok: true, message: `Gate passed at ${rec.at} on this exact code (${(rec.suites || []).join(', ') || 'all suites'}).` }
+  const level = rec.level || 'full'   // a record from before the levels was a full one
+  if (require === 'full' && level !== 'full') return { ok: false, message: 'Only the fast gate passed on this code. A minor, a major or an explicit version needs the full gate: run ./start.sh test.' }
+  const d = daysSinceFull(root, now)
+  const stale = level === 'fast' && (d === null || d > 7) ? ` WARNING: ${d === null ? 'no full gate has ever passed here' : `the last full gate was ${Math.round(d)} days ago`}; run ./start.sh test this week.` : ''
+  return { ok: true, message: `Gate (${level}) passed at ${rec.at} on this exact code (${(rec.suites || []).join(', ') || 'all suites'}).${stale}` }
 }
 export function skip(root, reason) {
   if (!String(reason || '').trim()) throw new Error('A skipped gate needs a reason in words.')
@@ -58,8 +70,8 @@ if (import.meta.url === `file://${resolve(process.argv[1] || '')}`) {
   const opt = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined }
   const root = toplevel()
   try {
-    if (cmd === 'write') { const r = write(root, (opt('--suites') || 'core,mcp,ipc,unit,browser,electron').split(',')); console.log(`gate pass recorded (${r.files} files, ${r.suites.join(', ')})`) }
-    else if (cmd === 'check') { const r = check(root, { maxAgeHours: Number(opt('--max-age-hours')) || 24 }); console.log(r.message); process.exit(r.ok ? 0 : 1) }
+    if (cmd === 'write') { const r = write(root, (opt('--suites') || 'core,mcp,ipc,unit,browser,electron').split(','), opt('--level') === 'fast' ? 'fast' : 'full'); console.log(`gate pass recorded (${r.files} files, ${r.suites.join(', ')})`) }
+    else if (cmd === 'check') { const r = check(root, { maxAgeHours: Number(opt('--max-age-hours')) || 24, require: opt('--require') === 'full' ? 'full' : 'fast' }); console.log(r.message); process.exit(r.ok ? 0 : 1) }
     else if (cmd === 'skip') { skip(root, opt('--reason')); console.log('gate skip recorded in .gate/skips.log') }
     else { console.error('usage: gate.mjs write | check | skip --reason "..."'); process.exit(2) }
   } catch (e) { console.error(e.message); process.exit(2) }

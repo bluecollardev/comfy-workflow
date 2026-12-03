@@ -86,3 +86,18 @@ Lucas: "make sure our testing gate is enabled ... make sure you are running the 
 - **The one way round is explicit and on the record:** `./start.sh release patch --skip-gate "Lucas: no tests for this patch"` writes the reason to `.gate/skips.log` and prints a warning; a skip is also stated in the CHANGELOG entry. Nobody (and no agent) skips without a person saying so for that release.
 - **Tests of the gate itself:** `scripts/gate.test.mjs` (a pass for the same code, through a version bump, invalidated by changed, added or removed code, ignoring docs, the age limit, skips need a reason).
 
+
+## Amendment 2026-12-03: a fast gate for patches
+
+Lucas, 2026-12-03: "less fucking versions more fucking product", "it's too slow", "Fast gate for patches ... change this". The full gate is about ten minutes (1,065 browser tests, then the Electron suite), and a flaky test or a rerun costs all of it again. So the gate has two levels (`scripts/gate.mjs`, `./start.sh test`):
+
+| Level | Command | Runs | About |
+|---|---|---|---|
+| full | `./start.sh test` | core, MCP, IPC, unit, the whole browser suite, the real app (Electron) | 10 min |
+| fast | `./start.sh test --fast` | core, MCP, IPC, unit and the browser files in `apps/runpod-dashboard/e2e/smoke.txt` (create pod, volumes, import round and its options, rounds root, adapters; about 60 tests) | 2 min |
+
+- A **patch** release (`./start.sh release patch`) accepts either pass, recorded for exactly this code and under 24 hours old.
+- A **minor**, a **major** and an **explicit version** need the full pass.
+- A fast pass prints a warning when no full pass has been recorded for a week (`.gate/last-full.json`); run `./start.sh test` that week. The warning does not refuse the release.
+- `--skip-gate "reason"` is unchanged. A record from before the levels counts as full.
+- The smoke list is a file, so adding a spec to it is one line. This amendment replaces the standing "full gate before every release" rule for patches only.

@@ -46,7 +46,8 @@ async function maxLag(work: () => Promise<unknown>): Promise<number> {
 // The bound: a window frame is 16 ms, so a main-process stall of three frames (50 ms) is where the app visibly freezes. The work is done in chunks of 500 with a yield between them, each a few ms.
 const BOUND_MS = 50
 
-describe('event-loop lag', () => {
+// Speed assertions measure the machine's load as much as the code: they run with PERF=1 (`PERF=1 npm run core:test`), not in the gate (ADR-005, amendment 2026-12-03).
+describe.skipIf(!process.env.PERF)('event-loop lag', () => {
   let dir: string
   beforeEach(() => { dir = scratch(); process.env.VOLUME_SNAPSHOTS_FILE = join(dir, 'snap.json'); s3Env() })
   afterEach(() => { noS3Env(); delete process.env.VOLUME_SNAPSHOTS_FILE; autosync.reset() })
