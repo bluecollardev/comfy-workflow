@@ -98,6 +98,15 @@ describe('planning', () => {
   })
 })
 
+describe('a round name is checked when the import is planned (ADR-075)', () => {
+  it('refuses a path or an over-long name before any pod is made', async () => {
+    await expect(queue.planImport('rounds/' + ROUND)).rejects.toThrow(/no slash.*not a path/)
+    await expect(queue.planImport('a'.repeat(121))).rejects.toThrow(/at most 120/)
+    await expect(queue.planVolumeImport('x\\y', { source: 'volume', volume_id: 'v' })).rejects.toThrow(/no slash/)
+    await expect(queue.importRound('rounds/' + ROUND, { approved_by: 'Lucas' })).rejects.toThrow(/no slash/)
+  })
+})
+
 describe('importing', () => {
   it('needs a name behind the spend, makes a pull and one run per shot, and refuses a second active import of the round', async () => {
     world()

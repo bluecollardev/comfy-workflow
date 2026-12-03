@@ -149,6 +149,10 @@ async function recordPod(action: history.PodAction, podId: string, client?: rp.R
   } catch { /* never in the way */ }
 }
 
+const ROUND_BAD = 'A round name is at most 120 characters and has no slash'
+/** The one rule for a round name (a folder under rounds/): the pod forms, the pod's round and the import plan all use it, so a bad name fails where it is typed, not at the first pod. */
+export function roundNameProblem(r: unknown): string | null { const v = String(r ?? '').trim(); return v.length > 120 || /[\\/]/.test(v) ? ROUND_BAD : null }
+
 export async function create(req: CreatePodRequest, client?: rp.RunPodClient, credentialsEnv: Record<string, string> = {}, note?: string): Promise<PodStatus> {
   if (!req.name?.trim()) throw bad('A pod needs a name')
   if (req.round && (req.round.length > 120 || /[\\/]/.test(req.round))) throw bad('A round name is at most 120 characters and has no slash')   // before anything is spent
