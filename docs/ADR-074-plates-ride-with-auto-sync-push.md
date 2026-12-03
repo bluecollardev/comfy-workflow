@@ -1,0 +1,19 @@
+# ADR-074: Plates ride with Auto Sync Push
+
+Status: accepted (Lucas, 2026-12-03: "plates should sync too"). Amends ADR-007 (plates "up once, with a named yes") and ADR-046 (plates never part of Auto sync).
+
+## Context
+Auto Sync Push watched only the mapped ComfyUI-Shared folders (`input`, `workflows`; `models` never). The mapped plates folder was excluded on purpose: plates are the client's read-only material, and ADR-007 had them go up once, by hand. In practice that left the plates missing from the volume until someone ran a manual Sync, and an agent reporting "Auto Sync Push is on" could not get them there.
+
+## Decision
+- A per-pod and per-volume Auto sync setting **`plates`** (default **on**), next to `pull` and `push`. It only means something while **Push** is on.
+- While Push and Plates are on and the plates folder is mapped, a watcher on that folder re-arms a quiet timer for each change (OS litter, git and caches ignored). **60 s** after the last change (`PLATES_QUIET_MS`: DPX sequences are written over minutes) one **plates-only folder push** runs: `only: ['plates'], plates: true, existing: 'size', trigger: 'auto-sync:plates'`.
+- That run is the existing sync, so it keeps ADR-007's rules: **additive, never deleting**; what the volume already has at the same size is skipped, so a change re-sends only what is missing. It works over the S3 transport (no pod).
+- The named yes is the one Auto sync was switched on with (`approved_by`); the push carries it, so the plates rule in `syncrun.planFor` ("Plates leaving this PC need a named yes") still holds. Turning Plates off, Push off, pausing Auto sync, or unmapping the folder stops it.
+- It is a folder push, not a `paths` push: the `paths` machinery stays ComfyUI-Shared only. The project tree is still never part of Auto sync.
+
+## Consequences
+- The first quiet minute after Push is switched on and the plates folder changes, a large initial upload can start. It is one transfer at a time per pod (the controller's busy rule), shown in the Sync runs list as `auto-sync:plates`.
+- A push that finds the controller busy retries after the next change, not on a timer.
+- Turn it off with `plates: false` in the Auto sync settings (`autosync.set(pod, { plates: false })`); the Sync window's manual plates push is unchanged.
+- Binc's governance still says uploads of their material need a named yes; Lucas owns this tool and gave it. Tell Binc before relying on it for CANALV2 plates.

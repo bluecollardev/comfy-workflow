@@ -4,7 +4,7 @@
  * the existing sync (syncrun.ts) with a `paths` list. The fast path: a run started from the app tells `notifyOutputs` which files it made and they are pulled at once.
  *
  * Rules it keeps:
- *  - Additive and never deleting. The project tree and plates are never part of it (a `paths` sync touches ComfyUI-Shared only).
+ *  - Additive and never deleting. The project tree is never part of it (a `paths` sync touches ComfyUI-Shared only). Plates ride with Push (ADR-074): their own watcher, and a plates-only folder push once the folder has been quiet for PLATES_QUIET_MS.
  *  - A file already here with the same size is skipped. A file changed on BOTH sides since the last sync (the per-pod manifest decides) is a conflict: reported in
  *    status().conflicts and skipped, never overwritten. Changed only here: left alone. Exists here, differs, and was never synced: a conflict.
  *  - Size gate: more than 5 GB in one pull waits in state needs_approval until approve(pod, true) (false skips it and drops it).
@@ -54,6 +54,8 @@ export interface Entry { prefix?: string; paths?: string[] }
 
 export const TICK_MS = 30_000
 export const GATE_BYTES = 5e9
+/** Plates are DPX sequences written over minutes: the plates folder must be quiet this long before a push starts (ADR-074). */
+export const PLATES_QUIET_MS = 60_000
 export const DONE_SHOW_MS = 10_000
 export const RETRY_MS = 5 * 60_000
 export const PLAN_TIMEOUT_MS = 5 * 60_000
@@ -77,6 +79,8 @@ export interface Deps {
   tail(volumeId: string): Promise<string>
   files(volumeId: string, entries: Entry[]): Promise<Remote[]>
   localRoot(podId: string): string | null
+  /** The mapped plates folder on this PC (ADR-074), null when it is not mapped */
+  platesRoot(podId: string): string | null
   stat(abs: string): Promise<{ size: number; mtimeMs: number } | null>
   run(req: syncrun.SyncRequest, send: (e: syncrun.SyncEvent) => void, signal: AbortSignal): Promise<syncrun.SyncResult>
   reconcile(volumeId: string, extra: string[]): Promise<unknown>
@@ -122,6 +126,7 @@ const realDeps = (): Deps => ({
   tail: (vol) => journal.tail(vol),
   files: remoteFiles,
   localRoot: (id) => mounts.folderRows(cfgOf(id)).find((r) => r.key === 'comfy-shared')?.local || null,
+  platesRoot: (id) => mounts.folderRows(cfgOf(id)).find((r) => r.key === 'plates')?.local || null,
   stat: async (abs) => { try { const s = await fsStat(abs); return s.isFile() ? { size: s.size, mtimeMs: s.mtimeMs } : null } catch { return null } },
   run: (req, send, signal) => syncrun.run(req, send, signal),
   reconcile: (vol, extra) => changes.reconcile(vol, { extra }),
@@ -563,6 +568,45 @@ async function syncWatchers(): Promise<void> {
   }
 }
 
+// ----- plates (ADR-074) -----
+
+const platePushers = new Map<string, { watch: { close(): void }; collector: Collector; root: string }>()
+
+/** A plates-only push: the existing folder push (`only: plates`), additive and never deleting, `existing: 'size'` so what the volume already has is skipped. The named yes is the one Auto sync was switched on with. */
+export async function pushPlates(podId: string): Promise<number> {
+  const st = store.get(podId), rt = rtOf(podId)
+  if (!deps.platesRoot(podId) || store.loadState().paused || !st.push || !st.plates) return 0
+  if (rt.busy || rt.item.state === 'needs_approval') return -1
+  const it = rt.item, ac = new AbortController()
+  rt.busy = true; rt.abort = ac
+  Object.assign(it, { state: 'syncing', direction: 'push', files_total: 0, files_done: 0, bytes_total: 0, bytes_done: 0, rate_bps: 0, current: 'plates', pending_bytes: 0, started_at: iso(deps.now()), finished_at: '', summary: '', error: '', streams: 1 })
+  rt.job = (async () => {
+    try {
+      const r = await deps.run({ pod_id: podId, direction: 'push', only: ['plates'], plates: true, approved_by: st.approved_by || 'Auto sync (plates)', existing: 'size', trigger: 'auto-sync:plates' }, (e) => {
+        if (e.kind === 'file' && e.path) { it.files_done++; it.current = e.path.split('/').pop() || e.path }
+        else if (e.kind === 'progress') { if (e.run_bytes_done !== undefined) it.bytes_done = Math.max(it.bytes_done, e.run_bytes_done); if (e.rate_bps !== undefined) it.rate_bps = e.rate_bps }
+      }, ac.signal)
+      if (r.failed) throw new Error('the plates failed to push')
+      it.state = 'done'; it.finished_at = iso(deps.now()); rt.lastPushAt = it.finished_at; it.summary = 'Pushed plates (what the volume lacked)'
+    } catch (e) { fail(rt, `Plates push failed: ${(e as Error).message}`) } finally { rt.abort = undefined; rt.busy = false }
+  })()
+  return 1
+}
+
+/** One watcher per pod on its mapped plates folder while Push and Plates are on; anything changed there (not OS litter) re-arms the quiet timer, then one plates push runs. */
+async function syncPlateWatchers(): Promise<void> {
+  const want = new Map(store.enabledPods().filter((p) => p.settings.push && p.settings.plates && !isGone(p.pod_id)).map((p) => [p.pod_id, deps.platesRoot(p.pod_id)] as const).filter(([, r]) => !!r))
+  for (const [id, p] of platePushers) if (!want.has(id) || want.get(id) !== p.root) { p.watch.close(); p.collector.close(); platePushers.delete(id) }
+  for (const [id, root] of want) {
+    if (platePushers.has(id) || !root) continue
+    const collector: Collector = new Collector({ delayMs: PLATES_QUIET_MS, onFlush: () => pushPlates(id).then((n) => { if (n === -1) collector.add('plates') }), timer: deps.timer, now: () => deps.now() })
+    try {
+      const watch = deps.watch(root, (name) => { if (name && !name.split(/[\\/]/).some((x) => !x || syncrun.excluded(x))) collector.add('plates') })
+      platePushers.set(id, { watch, collector, root })
+    } catch (e) { collector.close(); fail(rtOf(id), `Plates watch could not start: ${(e as Error).message}`) }
+  }
+}
+
 // ----- the timer -----
 
 let ticking = false
@@ -619,6 +663,7 @@ export async function tick(): Promise<void> {
     await refreshVolumes().catch(() => undefined)
     for (const { pod_id, settings } of store.enabledPods()) { if (settings.pull) await cycle(pod_id, 'tick').catch(() => undefined) }
     await syncWatchers().catch(() => undefined)
+    await syncPlateWatchers().catch(() => undefined)
     for (const v of storageVolumes()) void storageCycle(v.volume_id, v.storages)   // not awaited: a long upload never holds the tick
   } finally { ticking = false }
 }

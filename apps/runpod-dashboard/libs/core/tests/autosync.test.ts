@@ -57,12 +57,12 @@ beforeEach(() => {
 afterEach(() => { autosync.reset(); for (const k of ['AUTOSYNC_FILE', 'AUTOSYNC_STATE_FILE', 'AUTOSYNC_MANIFEST_FILE', 'POD_NAMES_FILE']) delete process.env[k] })
 
 describe('settings (the named yes)', () => {
-  it('defaults when never set: off, Pull on, Push off', () => { expect(autosync.get(POD)).toEqual({ enabled: false, pull: true, push: false, approved_by: '' }) })
+  it('defaults when never set: off, Pull on, Push off', () => { expect(autosync.get(POD)).toEqual({ enabled: false, pull: true, push: false, plates: true, approved_by: '' }) })
   it('turning it on needs the name of who says yes (400); the name and the time are recorded with a History entry; off needs nothing', () => {
     for (const bad of [{ enabled: true }, { enabled: true, approved_by: '   ' }]) { const e = (() => { try { store.set(POD, bad) } catch (x) { return x as CoreError } })(); expect(e).toBeInstanceOf(CoreError); expect(e!.status).toBe(400); expect(e!.message).toBe('Auto sync needs the name of who says yes') }
     expect(autosync.get(POD).enabled).toBe(false)
     const s = store.set(POD, { enabled: true, pull: true, push: false, approved_by: ' Lucas ' }, () => new Date(T0))
-    expect(s).toEqual({ enabled: true, pull: true, push: false, approved_by: 'Lucas', approved_at: '2026-11-18T10:00:00.000Z' }); expect(autosync.get(POD)).toEqual(s)
+    expect(s).toEqual({ enabled: true, pull: true, push: false, plates: true, approved_by: 'Lucas', approved_at: '2026-11-18T10:00:00.000Z' }); expect(autosync.get(POD)).toEqual(s)
     const h = history.list({ kind: 'change' }).find((e) => e.kind === 'change' && e.action === 'auto sync on')!
     expect(h).toMatchObject({ area: 'pod', approved_by: 'Lucas' })
     expect(store.set(POD, { enabled: false }).enabled).toBe(false); expect(history.list({ kind: 'change' }).some((e) => e.kind === 'change' && e.action === 'auto sync off')).toBe(true)
@@ -272,6 +272,30 @@ describe('the output trigger', () => {
   it('a file the volume does not list yet is asked again a few times, then dropped', async () => {
     enable(); autosync.notifyOutputs(POD, VOL, ['output/late.dpx']); await new Promise((r) => setTimeout(r, 20)); await autosync.settle(); expect(runs).toHaveLength(0)
     remote = [R('output/late.dpx')]; await runAll(); expect(runs[0]?.paths).toEqual(['output/late.dpx'])
+  })
+})
+
+describe('plates ride with Push (ADR-074)', () => {
+  it('a change in the mapped plates folder, after the quiet minute, runs one additive plates-only push with the named yes', async () => {
+    const plates = join(dir, 'plates'); mkdirSync(plates, { recursive: true })
+    const cfg = mounts.load(); cfg.folders.plates = plates; mounts.save(cfg)
+    enable({ push: true }); const q: { fn: () => void; ms: number }[] = [], cbs: Record<string, (n: string | null) => void> = {}; const plateRuns: syncrun.SyncRequest[] = []
+    autosync.setDeps({ watch: (d, cb) => { cbs[d] = cb; return { close() {} } }, timer: { set: (fn, ms) => { q.push({ fn, ms }); return q.length }, clear: () => {} },
+      run: async (req) => { plateRuns.push(req); return { steps: 1, failed: 0, warned: 0, cancelled: false } } })
+    await autosync.tick(); await autosync.settle()
+    expect(Object.keys(cbs)).toContain(plates)
+    cbs[plates]('shot1/L/frame_0001.dpx'); cbs[plates]('.DS_Store')
+    const last = q[q.length - 1]; expect(last.ms).toBe(autosync.PLATES_QUIET_MS); last.fn(); await autosync.settle(); await new Promise((r) => setTimeout(r, 20))
+    expect(plateRuns).toHaveLength(1)
+    expect(plateRuns[0]).toMatchObject({ pod_id: POD, direction: 'push', only: ['plates'], plates: true, approved_by: 'Lucas', existing: 'size', trigger: 'auto-sync:plates' })
+    expect(plateRuns[0].paths).toBeUndefined(); expect(plateRuns[0].delete_excluded).toBeUndefined()
+  })
+  it('Plates off, Push off, paused or an unmapped plates folder: no watcher, no push', async () => {
+    const plates = join(dir, 'plates'); mkdirSync(plates, { recursive: true }); const cfg = mounts.load(); cfg.folders.plates = plates; mounts.save(cfg)
+    const cbs: string[] = []; autosync.setDeps({ watch: (d) => { cbs.push(d); return { close() {} } } })
+    enable({ push: true, plates: false }); await autosync.tick(); await autosync.settle(); expect(cbs).not.toContain(plates); expect(await autosync.pushPlates(POD)).toBe(0)
+    enable({ push: false }); store.set(POD, { plates: true }); await autosync.tick(); expect(cbs).not.toContain(plates); expect(await autosync.pushPlates(POD)).toBe(0)
+    autosync.setDeps({ platesRoot: () => null }); enable({ push: true, plates: true }); expect(await autosync.pushPlates(POD)).toBe(0)
   })
 })
 
