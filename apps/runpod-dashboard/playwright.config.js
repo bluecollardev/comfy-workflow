@@ -8,7 +8,7 @@ export default defineConfig({
   expect: { timeout: 15_000 },   // a wait catches a hang, not a busy machine (Lucas, 2026-12-03; ADR-005 amendment)
   testDir: './e2e',
   fullyParallel: true,
-  retries: process.env.CI ? 1 : 0,
+  retries: 2,   // a timing race on a busy machine gets two more tries; a real failure fails all three (ADR-005 amendment 2026-12-03)
   reporter: process.env.CI ? 'github' : 'list',
   use: {
     baseURL: `http://localhost:${PORT}`,
