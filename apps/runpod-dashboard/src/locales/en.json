@@ -2444,6 +2444,7 @@
     "browseIntro": "A volume cannot be read without a pod. Browse lists its folders (three levels, with sizes) and changes nothing: it uses a pod of yours that is on the volume, else starts a short-lived one of the cheapest card and deletes it afterwards.",
     "browseStart": "List the Volume",
     "levelLoading": "Reading the folder...",
+    "viewDpx": "View this DPX frame (the folder's DPX files are the sequence)",
     "levelTruncated": "This folder has more than 5,000 entries; the first 5,000 are shown. Use the filter, or open a deeper folder.",
     "browseStartPod": "List with a Short Pod",
     "s3KeysPrompt": "This volume is in {dc}, which has RunPod's S3 API: it can be read with no pod and no cost. That needs RunPod S3 keys (RunPod console, Settings, S3 API Keys), which are not set; without them a short pod is started and billed.",

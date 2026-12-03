@@ -55,7 +55,11 @@
         <BAlert v-if="lv?.truncated" :model-value="true" variant="warning" class="small py-2" data-testid="volume-level-truncated">{{ $t('volumes.levelTruncated') }}</BAlert>
         <div class="explorer rounded p-2" data-testid="volume-level-list">
           <div v-for="r in lvRows" :key="r.path" class="d-flex align-items-center gap-2 small row-line" data-testid="volume-level-row" :data-kind="r.dir ? 'folder' : 'file'" :data-name="r.name">
-            <i class="fa-regular" :class="r.dir ? 'fa-folder text-warning' : 'fa-file text-body-secondary'"></i>
+            <button v-if="!r.dir && thumb(r)" type="button" class="preview" :title="r.name" data-testid="volume-level-preview" :data-kind="thumb(r).kind" @click="openFile(r)">
+              <LazyMedia :kind="thumb(r).kind" fit="height" :src="thumb(r).src" :bytes="r.bytes" :alt="r.name" />
+            </button>
+            <button v-else-if="!r.dir && isDpx(r.name)" type="button" class="preview" :title="$t('volumes.viewDpx')" data-testid="volume-level-dpx" @click="openFile(r)"><i class="fa-regular fa-image me-1"></i>DPX</button>
+            <span v-else class="preview"><i class="fa-regular" :class="r.dir ? 'fa-folder text-warning' : 'fa-file text-body-secondary'"></i></span>
             <BButton v-if="r.dir" variant="link" size="sm" class="p-0 font-monospace name text-start flex-grow-1" data-testid="volume-level-folder" @click="goLevel(r.path)">{{ r.name }}</BButton>
             <span v-else class="font-monospace name flex-grow-1" :title="r.path">{{ r.name }}</span>
             <span class="text-end text-body-secondary" style="width: 6rem">{{ r.dir ? '' : fmt(r.bytes) }}</span>
@@ -68,6 +72,8 @@
       </template>
     </template>
   </BModal>
+  <OutputViewerModal :file="viewing?.file || null" :base="s3Base" :index="0" :count="1" @close="viewing = null" />
+  <DpxViewerModal :frames="dpx ? dpx.frames : []" :base="s3Base" :start-index="dpx ? dpx.start : 0" @close="dpx = null" />
 </template>
 
 <script setup>
@@ -81,6 +87,10 @@ import { errorText } from '../stores/toast'
 import { fmtBytes as fmt } from '../utils/studioTree'
 import { useUiStore } from '../stores/ui'
 import DownloadPanel from './DownloadPanel.vue'
+import LazyMedia from './LazyMedia.vue'
+import OutputViewerModal from './OutputViewerModal.vue'
+import DpxViewerModal from './DpxViewerModal.vue'
+import { kindOf, viewUrl } from '../utils/outputs'
 import { sharedDir } from '../utils/shareddir'
 
 const props = defineProps({ volume: { type: Object, default: null } })
@@ -99,10 +109,21 @@ const lvRows = computed(() => {
   const rows = [...lv.value.folders.map((f) => ({ dir: true, ...f })), ...lv.value.files.map((f) => ({ dir: false, path: `${lv.value.path}/${f.name}`, ...f }))]
   return q ? rows.filter((r) => r.name.toLowerCase().includes(q)) : rows
 })
+// ----- previews: images and videos as thumbnails, a DPX frame in the DPX viewer (the folder's DPX files are its sequence); read over S3 by the main process, no pod -----
+const s3Base = computed(() => `s3file://${props.volume?.id || ''}`)
+const isDpx = (n) => /\.dpx$/i.test(n)
+const fileOf = (r) => ({ filename: r.name, subfolder: lvPath.value.replace(/^\/workspace\/?/, ''), type: 'volume', kind: kindOf(r.name), bytes: r.bytes })
+const thumb = (r) => { const k = kindOf(r.name); return k === 'image' || k === 'video' ? { kind: k, src: viewUrl(s3Base.value, fileOf(r)) } : null }
+const viewing = ref(null), dpx = ref(null)
+function openFile(r) {
+  if (!isDpx(r.name)) { viewing.value = { file: fileOf(r) }; return }
+  const seq = (lv.value?.files || []).filter((f) => isDpx(f.name))
+  dpx.value = { frames: seq.map(fileOf), start: Math.max(0, seq.findIndex((f) => f.name === r.name)) }
+}
 async function goLevel(p) {
   const mine = ++lvSeq
   lvLoading.value = true; lvError.value = ''; lvFilter.value = ''
-  try { const r = await volumesAPI.level(props.volume.id, p); if (mine !== lvSeq) return; lv.value = r; lvPath.value = r.path } catch (e) { if (mine === lvSeq) lvError.value = errorText(e) } finally { if (mine === lvSeq) lvLoading.value = false }
+  try { const r = await volumesAPI.level(props.volume.id, p); if (mine !== lvSeq) return; lv.value = r; lvPath.value = r.path } catch (e) { if (mine !== lvSeq) return; if (/no core call/i.test(String(e?.message || e))) { levelMode.value = false; return }   /* a core older than this window (a dev session not restarted): the pod-based tree below still works */ lvError.value = errorText(e) } finally { if (mine === lvSeq) lvLoading.value = false }
 }
 const entries = ref(new Map())       // absolute path -> bytes, merged across the listings
 const edge = ref(new Set())          // folders whose insides were not listed (they sat at the edge of a listing)
@@ -164,6 +185,9 @@ onBeforeUnmount(stop)
 </script>
 
 <style scoped>
+.preview { width: 5rem; height: 2.8rem; flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 0; border: 0; background: transparent; color: inherit; font-size: 0.75rem; }
+.preview :deep(.thumb) { height: 2.8rem; }
+.preview :deep(.lm) { max-width: 100%; }
 .explorer { background: #20232a; max-height: 60vh; overflow: auto; }
 .row-line { padding-top: 0.15rem; padding-bottom: 0.15rem; border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
 .caret { width: 1rem; background: none; border: 0; padding: 0; color: var(--bs-secondary-color); font-size: 0.7rem; }

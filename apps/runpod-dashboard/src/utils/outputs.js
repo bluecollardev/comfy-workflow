@@ -7,6 +7,7 @@ export const viewUrl = (base, f, o = {}) => {
   let b = String(base || '').replace(/\/$/, '')
   if (/^localfile:\/\/o$/i.test(b)) return `${b}/${[f.subfolder, f.filename].filter(Boolean).join('/').split('/').map(encodeURIComponent).join('/')}`   // a file of this PC's output folder
   if (/^s3file:\/\/storage\./i.test(b)) return `${b}/${encodeURIComponent([f.subfolder, f.filename].filter(Boolean).join('/'))}`   // a storage's (Wasabi, S3) object: the key as it is in the bucket
+  if (/^s3file:\/\//i.test(b) && f.type === 'volume') return `${b}/${encodeURIComponent([f.subfolder, f.filename].filter(Boolean).join('/'))}`   // any file of a network volume (the volume explorer): the key as it is
   if (/^s3file:\/\//i.test(b)) return `${b}/${encodeURIComponent(`${OUTPUT_ROOT}/${[f.subfolder, f.filename].filter(Boolean).join('/')}`)}`   // a network volume's file with no pod (docs/ADR-045): the key under comfy-shared/output/, served by the main process
   if (!o.web && typeof window !== 'undefined' && window.core) b = b.replace(/^https:\/\//, 'podfile://')
   return `${b}/view?filename=${encodeURIComponent(f.filename)}&subfolder=${encodeURIComponent(f.subfolder || '')}&type=${encodeURIComponent(f.type || 'output')}${o.thumb ? '&preview=webp;70' : ''}`
