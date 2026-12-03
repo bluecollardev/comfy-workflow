@@ -16,7 +16,7 @@ const row = (cfg, id) => cfg.locator(`[data-testid="adapter-row"][data-id="${id}
 test.describe('Default Configuration › Import adapters', () => {
   test('lists the built-in and your adapters with their hash; every one can be edited, only yours deleted', async ({ page }) => {
     const cfg = await openManager(page)
-    await expect(cfg.getByTestId('adapters-count')).toHaveText(t('adapters.count', { n: 3 }))
+    await expect(cfg.getByTestId('adapters-count')).toHaveText(t('adapters.count', { n: 4 }))
     for (const id of ['comfy-shared', 'panama-imax-redux']) {
       await expect(row(cfg, id).getByTestId('adapter-builtin')).toHaveText(t('import.builtIn'))
       await expect(row(cfg, id).getByTestId('adapter-edit')).toHaveText(t('adapters.edit'))   // called Edit, built-ins included
