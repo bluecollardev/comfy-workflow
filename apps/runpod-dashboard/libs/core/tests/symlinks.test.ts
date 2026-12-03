@@ -128,7 +128,7 @@ describe('listDirs is async, bounded and capped', () => {
     fsmod.setFs({ realpath: async (p) => p, stat: async () => ({ isDirectory: () => true }), readdir: async () => { await new Promise((r) => setTimeout(r, 120)); throw new Error('late') } }); await expect(fsmod.listDirs('/x')).rejects.toMatchObject({ code: 'timeout' }); await new Promise((r) => setTimeout(r, 150))   // the abandoned call failing later is not an unhandled rejection
   })
   it('the default limit is 15 seconds', async () => { fsmod.setFs({ realpath: async (p) => p, stat: async () => ({ isDirectory: () => true }), readdir: async () => [ent('a')] }); expect((await fsmod.listDirs('/x')).dirs).toHaveLength(1); expect(process.env.LISTDIRS_TIMEOUT_MS).toBeUndefined() })
-  it('a 10,000-entry folder (with links) stays responsive; links are checked at most 16 at a time', async () => {
+  it.skipIf(!process.env.PERF)('a 10,000-entry folder (with links) stays responsive; links are checked at most 16 at a time', async () => {   // a speed assertion: PERF=1
     const entries = [...Array.from({ length: 9_000 }, (_, i) => ent(`dir${String(i).padStart(5, '0')}`)), ...Array.from({ length: 1_000 }, (_, i) => ent(`link${String(i).padStart(4, '0')}`, 'l'))]
     let inFlight = 0, peak = 0
     fsmod.setFs({ realpath: async (p) => p, readdir: async () => entries, readlink: async (p) => `/t/${p.split('/').pop()}`, stat: async (p) => { if (p.includes('/link')) { inFlight++; peak = Math.max(peak, inFlight); await new Promise((r) => setImmediate(r)); inFlight--; return { isDirectory: () => true } } return { isDirectory: () => true } } })

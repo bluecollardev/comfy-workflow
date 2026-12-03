@@ -109,6 +109,16 @@ function userFiles(): string[] {
 
 /** Built-in adapters, then yours. Yours are read again on every call (hot-loaded: a file saved meanwhile is there); each runs fenced, read-only on the folder it is given, whoever wrote it.
  *  A built-in with a file of the same name in the adapters folder is an **override** (ADR-009): that file is what runs, the row says `modified`, and the shipped one stays as `original`. */
+/** An adapter's `info` (name, kind, root) only changes when its file does: it is read in a child process once per file version, not on every list (the volume source lists once per round). */
+const infoCache = new Map<string, Ran>()
+async function adapterInfo(file: string): Promise<Ran> {
+  let key = file
+  try { const st = statSync(file); key = `${file}|${st.size}|${st.mtimeMs}` } catch { /* unreadable: ask the child, it says why */ }
+  const hit = infoCache.get(key); if (hit) return hit
+  const { out } = await runAdapter(file, 'info', null)
+  if (out.ok) infoCache.set(key, out)
+  return out
+}
 export async function list(): Promise<AdapterInfo[]> {
   const rows: AdapterInfo[] = []
   const users = userFiles()
@@ -117,13 +127,13 @@ export async function list(): Promise<AdapterInfo[]> {
     const id = basename(shipped, '.mjs')
     const over = users.find((f) => basename(f, '.mjs') === id)
     const file = over || shipped
-    const { out } = await runAdapter(file, 'info', null)
+    const out = await adapterInfo(file)
     rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', ...(out.root ? { root: String(out.root) } : {}), builtin: true, file, sha256: await sha256File(file), ...(over ? { modified: true, original: shipped } : {}), ...(out.ok ? {} : { error: out.error }) })
   }
   for (const file of users) {
     const id = basename(file, '.mjs')
     if (builtinIds.has(id)) continue
-    const { out } = await runAdapter(file, 'info', null)
+    const out = await adapterInfo(file)
     rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', ...(out.root ? { root: String(out.root) } : {}), builtin: false, file, sha256: await sha256File(file), ...(out.ok ? {} : { error: out.error }) })
   }
   return rows

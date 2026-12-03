@@ -1,0 +1,8 @@
+# The browser files the FAST gate runs (./start.sh test --fast; docs/ADR-005, amended 2026-12-03): the main flows, about 60 tests, under a minute on 6 workers.
+# One file per line, relative to apps/runpod-dashboard. The full gate runs every spec.
+e2e/create-pod.spec.js
+e2e/volumes.spec.js
+e2e/import-round.spec.js
+e2e/import-round-options.spec.js
+e2e/rounds-root.spec.js
+e2e/adapters.spec.js

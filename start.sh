@@ -17,7 +17,7 @@
 #   ./start.sh comfy-image [--remote --wait] [--push <ref>]   build the ComfyUI server image (on GitHub Actions with --remote)
 #   ./start.sh package [mac|win|linux|all] [--comfy <variant>] [--image <ref>]  build the app installers for a comfy-app variant
 #   ./start.sh release patch|minor|major|X.Y.Z [--dry-run] [--no-publish] [--skip-gate "why"]   version, build the DMG, tag, publish (docs/ADR-012); REFUSED without a passing ./start.sh test on this code
-#   ./start.sh test           the gate: core, MCP, IPC, unit, browser suite, the real app in no-spend mode; a pass is recorded for release
+#   ./start.sh test [--fast]  the gate: core, MCP, IPC, unit, browser suite, the real app in no-spend mode (--fast: core, MCP, IPC, unit and the smoke list, ~2 min, enough for a patch); a pass is recorded for release
 #   ./start.sh stop           stop ComfyUI, wherever it was started (background, terminal or IDE)
 #
 # RUNPOD_API_KEY comes from the environment, from .env at the repo root, or from the app's
@@ -203,12 +203,13 @@ case "${1:-help}" in
         *) rargs+=("$1"); shift ;;
       esac
     done
+    need=full; [ "${rargs[0]:-}" = "patch" ] && need=fast   # a patch accepts the fast gate; a minor, a major or an explicit version needs the full one
     if [ "$dry" = 1 ]; then
-      node scripts/gate.mjs check || echo "(dry run only: a real release would be REFUSED until ./start.sh test passes on this code)"
+      node scripts/gate.mjs check --require "$need" || echo "(dry run only: a real release would be REFUSED until $([ "$need" = fast ] && echo './start.sh test --fast' || echo './start.sh test') passes on this code)"
     elif [ -n "$skip_reason" ]; then
       node scripts/gate.mjs skip --reason "$skip_reason"; echo "WARNING: releasing WITHOUT a passing gate: $skip_reason" >&2
     else
-      node scripts/gate.mjs check || { echo "release refused: run ./start.sh test (the full gate) first, then release again." >&2; exit 1; }
+      node scripts/gate.mjs check --require "$need" || { echo "release refused: run ./start.sh test$([ "$need" = fast ] && echo ' --fast') (a patch) or ./start.sh test (the full gate) first, then release again." >&2; exit 1; }
     fi
     exec scripts/release.sh ${rargs[@]+"${rargs[@]}"} ;;
   stop)
@@ -220,11 +221,18 @@ case "${1:-help}" in
     done
     true ;;
   test)
-    # The gate (docs/ADR-005, amended 2026-11-19): the core suite, the MCP tools, the IPC table, the unit tests, the browser suite and the app itself
-    # in no-spend mode; nothing merges or releases red. A full pass is recorded (scripts/gate.mjs) and `./start.sh release` requires it for this code.
-    # Stop the app first (the Electron suite opens its own windows).
-    shift; ensure_app; ensure_ui; cd "$APP"
-    if npm run --silent test && npx playwright test && npx playwright test --config playwright.electron.config.js; then
+    # The gate (docs/ADR-005, amended 2026-11-19 and 2026-12-03). FULL (the default): the core suite, the MCP tools, the IPC table, the unit tests, the whole browser suite
+    # and the app itself in no-spend mode; nothing merges or releases red. FAST (`--fast`): core, MCP, IPC, unit and the smoke list of browser files (e2e/smoke.txt), about
+    # two minutes; enough for a patch release. A pass is recorded (scripts/gate.mjs) and `./start.sh release` requires it for this code. Stop the app first (the Electron suite opens its own windows).
+    shift; fast=0; [ "${1:-}" = "--fast" ] && fast=1
+    ensure_app; ensure_ui; cd "$APP"
+    if [ "$fast" = 1 ]; then
+      if npm run --silent test && npx playwright test $(grep -v '^#' e2e/smoke.txt | grep -v '^$'); then
+        cd "$HERE"; node scripts/gate.mjs write --level fast --suites "core,mcp,ipc,unit,smoke"
+      else
+        echo "the fast gate FAILED: nothing was recorded, a release is refused" >&2; exit 1
+      fi
+    elif npm run --silent test && npx playwright test && npx playwright test --config playwright.electron.config.js; then
       cd "$HERE"; node scripts/gate.mjs write
     else
       echo "the gate FAILED: nothing was recorded, a release is refused" >&2; exit 1

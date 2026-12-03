@@ -307,9 +307,9 @@ describe('runsplit', () => {
     fakePods({ running: 100000, sleepMs: 2 })
     jobsregistry.setDeps({ pid: () => 1 })   // a job written by "another process" is what externals() lists
     const j = await runsplit.start({ path: PATHX, pod_ids: ['a', 'b'] })
-    await new Promise((r) => setTimeout(r, 30))
-    jobsregistry.setDeps(null); await jobsregistry.refresh()
-    const mine = jobsregistry.externals('render').find((x) => x.id === j.id)
+    jobsregistry.setDeps(null)
+    let mine = undefined as ReturnType<typeof jobsregistry.externals>[number] | undefined
+    for (let i = 0; i < 200 && !mine; i++) { await new Promise((r) => setTimeout(r, 25)); await jobsregistry.refresh(); mine = jobsregistry.externals('render').find((x) => x.id === j.id) }   // wait for the job to be written, however slow the machine is
     expect(mine).toMatchObject({ kind: 'render', progress: { done: 0, total: 2, unit: 'ranges' } }); expect(mine!.label).toMatch(/split run/)
     runsplit.cancel(j.id); await finished(j.id)
   })

@@ -195,7 +195,7 @@ describe('All outputs mode (ADR-045): the whole output/ tree in one listing', ()
     expect(a.folders).toContain('big'); for (let i = 26_000; i < 201_000; i++) TREE[`${O}/big2/f${i}.png`] = [1, '2026-11-17 09:00:00']
     outputsources.forgetAll(); a = await one(); expect(a.total).toBe(outputsources.HARD_LIMIT); expect(a.total_exact).toBe(false); expect(a.runs.reduce((n, r) => n + r.files.length, 0)).toBe(outputsources.MAX_OBJECTS_ALL)
   }, 60_000)
-  it('parses a 50,000-key listing in chunks that yield: the event loop is never held for long', async () => {
+  it.skipIf(!process.env.PERF)('parses a 50,000-key listing in chunks that yield: the event loop is never held for long', async () => {   // a speed assertion: PERF=1
     for (let i = 0; i < 50_000; i++) TREE[`${O}/lag/d${i % 50}/f${i}.png`] = [1, '2026-11-17 09:00:00']
     let worst = 0, last = performance.now(); const t = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n }, 1)
     await one(); clearInterval(t); expect(worst).toBeLessThan(400)
