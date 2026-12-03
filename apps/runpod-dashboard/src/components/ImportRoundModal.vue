@@ -40,6 +40,7 @@
         <div v-if="loadingRounds" class="text-body-secondary mt-1" data-testid="import-round-listing"><BSpinner small class="me-2" />{{ $t('importRound.listing') }}</div>
       </div>
       <div class="form-label small mb-1">{{ $t('importRound.rounds') }}</div>
+      <BFormInput v-if="rounds.length > 6" v-model="roundFilter" size="sm" class="mb-1" :placeholder="$t('importRound.filterRounds')" :aria-label="$t('importRound.filterRounds')" data-testid="import-round-filter" />
       <label v-if="selectable.length > 1" class="d-flex align-items-center gap-2 small mb-1 select-all-row select-all-in-list" for="irr-all">   <!-- above the checkbox column of the list -->
         <input id="irr-all" type="checkbox" class="form-check-input mt-0" :checked="allChosen" :indeterminate.prop="chosen.size > 0 && !allChosen" data-testid="import-round-select-all" @change="toggleAll($event.target.checked)" />{{ $t('importRound.selectAll') }}
       </label>
@@ -346,7 +347,8 @@ const loadingPlan = computed(() => pending.value.size > 0)
 try { approvedBy.value = localStorage.getItem('runpod-manager.approved-by') || '' } catch { /* storage blocked */ }
 watch(() => approvedBy.value.trim(), (n) => { if (n) nameNeeded.value = false })
 
-const roundNamesList = computed(() => { const n = rounds.value.map((r) => r.name); for (const c of chosen.value) if (!n.includes(c)) n.push(c); return n })
+const roundFilter = ref('')
+const roundNamesList = computed(() => { const q = roundFilter.value.trim().toLowerCase(); let n = rounds.value.map((r) => r.name); if (q) n = n.filter((x) => String(x).toLowerCase().includes(q)); for (const c of chosen.value) if (!n.includes(c)) n.push(c); return n })   // the filter narrows the list (and Select All); a ticked round stays
 const first = computed(() => [...plans.value.values()][0] || {})
 const estimate = computed(() => Math.round([...plans.value.entries()].reduce((a, [r, p]) => a + ((estimates.value.get(r) || p).est_total_usd ?? 0) * ((picked.value.get(r)?.size || 0) > 0 ? 1 : 0), 0) * 100) / 100)
 const shotCount = (r) => picked.value.get(r)?.size || 0
@@ -401,7 +403,7 @@ async function loadRounds() {
       if (!sourceStatus.value.available) { rounds.value = []; return }   // no S3 keys or no S3 API there: say why, start no pod
     }
     const r = await libraryAPI.list(source.value, isVolume.value ? { volume_id: sourceVolumeId.value } : undefined)
-    if (current()) rounds.value = Array.isArray(r) ? r : r.rounds || []
+    if (current()) rounds.value = [...(Array.isArray(r) ? r : r.rounds || [])].sort((a, b) => (a.importable === false ? 1 : 0) - (b.importable === false ? 1 : 0))   // the rounds you can import first, the folders that are not rounds after (a stable sort: the order within each group is kept)
   } catch (e) { if (current()) { rounds.value = []; roundsError.value = e?.response?.data?.error || errorText(e) } } finally { if (seq === roundsSeq) loadingRounds.value = false }
 }
 function resetPicks() { chosen.value = new Set(); plans.value = new Map(); picked.value = new Map(); estimates.value = new Map(); rowErrors.value = {}; rounds.value = []; models.value = {}; error.value = ''; roundsError.value = ''; roundsSeq++; loadingRounds.value = false }

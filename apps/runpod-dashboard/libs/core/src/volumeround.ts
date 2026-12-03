@@ -131,6 +131,18 @@ export async function describeRound(volumeId: string, round: string, opts: Volum
   const owners = !named && root ? ((await claimedRoots({})).find((c) => c.root === root)?.adapters ?? []) : []
   let d = await imports.describeRound(files, { round: name, adapter, parent: root })
   if (owners.length > 1) for (const other of owners.filter((o) => o !== adapter)) { const x = await imports.describeRound(files, { round: name, adapter: other, parent: root }); if (x.graphs.length > d.graphs.length) d = x }
+  // A named adapter (a call's, or the ROUNDS_ADAPTER setting) must not hide a round another adapter can read: when it finds nothing, the round adapters are asked and the one that finds the most wins
+  if (named && !d.graphs.length) {
+    const own = root ? ((await claimedRoots({})).find((c) => c.root === root)?.adapters ?? []) : []
+    const all = (await imports.list()).filter((a) => a.kind === 'round' && !a.error && a.id !== adapter)
+    for (const group of [all.filter((a) => own.includes(a.id)), all.filter((a) => !own.includes(a.id))]) {   // the adapters that own the round's folder first; the others only when none of them reads it
+      for (const a of group) {
+        const x = await imports.describeRound(files, { round: name, adapter: a.id, parent: root }).catch(() => null)
+        if (x && x.graphs.length > d.graphs.length) d = x
+      }
+      if (d.graphs.length) break
+    }
+  }
   d.round = round   // the id the window knows it by (with its folder, when it has one)
   // a graph's path is as the pod's Workflows panel names it, relative to workflows/: under the rounds folder when there is one (whichever adapter wrote it)
   if (root) for (const g of d.graphs) g.path = `${root}/${g.path.startsWith(`${root}/`) ? g.path.slice(root.length + 1) : g.path}`
