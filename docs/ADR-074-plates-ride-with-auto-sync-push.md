@@ -15,5 +15,5 @@ Auto Sync Push watched only the mapped ComfyUI-Shared folders (`input`, `workflo
 ## Consequences
 - The first quiet minute after Push is switched on and the plates folder changes, a large initial upload can start. It is one transfer at a time per pod (the controller's busy rule), shown in the Sync runs list as `auto-sync:plates`.
 - A push that finds the controller busy retries after the next change, not on a timer.
-- Turn it off with `plates: false` in the Auto sync settings (`autosync.set(pod, { plates: false })`); the Sync window's manual plates push is unchanged.
+- Turn it off with the **Plates too** switch that appears under Push in a volume's Sync rules and in This PC's rows (on by default; saved with the same approver's name), or `plates: false` in the settings API (`autosync.set(pod, { plates: false })`). The Sync window's manual plates push is unchanged.
 - Binc's governance still says uploads of their material need a named yes; Lucas owns this tool and gave it. Tell Binc before relying on it for CANALV2 plates.

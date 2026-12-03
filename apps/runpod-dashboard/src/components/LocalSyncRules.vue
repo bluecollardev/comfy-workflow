@@ -49,6 +49,10 @@
               <input :id="`lu-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="forms[v.id].push" data-testid="volume-autosync-push" @change="setFlag(forms[v.id], 'push', $event.target.checked)" />
               <label class="mb-0" :for="`lu-${v.id}`">{{ $t('volumes.onChangeTo', { name: v.name || v.id }) }}</label>
             </div>
+            <div v-if="forms[v.id].push" class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0 ms-4 mt-1">
+              <input :id="`lup-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="forms[v.id].plates" data-testid="volume-autosync-plates" @change="setFlag(forms[v.id], 'plates', $event.target.checked)" />
+              <label class="mb-0" :for="`lup-${v.id}`" :title="$t('volumes.platesHelp')">{{ $t('volumes.platesToo') }}</label>
+            </div>
             <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
               <label class="mb-0 small" :for="`lp-by-${v.id}`">{{ $t('autosync.approvedBy') }}</label>
               <BFormInput :id="`lp-by-${v.id}`" v-model.trim="forms[v.id].approved_by" size="sm" style="max-width: 14rem" :placeholder="$t('autosync.approvedByPlaceholder')" data-testid="volume-autosync-approved-by" />
