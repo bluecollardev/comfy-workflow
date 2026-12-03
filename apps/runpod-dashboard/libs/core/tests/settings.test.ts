@@ -8,6 +8,15 @@ let dir: string
 beforeEach(() => { dir = scratch(); process.env.SETTINGS_ENV_FILE = join(dir, '.env'); delete process.env.RUNPOD_API_KEY })
 
 describe('settings', () => {
+  it('stores the rounds folder and the round adapter of the volume source (ADR-073), trims them, and removes them when emptied', () => {
+    expect(settings.get()).toMatchObject({ rounds_root: '', rounds_adapter: '' })
+    const r = settings.set({ rounds_root: '/canalv2/', rounds_adapter: 'nf-rounds-layout' })
+    expect(r).toMatchObject({ rounds_root: 'canalv2', rounds_adapter: 'nf-rounds-layout' }); expect(process.env.ROUNDS_ROOT).toBe('canalv2')
+    expect(settings.lookup('ROUNDS_ADAPTER')).toBe('nf-rounds-layout')
+    expect(() => settings.set({ rounds_root: '../x' })).toThrow(/rounds_root/)
+    expect(() => settings.set({ rounds_adapter: 'Not An Id' })).toThrow(/rounds_adapter/)
+    expect(settings.set({ rounds_root: null, rounds_adapter: '' })).toMatchObject({ rounds_root: '', rounds_adapter: '' }); expect(process.env.ROUNDS_ROOT).toBeUndefined()
+  })
   it('stores the RunPod key in the .env the shell reads, shows only a hint, and puts it in the environment', () => {
     expect(settings.get()).toMatchObject({ runpod_api_key_set: false, runpod_api_key_hint: '', source: 'none' })
     writeFileSync(join(dir, '.env'), 'GITHUB_CLIENT_ID=abc\n# keep me\n')

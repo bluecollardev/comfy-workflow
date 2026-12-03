@@ -28,6 +28,14 @@
           <BFormSelect id="irr-src-vol" v-model="sourceVolumeId" :options="sourceVolumeOptions" size="sm" style="max-width: 30rem" data-testid="import-round-source-volume" />
         </div>
         <div class="text-body-secondary mt-1" data-testid="import-round-source-volume-note">{{ $t('importRound.sourceVolumeNote') }}</div>
+        <div class="d-flex align-items-center gap-2 flex-wrap mt-2" data-testid="import-round-rounds-row">   <!-- ADR-073: the folder under workflows/ the rounds sit in, and the adapter that describes them -->
+          <label for="irr-root" class="form-label mb-0">{{ $t('importRound.roundsFolder') }}</label>
+          <BFormInput id="irr-root" v-model="roundsRoot" size="sm" style="max-width: 14rem" :placeholder="roundsRootPlaceholder" data-testid="import-round-rounds-root" />
+          <label for="irr-adapter" class="form-label mb-0">{{ $t('importRound.roundAdapter') }}</label>
+          <BFormSelect id="irr-adapter" v-model="roundsAdapter" :options="roundAdapterOptions" size="sm" style="max-width: 24rem" data-testid="import-round-rounds-adapter" />
+          <BButton size="sm" variant="outline-light" :disabled="!roundsDirty || savingRounds" data-testid="import-round-rounds-apply" @click="applyRounds">{{ $t('importRound.applyRounds') }}</BButton>
+        </div>
+        <div class="text-body-secondary mt-1" data-testid="import-round-rounds-note">{{ $t('importRound.roundsNote') }}</div>
         <div v-if="sourceStatus.reason && !sourceStatus.available" class="text-warning mt-1" data-testid="import-round-volume-reason"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ sourceStatus.reason }}</div>
         <div v-if="loadingRounds" class="text-body-secondary mt-1" data-testid="import-round-listing"><BSpinner small class="me-2" />{{ $t('importRound.listing') }}</div>
       </div>
@@ -200,6 +208,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { panamaAPI } from '../api/panama'
 import { libraryAPI } from '../api/library'
+import { settingsAPI } from '../api/settings'
 import { queueAPI } from '../api/queue'
 import { podsAPI } from '../api/pods'
 import { volumesAPI } from '../api/volumes'
@@ -218,6 +227,24 @@ const open = computed({ get: () => ui.importRoundOpen, set: (v) => { ui.importRo
 const rounds = ref([]), chosen = ref(new Set()), plans = ref(new Map()), picked = ref(new Map()), runWorkflows = ref(false)
 const dragOver = ref(false), staging = ref(false), dropped = ref([])
 const imports = useImportsStore()
+// ADR-073: the rounds folder and the round adapter of the volume source. They are settings (ROUNDS_ROOT, ROUNDS_ADAPTER), so the listing, Browse Files, the preflight and the queue all read the same choice.
+const roundsRoot = ref(''), roundsAdapter = ref(''), savedRounds = ref({ root: '', adapter: '' }), savingRounds = ref(false)
+const roundAdapters = computed(() => (imports.adapters || []).filter((a) => a.kind === 'round' && !a.error))
+const roundAdapterOptions = computed(() => [{ value: '', text: t('importRound.roundAdapterDefault') }, ...roundAdapters.value.map((a) => ({ value: a.id, text: a.name }))])
+const roundsRootPlaceholder = computed(() => { const own = roundAdapters.value.find((a) => a.id === roundsAdapter.value)?.root; return own ? t('importRound.roundsFolderOwn', { root: own }) : t('importRound.roundsFolderNone') })
+const roundsDirty = computed(() => roundsRoot.value.trim() !== savedRounds.value.root || roundsAdapter.value !== savedRounds.value.adapter)
+async function loadRoundsSetup() {
+  try { await imports.loadAdapters() } catch { /* the picker still works with the default adapter */ }
+  try { const s = await settingsAPI.get(); savedRounds.value = { root: s.rounds_root || '', adapter: s.rounds_adapter || '' }; roundsRoot.value = savedRounds.value.root; roundsAdapter.value = savedRounds.value.adapter } catch { /* settings unreadable: leave the defaults */ }
+}
+async function applyRounds() {
+  savingRounds.value = true; roundsError.value = ''
+  try {
+    const s = await settingsAPI.set({ rounds_root: roundsRoot.value.trim(), rounds_adapter: roundsAdapter.value })
+    savedRounds.value = { root: s.rounds_root || '', adapter: s.rounds_adapter || '' }; roundsRoot.value = savedRounds.value.root
+    resetPicks(); await loadRounds()
+  } catch (e) { roundsError.value = e?.response?.data?.error || errorText(e) } finally { savingRounds.value = false }
+}
 /** Files, folders and zips dragged from the desktop: copied (a zip extracted) into a new round folder on this PC. Needs the app for the real paths. */
 async function onDrop(ev) {
   dragOver.value = false
@@ -387,7 +414,7 @@ watch(source, (now, was) => {   // another source: its own rounds, and nothing t
   if (isVolume.value) { runWorkflows.value = true; const had = sourceVolumeId.value; loadSourceVolumes().then(() => { if (!sourceVolumeId.value || sourceVolumeId.value === had) loadRounds() }) }   // the volume's own watcher loads the rounds once a new one is chosen; the same volume as before (back from BH) has no change to watch, so load them here
   else loadRounds()
 })
-onMounted(async () => { loadDcs()
+onMounted(async () => { loadDcs(); loadRoundsSetup()
   try { sources.value = (await libraryAPI.sources()) || [] } catch { sources.value = [] }   // the list is only for the dropdown: rounds still load without it
   // The default Source: the volume when it can be used (the RunPod S3 keys are set and a volume can be chosen, the Shared one first); else the BH bucket as before. Decided here, before the first rounds load.
   const vol = sources.value.find((s) => s.needs === 'volume' && s.available)
