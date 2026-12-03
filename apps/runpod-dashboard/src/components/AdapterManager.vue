@@ -5,7 +5,12 @@
 
     <div class="d-flex align-items-center mb-2">
       <span class="small text-body-secondary" data-testid="adapters-count">{{ $t('adapters.count', { n: store.adapters.length }) }}</span>
-      <BButton size="sm" variant="outline-light" class="ms-auto text-nowrap" data-testid="adapter-new" @click="studio.openNew({})"><i class="fa-solid fa-plus me-1"></i>{{ $t('adapters.new') }}</BButton>
+      <div class="ms-auto d-flex gap-2 flex-wrap justify-content-end">
+        <BButton size="sm" variant="outline-light" class="text-nowrap" :disabled="busy" :title="$t('adapters.importHint')" data-testid="adapter-import" @click="pickFile"><i class="fa-solid fa-file-import me-1"></i>{{ $t('adapters.import') }}</BButton>
+        <BButton size="sm" variant="outline-light" class="text-nowrap" :disabled="busy" :title="$t('adapters.exportHint')" data-testid="adapter-export" @click="doExport"><i class="fa-solid fa-file-export me-1"></i>{{ $t('adapters.export') }}</BButton>
+        <BButton size="sm" variant="outline-light" class="text-nowrap" data-testid="adapter-new" @click="studio.openNew({})"><i class="fa-solid fa-plus me-1"></i>{{ $t('adapters.new') }}</BButton>
+      </div>
+      <input ref="fileInput" type="file" accept=".json,application/json" class="d-none" data-testid="adapter-import-file" @change="onFile" />
     </div>
 
     <div v-for="a in store.adapters" :key="a.id" class="d-flex align-items-center gap-2 py-2 border-bottom flex-wrap" data-testid="adapter-row" :data-id="a.id">
@@ -36,6 +41,7 @@
  */
 import { onMounted, ref } from 'vue'
 import { importsAPI } from '../api/imports'
+import { openTextFile, saveTextFile } from '../api/configio'
 import { useImportsStore } from '../stores/imports'
 import { useStudioStore } from '../stores/studio'
 import { useToastStore, errorText } from '../stores/toast'
@@ -45,6 +51,41 @@ const store = useImportsStore()
 const studio = useStudioStore()
 const toast = useToastStore()
 const error = ref(null)
+const busy = ref(false), fileInput = ref(null)
+/** Export Adapters: your adapters and the built-ins you changed, with their prompts, as one file to give someone (Binc). */
+async function doExport() {
+  busy.value = true; error.value = null
+  try {
+    const bundle = await importsAPI.exportAdapters({})
+    if (!bundle.adapters.length) { toast.success(t('adapters.exportNone')); return }
+    const r = await saveTextFile(`runpod-manager-adapters-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(bundle, null, 2) + '\n')
+    if (!r?.canceled) toast.success(t('adapters.exported', { n: bundle.adapters.length }))
+  } catch (e) { error.value = errorText(e) } finally { busy.value = false }
+}
+/** Import Adapters: the native Open dialog in the app, a file input in a browser. */
+async function pickFile() {
+  const native = await openTextFile()
+  if (native) { if (!native.canceled && native.text) await importText(native.text); return }
+  fileInput.value?.click()
+}
+async function onFile(ev) {
+  const f = ev.target.files?.[0]; ev.target.value = ''
+  if (f) await importText(await f.text())
+}
+async function importText(text) {
+  busy.value = true; error.value = null
+  try {
+    let bundle; try { bundle = JSON.parse(text) } catch { throw new Error(t('adapters.importNotJson')) }
+    let r = await importsAPI.importAdapters(bundle, {})
+    if (r.differs.length && window.confirm(t('adapters.importOverwrite', { ids: r.differs.join(', ') }))) {
+      const again = await importsAPI.importAdapters(bundle, { overwrite: true })
+      r = { imported: [...r.imported, ...again.imported], same: r.same, differs: [], errors: [...r.errors, ...again.errors] }
+    }
+    toast.success(t('adapters.imported', { n: r.imported.length, same: r.same.length, differs: r.differs.length }))
+    if (r.errors.length) error.value = r.errors.map((x) => `${x.id}: ${x.why}`).join('\n')
+    await store.loadAdapters()
+  } catch (e) { error.value = errorText(e) } finally { busy.value = false }
+}
 onMounted(() => store.loadAdapters())
 
 async function del(a) {

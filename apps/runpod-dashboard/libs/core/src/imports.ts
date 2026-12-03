@@ -240,6 +240,48 @@ export async function save(id: string, text: string): Promise<AdapterInfo> {
   return (await list()).find((a) => a.file === file)!
 }
 
+// ----- export and import of adapters (a file to give someone, and to take one from) -----
+
+export interface AdapterBundleEntry { id: string; name: string; kind: string; /** a built-in you changed (an override) */ modified: boolean; code: string; prompt: string }
+export interface AdapterBundle { format: 'runpod-manager-adapters'; version: 1; exported_at: string; adapters: AdapterBundleEntry[] }
+/** Your adapters and the built-ins you changed, with their prompts, as one file to give someone (`ids` narrows it). Unchanged built-ins ship with the app, so they are not in it. */
+export async function exportAdapters(opts: { ids?: string[] } = {}): Promise<AdapterBundle> {
+  const want = opts.ids?.length ? new Set(opts.ids) : null
+  const adapters: AdapterBundleEntry[] = []
+  for (const a of await list()) {
+    if (a.error || (a.builtin && !a.modified) || (want && !want.has(a.id))) continue
+    adapters.push({ id: a.id, name: a.name, kind: a.kind, modified: !!a.modified, code: source(a.id).text, prompt: getPrompt(a.id) })
+  }
+  return { format: 'runpod-manager-adapters', version: 1, exported_at: new Date().toISOString(), adapters }
+}
+export interface AdapterImportResult { imported: string[]; same: string[]; /** already here with different code: not replaced unless `overwrite` */ differs: string[]; errors: { id: string; why: string }[] }
+/** Adapters from a file made by exportAdapters. Each is checked like a save (id, size, structure, parses) and written as yours; one that is already here with the same code is left, one with different code is listed in `differs` and replaced only with `overwrite`. A built-in's id writes an override. Nothing runs. */
+export async function importAdapters(bundle: unknown, opts: { overwrite?: boolean } = {}): Promise<AdapterImportResult> {
+  const b = bundle as Partial<AdapterBundle> | null
+  if (!b || b.format !== 'runpod-manager-adapters' || !Array.isArray(b.adapters)) throw bad('this is not an adapters file (an export from Export Adapters)')
+  if (b.adapters.length > 100) throw bad('an adapters file holds at most 100 adapters')
+  const out: AdapterImportResult = { imported: [], same: [], differs: [], errors: [] }
+  const have = new Map((await list()).map((a) => [a.id, a]))
+  for (const e of b.adapters) {
+    const id = String(e?.id ?? '')
+    try {
+      if (!ID.test(id)) throw new Error('the id is lowercase letters, digits and dashes (at most 63)')
+      if (typeof e.code !== 'string' || !e.code.trim()) throw new Error('no code')
+      const problems = validateSource(e.code, id); if (problems.length) throw new Error(problems.join('; '))
+      const here = have.get(id)
+      if (here && (!here.builtin || here.modified)) {
+        if (source(id).text === e.code) { out.same.push(id); continue }
+        if (!opts.overwrite) { out.differs.push(id); continue }
+      } else if (here && here.builtin && source(id).text === e.code) { out.same.push(id); continue }
+      await save(id, e.code)
+      if (typeof e.prompt === 'string' && e.prompt.trim()) savePrompt(id, e.prompt)
+      out.imported.push(id)
+    } catch (err) { out.errors.push({ id: id || '(no id)', why: (err as Error).message }) }
+  }
+  if (out.imported.length) hist.record({ kind: 'change', area: 'adapter', action: 'imported', what: out.imported.join(', ') })
+  return out
+}
+
 /** The adapter's prompt (ADR-009): the text that builds it, kept beside it as adapters/<id>.prompt.md. '' when it has none yet. */
 export function getPrompt(id: string): string {
   if (!ID.test(id)) throw bad('the adapter id is lowercase letters, digits and dashes (at most 63)')
