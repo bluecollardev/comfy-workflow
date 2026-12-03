@@ -99,11 +99,11 @@ describe('planning', () => {
 })
 
 describe('a round name is checked when the import is planned (ADR-075)', () => {
-  it('refuses a path or an over-long name before any pod is made', async () => {
-    await expect(queue.planImport('rounds/' + ROUND)).rejects.toThrow(/no slash.*not a path/)
-    await expect(queue.planImport('a'.repeat(121))).rejects.toThrow(/at most 120/)
-    await expect(queue.planVolumeImport('x\\y', { source: 'volume', volume_id: 'v' })).rejects.toThrow(/no slash/)
-    await expect(queue.importRound('rounds/' + ROUND, { approved_by: 'Lucas' })).rejects.toThrow(/no slash/)
+  it('refuses a bad name before any pod is made, and accepts a volume round id with its folder (ADR-073)', async () => {
+    for (const bad of ['a'.repeat(121), 'x\\y', 'a//b', '../b', 'a/b/c/d'])
+      await expect(queue.planImport(bad)).rejects.toThrow(/at most 120/)
+    await expect(queue.importRound('a//b', { approved_by: 'Lucas' })).rejects.toThrow(/at most 120/)
+    await expect(queue.planImport('canalv2/' + ROUND)).rejects.not.toThrow(/at most 120/)   // passes the name rule (it then fails for another reason: no such round here)
   })
 })
 

@@ -19,7 +19,7 @@ describe('pods in rounds (ADR-039)', () => {
     expect((await pods.setRound(p.id, '')).round).toBeNull()
     expect((await pods.get(p.id)).round).toBeUndefined()
     await expect(pods.setRound('nope', 'r')).rejects.toThrow(/not found/)
-    await expect(pods.setRound(p.id, 'a/b')).rejects.toThrow(/slash/)
+    await expect(pods.setRound(p.id, 'a\\b')).rejects.toThrow(/at most 120/)
   })
   it('a round holds a series of pods, is renamable, and its key is kept', async () => {
     const a = mk('a'), b = mk('b'), c = mk('c')
@@ -47,7 +47,7 @@ describe('pods in rounds (ADR-039)', () => {
     const none = await create({ name: 'loose', gpu: 'rtx4090' } as any)
     expect(none.round).toBeUndefined()
     const before = dry.list().length
-    await expect(create({ name: 'bad', gpu: 'rtx4090', round: 'a/b' } as any)).rejects.toThrow(/slash/)
+    await expect(create({ name: 'bad', gpu: 'rtx4090', round: 'a\\b' } as any)).rejects.toThrow(/at most 120/)
     expect(dry.list().length).toBe(before)
   })
   it('volume pull records in the same file (an old layout) do not break the rounds: a delete works and the records are kept', async () => {
