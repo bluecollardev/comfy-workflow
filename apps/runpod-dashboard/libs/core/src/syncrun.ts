@@ -46,6 +46,7 @@ import * as jobsregistry from './jobsregistry.js'
 import * as journal from './journal.js'
 import { registry } from './syncruns.js'
 import * as sync from './sync.js'
+import * as s3diag from './s3diag.js'
 import * as syncdelete from './syncdelete.js'
 import * as settings from './settings.js'
 import { volumeInfo } from './pods.js'
@@ -502,7 +503,20 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
   if (outer.aborted) runAc.abort(); else outer.addEventListener('abort', () => runAc.abort(), { once: true })
   const signal = runAc.signal
   const full: { hit: boolean; line: string } = { hit: false, line: '' }
-  const watch = (text: string) => { if (!full.hit) { const m = FULL_RE.exec(text); if (m) { full.hit = true; full.line = m[0]; runAc.abort() } } }
+  // RunPod's S3 API answered SignatureDoesNotMatch: say once what this machine signed with (names, never values), and count the rest for the end of the run (ADR-073)
+  const sig = { count: 0, ops: new Map<string, number>(), explained: false }
+  const watch = (text: string) => {
+    if (!full.hit) { const m = FULL_RE.exec(text); if (m) { full.hit = true; full.line = m[0]; runAc.abort() } }
+    if (transport.kind === 's3' && s3diag.SIGNATURE_RE.test(text)) {
+      sig.count++; const op = s3diag.parseAwsFailure(text).operation ?? 'unknown'; sig.ops.set(op, (sig.ops.get(op) ?? 0) + 1)
+      if (!sig.explained) {
+        sig.explained = true
+        void s3diag.describeFailure(text, { env, endpoint: sync.s3Endpoint(transport.volume!.datacenter), region: transport.volume!.datacenter, volume: transport.volume!.id })
+          .then((lines) => { for (const l of lines) { send({ kind: 'problem', text: l }); console.error(`[s3] ${l}`) } })
+          .catch(() => {})
+      }
+    }
+  }
   const warnings: string[] = []
   const planned = planFor(req, (m) => warnings.push(m))
   send({ kind: 'plan', steps: planned })
@@ -666,7 +680,20 @@ export async function run(request: SyncRequest, send: (e: SyncEvent) => void, si
   let streams = 0, moved = 0, movedBytes = 0
   const deleted: { path: string; bytes: number }[] = []
   const reg = registry.begin(request)   // the sync explorer and its logs (syncruns.ts): additive, it never changes the events or the History entry
-  const seen = (e: SyncEvent) => { if (e.kind === 'step' && e.streams) streams = Math.max(streams, e.streams); else if (e.kind === 'file') moved++; else if (e.kind === 'progress' && e.run_bytes_done !== undefined) movedBytes = Math.max(movedBytes, e.run_bytes_done); else if (e.kind === 'delete' && e.state === 'removed') deleted.push({ path: `${e.key}/${e.path}`, bytes: Number(e.bytes ?? 0) }); reg.event(e); send(e) }
+  // What RunPod's S3 API refused in this run (ADR-073): the failed transfers by error and operation, a sample of the files, and the diagnostics block (s3diag.ts). It goes into this run's History entry, so a failed upload is findable there.
+  const s3f = { failed: 0, byWhat: new Map<string, number>(), sample: [] as string[], diag: [] as string[] }
+  const seenFail = new Set<string>()   // the same line reaches the log by more than one event: count each distinct failure once
+  const noteS3 = (text: string) => {
+    if (/^(upload|download|copy) failed:/.test(text)) {
+      if (seenFail.has(text)) return; seenFail.add(text)
+      const f = s3diag.parseAwsFailure(text); s3f.failed++
+      const k = `${f.code ?? 'error'}${f.operation ? ` on ${f.operation}` : ''}`; s3f.byWhat.set(k, (s3f.byWhat.get(k) ?? 0) + 1)
+      if (s3f.sample.length < 5) s3f.sample.push((f.key ?? f.from ?? text).slice(0, 160))
+    } else if (/^S3 signature diagnostics/.test(text) || /^  (aws|endpoint|key|file|environment|clock|first line): /.test(text)) { if (s3f.diag.length < 12) s3f.diag.push(text) }
+  }
+  const s3Detail = (): string | undefined => !s3f.failed && !s3f.diag.length ? undefined : [`S3: ${s3f.failed} transfer(s) refused (${[...s3f.byWhat].map(([k, n]) => `${n} x ${k}`).join(', ') || 'see below'})${s3f.sample.length ? `; first: ${s3f.sample.join(' | ')}` : ''}`, ...s3f.diag].join('\n')
+  const rec = (e: Parameters<typeof history.record>[0]) => { const d = s3Detail(); history.record(d && e.kind === 'job' ? { ...e, detail: [e.detail, d].filter(Boolean).join('\n') } : e) }
+  const seen = (e: SyncEvent) => { if (e.text) noteS3(e.text); if (e.kind === 'step' && e.streams) streams = Math.max(streams, e.streams); else if (e.kind === 'file') moved++; else if (e.kind === 'progress' && e.run_bytes_done !== undefined) movedBytes = Math.max(movedBytes, e.run_bytes_done); else if (e.kind === 'delete' && e.state === 'removed') deleted.push({ path: `${e.key}/${e.path}`, bytes: Number(e.bytes ?? 0) }); reg.event(e); send(e) }
   // visible to the other processes while it runs (the Queue shows an MCP-started sync), and cancellable from them
   const ac = new AbortController(), fwd = () => ac.abort(); if (signal.aborted) ac.abort(); else signal.addEventListener('abort', fwd, { once: true })
   const who = history.currentOrigin(), origin: jobsregistry.Origin = auto ? 'auto-publish' : who?.source === 'mcp' ? 'mcp' : 'window'
@@ -676,12 +703,12 @@ export async function run(request: SyncRequest, send: (e: SyncEvent) => void, si
     reg.end(r, r.message)
     if (request.direction === 'push' && !r.cancelled && !r.failed) journalPush(request)
     // ONE entry per run (a `paths` run is one run, however many files). An automatic run that moved nothing records nothing (no noise).
-    if (!(auto && !r.failed && !r.cancelled && moved === 0)) history.record({ kind: 'job', job: 'sync', state: r.cancelled ? 'cancelled' : r.failed ? 'failed' : 'done', started_at: started, what, pod_id: request.pod_id, ...(request.trigger ? { trigger: request.trigger } : {}), ...(request.paths ? runCounts(request, streams) : leftOut(request, deleted)), ...(deleted.length ? { approved_by: (request.approved_by ?? '').trim() } : {}), ...(r.code ? { files: moved, bytes: movedBytes } : {}), ...(r.failed ? { error: r.message ?? `${r.failed} of ${r.steps} folders failed` } : {}) })
+    if (!(auto && !r.failed && !r.cancelled && moved === 0)) rec({ kind: 'job', job: 'sync', state: r.cancelled ? 'cancelled' : r.failed ? 'failed' : 'done', started_at: started, what, pod_id: request.pod_id, ...(request.trigger ? { trigger: request.trigger } : {}), ...(request.paths ? runCounts(request, streams) : leftOut(request, deleted)), ...(deleted.length ? { approved_by: (request.approved_by ?? '').trim() } : {}), ...(r.code ? { files: moved, bytes: movedBytes } : {}), ...(r.failed ? { error: r.message ?? `${r.failed} of ${r.steps} folders failed` } : {}) })
     return r
   } catch (e) {
     stopTrack(); signal.removeEventListener('abort', fwd)
     reg.end(null, (e as Error).message)
-    history.record({ kind: 'job', job: 'sync', state: 'failed', started_at: started, what, pod_id: request.pod_id, ...(request.trigger ? { trigger: request.trigger } : {}), ...(request.paths ? { files: request.paths.length } : leftOut(request, deleted)), ...(deleted.length ? { approved_by: (request.approved_by ?? '').trim() } : {}), error: (e as Error).message })
+    rec({ kind: 'job', job: 'sync', state: 'failed', started_at: started, what, pod_id: request.pod_id, ...(request.trigger ? { trigger: request.trigger } : {}), ...(request.paths ? { files: request.paths.length } : leftOut(request, deleted)), ...(deleted.length ? { approved_by: (request.approved_by ?? '').trim() } : {}), error: (e as Error).message })
     throw e
   }
 }

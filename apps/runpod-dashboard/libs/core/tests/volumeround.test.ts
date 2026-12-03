@@ -28,7 +28,7 @@ let calls: string[][]
 const aws: podpull.AwsRunner = async (args) => {
   calls.push(args)
   const url = args[2]
-  if (!args.includes('--recursive')) return { code: 0, stdout: Object.keys(LISTING).map((r) => `                           PRE ${r}/`).join('\n'), stderr: '' }
+  if (!args.includes('--recursive')) return { code: 0, stdout: url === `s3://${VOL}/${W}/` ? Object.keys(LISTING).map((r) => `                           PRE ${r}/`).join('\n') : '', stderr: '' }   // only workflows/ itself; the folders an adapter owns (canalv2/) are listed too and are empty here
   const round = Object.keys(LISTING).find((r) => url === `s3://${VOL}/${W}/${r}/`)
   if (!round) return { code: 1, stdout: '', stderr: 'NoSuchKey' }
   return { code: 0, stdout: LISTING[round].map((k) => ROW(k)).join('\n'), stderr: '' }
@@ -116,7 +116,7 @@ describe('the volume source (read-only, no pod)', () => {
     const r5 = items.find((i) => i.id === 'proxy_v005')!
     expect(r5).toMatchObject({ source: 'volume', staged: true, verified: false, importable: true, volume_id: VOL, graphs: 5, locked: ['cgi-042', 'enhance-141'] })
     expect(r5.shots).toEqual(['archival-080', 'archival-084', 'cgi-042', 'enhance-141'])
-    expect(items.find((i) => i.id === 'canalv2')).toMatchObject({ importable: false, shots: [] })   // listed, not a round
+    expect(items.find((i) => i.id === 'canalv2')).toBeUndefined()   // canalv2/ is a folder the nf adapter owns (ADR-073): rounds sit in it, it is not a round itself
     expect(calls.every((a) => a[0] === 's3' && a[1] === 'ls')).toBe(true)   // only `aws s3 ls`: nothing writes
     expect(calls.every((a) => a[2] === `s3://${VOL}/${W}/` || a[2].startsWith(`s3://${VOL}/${W}/`) && a[2].endsWith('/'))).toBe(true)
     expect(calls.some((a) => a[2] === `s3://${VOL}/`)).toBe(false)   // never the whole volume
@@ -287,15 +287,15 @@ describe('a rounds folder under workflows/ and a chosen adapter (ADR-073)', () =
   const nfAws: podpull.AwsRunner = async (args) => {
     calls.push(args)
     const url = args[2]
-    if (!args.includes('--recursive')) return { code: 0, stdout: url === `s3://${VOL}/${W}/canalv2/` ? `                           PRE ${NF}/` : '', stderr: '' }
+    if (!args.includes('--recursive')) return { code: 0, stdout: url === `s3://${VOL}/${W}/` ? '                           PRE canalv2/' : url === `s3://${VOL}/${W}/canalv2/` ? `                           PRE ${NF}/` : '', stderr: '' }
     if (url !== `s3://${VOL}/${W}/canalv2/${NF}/`) return { code: 1, stdout: '', stderr: 'NoSuchKey' }
     return { code: 0, stdout: KEYS.map((k) => ROW(k)).join('\n'), stderr: '' }
   }
-  const nf = { aws: nfAws, adapter: 'nf-rounds-layout' }   // no root: the adapter's own (canalv2)
-  it('lists the rounds under the root and describes one with the chosen adapter; graph paths start with the root', async () => {
-    expect(await volumeround.roundFolders(VOL, nf)).toEqual([NF])
-    const d = await volumeround.describeRound(VOL, NF, nf)
-    expect(d).toMatchObject({ adapter: 'nf-rounds-layout', shots: ['nf-01'], variants: ['v013_pod'] })
+  const nf = { aws: nfAws }   // nothing chosen: the nf adapter owns canalv2 by itself
+  it('with nothing set, lists a folder an adapter owns as <folder>/<round> and describes that round with the adapter that owns it', async () => {
+    expect(await volumeround.roundFolders(VOL, nf)).toEqual([`canalv2/${NF}`])   // canalv2 itself is where rounds sit, not a round
+    const d = await volumeround.describeRound(VOL, `canalv2/${NF}`, nf)
+    expect(d).toMatchObject({ adapter: 'nf-rounds-layout', round: `canalv2/${NF}`, shots: ['nf-01'], variants: ['v013_pod'] })
     expect(d.graphs.map((g) => g.path)).toEqual([`canalv2/${NF}/nf-01/${RUN}/nf-01_graph_v013_pod.json`])
     expect(calls.every((a) => a[0] === 's3' && a[1] === 'ls')).toBe(true)   // read-only
   })
@@ -304,8 +304,8 @@ describe('a rounds folder under workflows/ and a chosen adapter (ADR-073)', () =
     try { expect((await volumeround.describeRound(VOL, NF, { aws: nfAws })).shots).toEqual(['nf-01']) } finally { delete process.env.ROUNDS_ROOT; delete process.env.ROUNDS_ADAPTER }
     expect(() => volumeround.cleanRoot('../x')).toThrow(/Not a rounds folder/)
     expect(volumeround.workflowsBase()).toBe('comfy-shared/workflows')
-    expect(await volumeround.roundsSetup({})).toEqual({ adapter: 'brynley-rounds-layout', root: '' })   // defaults: workflows/ itself
-    expect(await volumeround.roundsSetup({ adapter: 'nf-rounds-layout' })).toEqual({ adapter: 'nf-rounds-layout', root: 'canalv2' })   // the adapter's own
-    expect(await volumeround.roundsSetup({ adapter: 'nf-rounds-layout', root: '' })).toEqual({ adapter: 'nf-rounds-layout', root: '' })   // a call can say none   // default: workflows/ itself
+    expect(await volumeround.roundsSetup({}, 'proxy_v005')).toMatchObject({ adapter: 'brynley-rounds-layout', root: '', name: 'proxy_v005' })   // defaults: workflows/ itself
+    expect(await volumeround.roundsSetup({}, `canalv2/${NF}`)).toMatchObject({ adapter: 'nf-rounds-layout', root: 'canalv2', name: NF })   // the folder in the id picks the adapter that owns it
+    expect(await volumeround.roundsSetup({ root: '' }, NF)).toMatchObject({ root: '', name: NF })   // a call can force workflows/ itself   // default: workflows/ itself
   })
 })

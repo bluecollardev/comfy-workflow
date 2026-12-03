@@ -231,7 +231,7 @@ const imports = useImportsStore()
 const roundsRoot = ref(''), roundsAdapter = ref(''), savedRounds = ref({ root: '', adapter: '' }), savingRounds = ref(false)
 const roundAdapters = computed(() => (imports.adapters || []).filter((a) => a.kind === 'round' && !a.error))
 const roundAdapterOptions = computed(() => [{ value: '', text: t('importRound.roundAdapterDefault') }, ...roundAdapters.value.map((a) => ({ value: a.id, text: a.name }))])
-const roundsRootPlaceholder = computed(() => { const own = roundAdapters.value.find((a) => a.id === roundsAdapter.value)?.root; return own ? t('importRound.roundsFolderOwn', { root: own }) : t('importRound.roundsFolderNone') })
+const roundsRootPlaceholder = computed(() => t('importRound.roundsFolderNone'))
 const roundsDirty = computed(() => roundsRoot.value.trim() !== savedRounds.value.root || roundsAdapter.value !== savedRounds.value.adapter)
 async function loadRoundsSetup() {
   try { await imports.loadAdapters() } catch { /* the picker still works with the default adapter */ }
