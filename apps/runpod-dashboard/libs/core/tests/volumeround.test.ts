@@ -284,20 +284,27 @@ describe('the models preflight (read-only)', () => {
 describe('a rounds folder under workflows/ and a chosen adapter (ADR-073)', () => {
   const NF = 'nf-4k-v18_pod_2026-12-03_v001', RUN = 'nf-01_conversion-warp_4k-pod_20261203-1314'
   const KEYS = [`${W}/canalv2/${NF}/nf-01/${RUN}/nf-01_graph_v013_pod.json`, `${W}/canalv2/${NF}/nf-01/${RUN}/nf-01_graph_v013_pod_api.json`]
+  const CAN = 'canal-non-nf-pod_2026-12-03_v001', CKEYS = [`${W}/canalv2/${CAN}/archival-080/archival-080_pod_x/archival-080_pod.json`, `${W}/canalv2/${CAN}/archival-080/archival-080_pod_x/handoff.json`]
   const nfAws: podpull.AwsRunner = async (args) => {
     calls.push(args)
     const url = args[2]
-    if (!args.includes('--recursive')) return { code: 0, stdout: url === `s3://${VOL}/${W}/` ? '                           PRE canalv2/' : url === `s3://${VOL}/${W}/canalv2/` ? `                           PRE ${NF}/` : '', stderr: '' }
+    if (!args.includes('--recursive')) return { code: 0, stdout: url === `s3://${VOL}/${W}/` ? '                           PRE canalv2/' : url === `s3://${VOL}/${W}/canalv2/` ? `                           PRE ${NF}/\n                           PRE ${CAN}/` : '', stderr: '' }
+    if (url === `s3://${VOL}/${W}/canalv2/${CAN}/`) return { code: 0, stdout: CKEYS.map((k) => ROW(k)).join('\n'), stderr: '' }
     if (url !== `s3://${VOL}/${W}/canalv2/${NF}/`) return { code: 1, stdout: '', stderr: 'NoSuchKey' }
     return { code: 0, stdout: KEYS.map((k) => ROW(k)).join('\n'), stderr: '' }
   }
   const nf = { aws: nfAws }   // nothing chosen: the nf adapter owns canalv2 by itself
   it('with nothing set, lists a folder an adapter owns as <folder>/<round> and describes that round with the adapter that owns it', async () => {
-    expect(await volumeround.roundFolders(VOL, nf)).toEqual([`canalv2/${NF}`])   // canalv2 itself is where rounds sit, not a round
+    expect(await volumeround.roundFolders(VOL, nf)).toEqual([`canalv2/${CAN}`, `canalv2/${NF}`])   // canalv2 itself is where rounds sit, not a round
     const d = await volumeround.describeRound(VOL, `canalv2/${NF}`, nf)
     expect(d).toMatchObject({ adapter: 'nf-rounds-layout', round: `canalv2/${NF}`, shots: ['nf-01'], variants: ['v013_pod'] })
     expect(d.graphs.map((g) => g.path)).toEqual([`canalv2/${NF}/nf-01/${RUN}/nf-01_graph_v013_pod.json`])
     expect(calls.every((a) => a[0] === 's3' && a[1] === 'ls')).toBe(true)   // read-only
+  })
+  it('two adapters own canalv2: each round is described by the one that finds its graphs', async () => {
+    const c = await volumeround.describeRound(VOL, `canalv2/${CAN}`, nf)
+    expect(c).toMatchObject({ adapter: 'canal-rounds-layout', shots: ['archival-080'] }); expect(c.graphs.map((g) => g.path)).toEqual([`canalv2/${CAN}/archival-080/archival-080_pod_x/archival-080_pod.json`])
+    expect(await volumeround.describeRound(VOL, `canalv2/${NF}`, nf)).toMatchObject({ adapter: 'nf-rounds-layout', shots: ['nf-01'] })
   })
   it('reads the root and the adapter from the settings, falls back to the adapter\'s own root, and refuses a root that climbs out', async () => {
     process.env.ROUNDS_ROOT = 'canalv2'; process.env.ROUNDS_ADAPTER = 'nf-rounds-layout'
@@ -305,7 +312,7 @@ describe('a rounds folder under workflows/ and a chosen adapter (ADR-073)', () =
     expect(() => volumeround.cleanRoot('../x')).toThrow(/Not a rounds folder/)
     expect(volumeround.workflowsBase()).toBe('comfy-shared/workflows')
     expect(await volumeround.roundsSetup({}, 'proxy_v005')).toMatchObject({ adapter: 'brynley-rounds-layout', root: '', name: 'proxy_v005' })   // defaults: workflows/ itself
-    expect(await volumeround.roundsSetup({}, `canalv2/${NF}`)).toMatchObject({ adapter: 'nf-rounds-layout', root: 'canalv2', name: NF })   // the folder in the id picks the adapter that owns it
+    expect(await volumeround.roundsSetup({}, `canalv2/${NF}`)).toMatchObject({ root: 'canalv2', name: NF })   // the folder in the id says where; which owner describes it is decided per round (describeRound)
     expect(await volumeround.roundsSetup({ root: '' }, NF)).toMatchObject({ root: '', name: NF })   // a call can force workflows/ itself   // default: workflows/ itself
   })
 })

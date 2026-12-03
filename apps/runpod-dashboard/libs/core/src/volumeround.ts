@@ -42,11 +42,15 @@ export const workflowsBase = (root = ''): string => { const r = cleanRoot(root);
 /** The folder a call or the ROUNDS_ROOT setting forces for every round (`canalv2`); undefined when neither does: then each round carries its own folder in its id (`canalv2/<round>`, see roundFolders). */
 export const forcedRoot = (opts: { root?: string } = {}): string | undefined => { const v = opts.root ?? (settings.lookup('ROUNDS_ROOT') || undefined); return v === undefined ? undefined : cleanRoot(v) }
 /** The folders under workflows/ that the built-in and your round adapters claim as theirs (an adapter's `root`: nf-rounds-layout claims `canalv2`), plus ROUNDS_ROOT when set. Nothing to set up: the adapters bring their paths. */
-export async function claimedRoots(opts: { root?: string } = {}): Promise<{ root: string; adapter: string }[]> {
-  const out: { root: string; adapter: string }[] = []
-  for (const a of await imports.list()) if (a.kind === 'round' && !a.error && a.root) { const r = cleanRoot(a.root); if (r && !out.some((x) => x.root === r)) out.push({ root: r, adapter: a.id }) }
+export async function claimedRoots(opts: { root?: string } = {}): Promise<{ root: string; adapter: string; adapters: string[] }[]> {
+  const out: { root: string; adapter: string; adapters: string[] }[] = []
+  for (const a of await imports.list()) if (a.kind === 'round' && !a.error && a.root) {
+    const r = cleanRoot(a.root); if (!r) continue
+    const c = out.find((x) => x.root === r)
+    if (c) c.adapters.push(a.id); else out.push({ root: r, adapter: a.id, adapters: [a.id] })
+  }
   const f = forcedRoot(opts)
-  if (f && !out.some((x) => x.root === f)) out.push({ root: f, adapter: '' })
+  if (f && !out.some((x) => x.root === f)) out.push({ root: f, adapter: '', adapters: [] })
   return out
 }
 /** Which adapter describes a round and which folder it sits in. Folder: the forced one (call or ROUNDS_ROOT), else the one in the round's id (`canalv2/<round>`), else workflows/ itself. Adapter: the call's, else ROUNDS_ADAPTER, else the adapter that claims the folder, else brynley-rounds-layout. */
@@ -101,7 +105,11 @@ export async function listPrefix(volumeId: string, prefix: string, o: { recursiv
 export async function describeRound(volumeId: string, round: string, opts: VolumeOpts = {}): Promise<RoundInfo> {
   const files = await roundFiles(volumeId, round, opts)
   const { adapter, root, name } = await roundsSetup(opts, round)
-  const d = await imports.describeRound(files, { round: name, adapter, parent: root })
+  // Several adapters may own one folder (canalv2: the nf adapter and the canal one): unless one was named, each describes the listing and the one that finds the most graphs wins
+  const named = opts.adapter || settings.lookup('ROUNDS_ADAPTER')
+  const owners = !named && root ? ((await claimedRoots({})).find((c) => c.root === root)?.adapters ?? []) : []
+  let d = await imports.describeRound(files, { round: name, adapter, parent: root })
+  if (owners.length > 1) for (const other of owners.filter((o) => o !== adapter)) { const x = await imports.describeRound(files, { round: name, adapter: other, parent: root }); if (x.graphs.length > d.graphs.length) d = x }
   d.round = round   // the id the window knows it by (with its folder, when it has one)
   // a graph's path is as the pod's Workflows panel names it, relative to workflows/: under the rounds folder when there is one (whichever adapter wrote it)
   if (root) for (const g of d.graphs) g.path = `${root}/${g.path.startsWith(`${root}/`) ? g.path.slice(root.length + 1) : g.path}`
