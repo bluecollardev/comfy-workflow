@@ -91,6 +91,7 @@ test.describe('volumes: browse and erase', () => {
     await expect(files.getByTestId('volume-level-preview')).toHaveCount(2)   // the PNG and the video
     await expect(files.locator('[data-testid="volume-level-preview"]').first()).toHaveAttribute('data-kind', 'image')
     await expect(files.getByTestId('volume-level-dpx')).toHaveCount(2)
+    await expect(files.getByTestId('volume-level-load-previews')).toContainText('(2)')   // nothing loads by itself (a frame is ~50 MB): one button for the folder's two DPX frames
     await files.locator('[data-testid="volume-level-row"][data-name="notes.txt"] [data-testid="volume-level-preview"]').count().then((n) => expect(n).toBe(0))   // a text file has no preview
     await files.locator('[data-testid="volume-level-preview"]').first().click()
     await expect(page.getByTestId('output-viewer-image')).toHaveAttribute('src', `s3file://vol2/${encodeURIComponent('comfy-shared/input/a.png')}`)   // the key as it is on the volume, not under output/
