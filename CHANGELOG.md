@@ -3,6 +3,12 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.2 (2026-12-03)
+
+- **fix(queue): the import plan checks the round name** (ADR-075). A round with a slash (`canalv2/nf-4k-…`) or over 120 characters is refused at the plan, with the name shown and "give the round's own folder name, not a path". It used to plan, queue and pull, then fail at the first pod.
+- **fix(queue): an `auto` pool card is priced** at the cheapest in-stock card, and "The pool card has no price" now names the card and the causes (not in stock at the volume's datacenter, RunPod unreachable).
+- Fast gate passed (62 browser tests; the Select All round-list test is flaky and passed on retry).
+
 ## v1.9.1 (2026-12-03)
 
 - **feat(auto-sync): every mapped folder rides with Push** (ADR-074, amended). Plates, the project tree and custom folders (not ComfyUI-Shared, which keeps its own watcher) are watched; one additive folder push runs when the watcher starts (catch-up, so files already missing are sent without a change) and again after 60 s of quiet. The 1.9.0 `plates` flag is now `folders` (stored value kept). A custom folder is pushed when named in a push.
