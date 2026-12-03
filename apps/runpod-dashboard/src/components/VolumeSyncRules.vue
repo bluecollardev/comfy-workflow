@@ -13,8 +13,8 @@
             <input :id="`oc-push-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.push" @change="setFlag(form, 'push', $event.target.checked)" data-testid="volume-autosync-push" />
             <label class="mb-0" :for="`oc-push-${volume.id}`">{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</label>
           </div>
-          <div v-if="form.push" class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0 ms-4">
-            <input :id="`oc-folders-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.folders" @change="setFlag(form, 'folders', $event.target.checked)" data-testid="volume-autosync-folders" />
+          <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0 ms-4">
+            <input :id="`oc-folders-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.folders" :disabled="!form.push" @change="setFlag(form, 'folders', $event.target.checked)" data-testid="volume-autosync-folders" />
             <label class="mb-0" :for="`oc-folders-${volume.id}`" :title="$t('volumes.foldersHelp')">{{ $t('volumes.foldersToo') }}</label>
           </div>
         </div>

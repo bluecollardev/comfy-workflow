@@ -101,6 +101,7 @@ test('This PC row: each volume ticks which events come down; On Change pushes up
   await expect(page.getByTestId('volumes-saved')).toBeVisible()
   expect(api.state.autosync.volumeCalls.at(-1)).toMatchObject({ volume_id: 'vol1', enabled: true, pull: false, push: true, folders: true, approved_by: 'Lucas' })
   // Mapped folders ride with Push (ADR-074): a switch under Push, on by default, saved as folders: false when turned off
+  await expect(s1.getByTestId('volume-autosync-folders')).toBeEnabled()   // greyed out until Push is on, then usable
   await expect(s1.getByTestId('volume-autosync-folders')).toBeChecked()
   await s1.getByTestId('volume-autosync-folders').uncheck(); await page.getByTestId('volumes-save').click()
   await expect(page.getByTestId('volumes-saved')).toBeVisible()
