@@ -25,7 +25,7 @@ export interface Op { op: OpName; kind: OpKind; from?: string; to?: string; byte
 export interface Finding { level: 'info' | 'warn' | 'problem'; text: string; path?: string }
 /** What an adapter reads (ADR-043/044): a delivery package (`shot-pack`, the default) or a round of per-shot graphs (`round`). Shown as a chip. */
 export type AdapterKind = 'shot-pack' | 'round'
-export interface AdapterInfo { id: string; name: string; version: number; kind: AdapterKind; builtin: boolean; file: string; sha256: string; error?: string
+export interface AdapterInfo { id: string; name: string; version: number; kind: AdapterKind; /** a round adapter's own folder under workflows/ (`canalv2`), the default when no setting or call names one */ root?: string; builtin: boolean; file: string; sha256: string; error?: string
   /** A built-in whose file in the adapters folder is used instead of the shipped one (an override, ADR-009): the shipped file is `original` and is never touched. */
   modified?: boolean; original?: string }
 export interface PlanSummary { copies: number; links: number; notes: number; bytes: number; by_kind: Record<string, { files: number; bytes: number }> }
@@ -69,7 +69,7 @@ export function spec(): string {
 /** Whether this Node can fence a child with --permission (22.13+ and Electron's Node). */
 export const fenceSupported = (): boolean => process.allowedNodeEnvironmentFlags.has('--permission')
 
-interface Ran { ok: boolean; error?: string; id?: string; name?: string; version?: number; kind?: string; result?: unknown }
+interface Ran { ok: boolean; error?: string; id?: string; name?: string; version?: number; kind?: string; root?: string; result?: unknown }
 
 /** Run the runner on one adapter file, fenced where the Node allows it. */
 async function runAdapter(file: string, action: 'info' | 'detect' | 'plan' | 'describe', source: string | null, options: unknown = {}, stdin?: string): Promise<{ out: Ran; fenced: boolean }> {
@@ -118,13 +118,13 @@ export async function list(): Promise<AdapterInfo[]> {
     const over = users.find((f) => basename(f, '.mjs') === id)
     const file = over || shipped
     const { out } = await runAdapter(file, 'info', null)
-    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', builtin: true, file, sha256: await sha256File(file), ...(over ? { modified: true, original: shipped } : {}), ...(out.ok ? {} : { error: out.error }) })
+    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', ...(out.root ? { root: String(out.root) } : {}), builtin: true, file, sha256: await sha256File(file), ...(over ? { modified: true, original: shipped } : {}), ...(out.ok ? {} : { error: out.error }) })
   }
   for (const file of users) {
     const id = basename(file, '.mjs')
     if (builtinIds.has(id)) continue
     const { out } = await runAdapter(file, 'info', null)
-    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', builtin: false, file, sha256: await sha256File(file), ...(out.ok ? {} : { error: out.error }) })
+    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', ...(out.root ? { root: String(out.root) } : {}), builtin: false, file, sha256: await sha256File(file), ...(out.ok ? {} : { error: out.error }) })
   }
   return rows
 }
@@ -637,14 +637,14 @@ export interface RoundGraph { path: string; shot: string; variant: string; bytes
 export interface RoundDescription { kind: 'round'; round: string; shots: string[]; variants: string[]; graphs: RoundGraph[]; locked: string[]; findings: Finding[]; adapter: string }
 
 /** What a round adapter says a round is, from a LISTING of it (`[{path, bytes}]`, paths relative to the round folder), not a folder: no network, no writes, fenced like `plan`. The default adapter is the built-in `brynley-rounds-layout`. */
-export async function describeRound(listing: { path: string; bytes: number }[], opts: { round: string; adapter?: string }): Promise<RoundDescription> {
+export async function describeRound(listing: { path: string; bytes: number }[], opts: { round: string; adapter?: string; /** the folder under workflows/ the round sits in (`canalv2`), for adapters that name graphs by it */ parent?: string }): Promise<RoundDescription> {
   const id = opts.adapter || 'brynley-rounds-layout'
   const all = await list()
   const chosen = all.find((a) => a.id === id)
   if (!chosen) throw bad(`no adapter ${id}; one of ${all.map((a) => a.id).join(', ')}`)
   if (chosen.error) throw bad(`${id} failed to load: ${chosen.error}`)
   if (chosen.kind !== 'round') throw bad(`${id} is a ${chosen.kind} adapter: describing a round needs a round adapter`)
-  const { out } = await runAdapter(chosen.file, 'describe', null, { round: opts.round }, JSON.stringify(listing))
+  const { out } = await runAdapter(chosen.file, 'describe', null, { round: opts.round, ...(opts.parent !== undefined ? { parent: opts.parent } : {}) }, JSON.stringify(listing))
   if (!out.ok) throw bad(`${id}: ${out.error}`)
   const r = (out.result || {}) as Record<string, unknown>
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])

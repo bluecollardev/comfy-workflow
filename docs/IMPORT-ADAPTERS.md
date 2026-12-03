@@ -161,7 +161,8 @@ An adapter has a `kind`: **`shot-pack`** (the default) or **`round`**. The chip 
   - `listing`: an array of `{ path, bytes }`, the files of ONE round, paths relative to the round folder (`archival-080/archival-080__a__proxy_v005.json`). The volume source made it with one prefix listing over RunPod's S3 API; the adapter never sees the volume.
   - `ctx`: `roundName`, `target`, `options`. No file reads, no network, no writes: it runs in the same fenced child as `plan`, with the listing on stdin (`adapter-runner.mjs <adapter> describe - <options>`).
   - returns `{ kind: 'round', round, shots[], variants[], graphs[], locked[], findings[] }`; each graph is `{ path (as the pod's Workflows panel names it, round/shot/file), shot, variant, bytes, locked }`; `locked` lists shots that are listed for reference and never run (Binc's rules: `cgi-042`, anything under `04_GRAPH`; the core applies its own copy of the same rule whatever the adapter says).
-  - the built-in is `brynley-rounds-layout`; its `detect` returns 0 and its `plan` no ops (it describes listings, it does not match folders).
+  - the built-ins are `brynley-rounds-layout` and `nf-rounds-layout` (ADR-073); their `detect` returns 0 and their `plan` no ops (they describe listings, they do not match folders). `nf-rounds` copies a staged nf round folder.
+  - a round adapter may carry **`root`**, the folder under `workflows/` its rounds sit in (`nf-rounds-layout`: `canalv2`). The `ROUNDS_ROOT` setting or a call's `root` overrides it; `ROUNDS_ADAPTER` or a call's `adapter` chooses which one describes the rounds (default `brynley-rounds-layout`). `ctx.options.parent` is that root.
   - `info`, `detect` and `plan` are unchanged; `describe` is the only action that takes a listing instead of a folder.
 
 ## After the import: the sync

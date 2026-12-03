@@ -19,6 +19,7 @@ Without a written rule the next session drafts a third adapter or picks the wron
    |---|---|---|
    | The Panama S3 bucket (BH) rounds, staged under `temp/rounds/<round>`; Kyle's delivery packages (`<shot>/comfy/`, `<shot>/nodes/`, `MANIFEST.json`) | `panama-imax-redux` ("Panama Canal v2 delivery package") | built in (kind: shot pack) |
    | Brynley's rounds: `<round>/<shot>/<shot>__<variant>__<round>.json` | `brynley-rounds` | built in (kind: round) |
+   | The nf (stereo conversion) rounds: `workflows/<project>/<round>/nf-NN/<run>/nf-NN_graph_<ver>_<tag>.json` (ADR-073) | `nf-rounds` (a staged folder), `nf-rounds-layout` (already on a volume) | built in (kind: round) |
    | A folder that is already a ComfyUI-Shared (`input/`, `models/`, `workflows/`, `output/`) | `comfy-shared` | built in (kind: shot pack) |
 
 2. **The bucket download and the adapter are two steps.** Download stages and hash-checks a round

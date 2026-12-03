@@ -279,3 +279,33 @@ describe('the models preflight (read-only)', () => {
     expect(r.problems.map((p) => [p.stage, p.retryable, p.missing_models[0].name])).toEqual([['load', false, 'gone.safetensors'], ['load', false, 'LTX23_audio_vae_bf16.safetensors']]); expect(r.problems[0].missing_models[0].where_on_volume).toBe('comfy-shared/models/diffusion_models/gone.safetensors'); expect(r.problems[0].recovery).toMatch(/Fetch gone\.safetensors to models\/diffusion_models\/.*Not retried/); expect(r.problems[1].recovery).toMatch(/exists elsewhere on the volume: models\/vae\/LTX23_audio_vae_bf16\.safetensors/)
   })
 })
+
+// ADR-073: an adjustable rounds folder under workflows/ (canalv2) and a chosen round adapter (nf-rounds-layout).
+describe('a rounds folder under workflows/ and a chosen adapter (ADR-073)', () => {
+  const NF = 'nf-4k-v18_pod_2026-12-03_v001', RUN = 'nf-01_conversion-warp_4k-pod_20261203-1314'
+  const KEYS = [`${W}/canalv2/${NF}/nf-01/${RUN}/nf-01_graph_v013_pod.json`, `${W}/canalv2/${NF}/nf-01/${RUN}/nf-01_graph_v013_pod_api.json`]
+  const nfAws: podpull.AwsRunner = async (args) => {
+    calls.push(args)
+    const url = args[2]
+    if (!args.includes('--recursive')) return { code: 0, stdout: url === `s3://${VOL}/${W}/canalv2/` ? `                           PRE ${NF}/` : '', stderr: '' }
+    if (url !== `s3://${VOL}/${W}/canalv2/${NF}/`) return { code: 1, stdout: '', stderr: 'NoSuchKey' }
+    return { code: 0, stdout: KEYS.map((k) => ROW(k)).join('\n'), stderr: '' }
+  }
+  const nf = { aws: nfAws, adapter: 'nf-rounds-layout' }   // no root: the adapter's own (canalv2)
+  it('lists the rounds under the root and describes one with the chosen adapter; graph paths start with the root', async () => {
+    expect(await volumeround.roundFolders(VOL, nf)).toEqual([NF])
+    const d = await volumeround.describeRound(VOL, NF, nf)
+    expect(d).toMatchObject({ adapter: 'nf-rounds-layout', shots: ['nf-01'], variants: ['v013_pod'] })
+    expect(d.graphs.map((g) => g.path)).toEqual([`canalv2/${NF}/nf-01/${RUN}/nf-01_graph_v013_pod.json`])
+    expect(calls.every((a) => a[0] === 's3' && a[1] === 'ls')).toBe(true)   // read-only
+  })
+  it('reads the root and the adapter from the settings, falls back to the adapter\'s own root, and refuses a root that climbs out', async () => {
+    process.env.ROUNDS_ROOT = 'canalv2'; process.env.ROUNDS_ADAPTER = 'nf-rounds-layout'
+    try { expect((await volumeround.describeRound(VOL, NF, { aws: nfAws })).shots).toEqual(['nf-01']) } finally { delete process.env.ROUNDS_ROOT; delete process.env.ROUNDS_ADAPTER }
+    expect(() => volumeround.cleanRoot('../x')).toThrow(/Not a rounds folder/)
+    expect(volumeround.workflowsBase()).toBe('comfy-shared/workflows')
+    expect(await volumeround.roundsSetup({})).toEqual({ adapter: 'brynley-rounds-layout', root: '' })   // defaults: workflows/ itself
+    expect(await volumeround.roundsSetup({ adapter: 'nf-rounds-layout' })).toEqual({ adapter: 'nf-rounds-layout', root: 'canalv2' })   // the adapter's own
+    expect(await volumeround.roundsSetup({ adapter: 'nf-rounds-layout', root: '' })).toEqual({ adapter: 'nf-rounds-layout', root: '' })   // a call can say none   // default: workflows/ itself
+  })
+})
