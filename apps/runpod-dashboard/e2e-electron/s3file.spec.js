@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launchApp } from './app.js'
 
-// The s3file:// protocol (docs/ADR-045): a volume's output files with no pod. No network here: the guard refuses before anything is fetched, and with no S3 keys
+// The s3file:// protocol (docs/ADR-045): a volume's files with no pod (any file of the volume since the 2026-12-03 amendment). No network here: the guard refuses before anything is fetched, and with no S3 keys
 // the answer is a clear status, never a crash. The volume is "known" because a saved run names it.
 const VOL = 'testvol123'
 const O = 'comfy-shared/output'
@@ -20,9 +20,12 @@ test.describe('s3file:// in the real app', () => {
   const get = (page, url, init) => page.evaluate(async ([u, i]) => { try { const r = await fetch(u, i); return { status: r.status, text: (await r.text()).slice(0, 300) } } catch (e) { return { error: String(e) } } }, [url, init])
   const addr = (vol, key) => `s3file://${vol}/${encodeURIComponent(key)}`
 
-  test('a key outside comfy-shared/output/ is a 403, whatever the volume', async () => {
-    for (const key of ['comfy-shared/models/x.safetensors', 'comfy-shared/workflows/r/a.json', `${O}/../models/x`, `${O}/a/../../x`]) {
+  test('a path that climbs out is a 403 whatever the volume; any other file of the volume passes the guard (ADR-045 amendment 2026-12-03)', async () => {
+    for (const key of [`${O}/../models/x`, `${O}/a/../../x`, 'plates/./x', `${O}//x`]) {
       const r = await get(ctx.page, addr(VOL, key)); expect(r.status, key).toBe(403)
+    }
+    for (const key of ['comfy-shared/models/x.safetensors', 'canalv2/plates/for_3D_conversion/008/133756.dpx']) {
+      const r = await get(ctx.page, addr(VOL, key)); expect(r.status, key).toBe(409)   // past the guard; with no S3 keys set the answer names the keys
     }
   })
   test('another volume and a write are refused', async () => {
