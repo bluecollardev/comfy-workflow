@@ -71,7 +71,7 @@ const SOURCES: LibrarySource[] = [
 /** The rounds of a volume as library items: one per folder of comfy-shared/workflows/, its shots and graph counts read from a prefix listing of that folder (cached a minute or two). A folder that is not a round (no <shot>/<graph> layout) is listed, not importable, with the reason. */
 async function volumeItems(o: ListOpts): Promise<LibraryItem[]> {
   const id = (o.volume_id || volumeround.defaultVolumeId()).trim()
-  const vo: volumeround.VolumeOpts = { aws: o.aws, now: o.now, fresh: o.fresh, client: o.client, s3StallMs: o.s3StallMs }
+  const vo: volumeround.VolumeOpts = { aws: o.aws, now: o.now, fresh: o.fresh, client: o.client, s3StallMs: o.s3StallMs, root: o.root, adapter: o.adapter }
   const a = await volumeround.availability(id, vo)
   if (!a.ok) throw new CoreError(409, a.reason)
   const names = await volumeround.roundFolders(id, vo)
@@ -100,7 +100,7 @@ export function sources(): LibrarySourceInfo[] {
 export async function status(sourceId: string = DEFAULT_SOURCE, o: ListOpts = {}): Promise<{ available: boolean; reason: string; volume_id?: string }> {
   const s = SOURCES.find((x) => x.id === sourceId)
   if (!s) throw new CoreError(404, `No such source: ${sourceId} (have: ${SOURCES.map((x) => x.id).join(', ')})`)
-  if (s.needs === 'volume') { const a = await volumeround.availability(o.volume_id, { aws: o.aws, client: o.client }); return { available: a.ok, reason: a.reason, volume_id: a.volume_id } }
+  if (s.needs === 'volume') { const a = await volumeround.availability(o.volume_id, { aws: o.aws, client: o.client, root: o.root, adapter: o.adapter }); return { available: a.ok, reason: a.reason, volume_id: a.volume_id } }
   const a = s.availability(); return { available: a.ok, reason: a.reason }
 }
 

@@ -122,6 +122,7 @@ export function defaultState() {
       adapters: [
         { id: 'comfy-shared', name: 'A ComfyUI-Shared folder', version: 1, kind: 'shot-pack', builtin: true, sha256: 'a'.repeat(64), file: '' },
         { id: 'panama-imax-redux', name: 'Panama Canal v2 delivery package', version: 1, kind: 'shot-pack', builtin: true, sha256: 'b'.repeat(64), file: '' },
+        { id: 'nf-rounds-layout', name: 'nf rounds on a volume (<round>/nf-NN/<run>/nf-NN_graph_<ver>_<tag>.json), described in place', version: 1, kind: 'round', root: 'canalv2', builtin: true, sha256: 'd'.repeat(64), file: '' },
         { id: 'agent-made', name: 'Agent made', version: 1, kind: 'round', builtin: false, sha256: 'c'.repeat(64), file: '/home/me/.config/runpod-pod-manager/adapters/agent-made.mjs' },
       ],
       sources: {
@@ -339,6 +340,8 @@ export async function mockApi(page, state) {
       }
       if (body.agent_named_yes_required !== undefined) state.settings = { ...state.settings, agent_named_yes_required: !!body.agent_named_yes_required }
       if (body.agent_spend_cap_usd !== undefined) state.settings = { ...state.settings, agent_spend_cap_usd: body.agent_spend_cap_usd || 0 }
+      if (body.rounds_root !== undefined) state.settings = { ...state.settings, rounds_root: body.rounds_root || '' }
+      if (body.rounds_adapter !== undefined) state.settings = { ...state.settings, rounds_adapter: body.rounds_adapter || '' }
       if (body.hf_token) state.settings = { ...state.settings, hf_token_set: true, hf_token_hint: '••••' + body.hf_token.slice(-4) }
       if (body.anthropic_api_key) state.settings = { ...state.settings, anthropic_key_set: true, anthropic_key_hint: '••••' + body.anthropic_api_key.slice(-4) }
       return json(state.settings)
