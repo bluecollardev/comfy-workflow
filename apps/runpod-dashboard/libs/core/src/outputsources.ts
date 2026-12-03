@@ -240,15 +240,15 @@ export async function availability(ctx: OutputCtx, opts: ListOpts = {}) {
 
 /** `s3file://<volume>/<url-encoded key>` -> { volume_id, key }, or a 403 CoreError. Only keys under comfy-shared/output/ of a volume the app knows; never `..`. */
 export function guardS3FileUrl(url: string): { volume_id: string; key: string } {
-  const no = (why: string) => new CoreError(403, `Only files under ${OUTPUT_ROOT}/ of a known volume are served here (${why}).`)
+  const no = (why: string) => new CoreError(403, `Only files of a known volume are served here (${why}).`)
   let u: URL
   try { u = new URL(String(url)) } catch { throw no('not a URL') }
   if (u.protocol !== 's3file:') throw no('not an s3file address')
   let key: string
   try { key = decodeURIComponent(u.pathname.replace(/^\/+/, '')) } catch { throw no('bad encoding') }
   if (u.search || u.hash) throw no('no query')
-  const prefix = `${OUTPUT_ROOT}/`
-  if (!key.startsWith(prefix) || key.length <= prefix.length || key.endsWith('/') || key.length > 1024) throw no('outside the output folder')
+  // any file of the volume (the explorer previews plates, inputs and graphs as well as outputs; ADR-045 amendment 2026-12-03): a file, not a folder, a sane key, read-only (GET and HEAD, in the main process)
+  if (!key || key.endsWith('/') || key.length > 1024) throw no('not a file')
   if (key.split('/').some((s) => !s || s === '.' || s === '..') || /[\\\u0000-\u001f]/.test(key)) throw no('bad path')
   const known = knownVolumes().find((v) => v.toLowerCase() === u.hostname.toLowerCase())
   if (!known) throw no('unknown volume')

@@ -76,6 +76,31 @@ test.describe('volumes: browse and erase', () => {
     await expect(page.getByTestId('volume-s3-note')).toHaveCount(0)
   })
 
+  test('the S3 explorer previews files: a PNG and a video as thumbnails that open the viewer, a DPX frame in the DPX viewer; read by key over s3file, no pod', async ({ page, api }) => {
+    api.state.levelTree = {
+      '/workspace': { folders: ['comfy-shared'], files: [] },
+      '/workspace/comfy-shared': { folders: ['input'], files: [] },
+      '/workspace/comfy-shared/input': { folders: [], files: [{ name: 'a.png', bytes: 1000, modified: '2026-12-01T10:00:00' }, { name: 'clip.mp4', bytes: 2000, modified: '2026-12-01T10:00:00' }, { name: '133190.dpx', bytes: 53100544, modified: '2026-12-02T01:22:55' }, { name: '133191.dpx', bytes: 53100544, modified: '2026-12-02T01:22:55' }, { name: 'notes.txt', bytes: 5, modified: '2026-12-01T10:00:00' }] },
+    }
+    await page.goto('/')
+    const dialog = await openVolumes(page)
+    await dialog.locator('[data-testid="volume"][data-id="vol2"]').getByTestId('volume-browse').click()
+    const files = page.getByTestId('volume-files-modal')
+    await files.locator('[data-testid="volume-level-folder"]', { hasText: 'comfy-shared' }).click()
+    await files.locator('[data-testid="volume-level-folder"]', { hasText: 'input' }).click()
+    await expect(files.getByTestId('volume-level-preview')).toHaveCount(2)   // the PNG and the video
+    await expect(files.locator('[data-testid="volume-level-preview"]').first()).toHaveAttribute('data-kind', 'image')
+    await expect(files.getByTestId('volume-level-dpx')).toHaveCount(2)
+    await files.locator('[data-testid="volume-level-row"][data-name="notes.txt"] [data-testid="volume-level-preview"]').count().then((n) => expect(n).toBe(0))   // a text file has no preview
+    await files.locator('[data-testid="volume-level-preview"]').first().click()
+    await expect(page.getByTestId('output-viewer-image')).toHaveAttribute('src', `s3file://vol2/${encodeURIComponent('comfy-shared/input/a.png')}`)   // the key as it is on the volume, not under output/
+    await page.getByTestId('output-viewer').click({ position: { x: 5, y: 5 } })
+    await files.getByTestId('volume-level-dpx').nth(1).click()
+    await expect(page.getByTestId('dpx-viewer').first()).toBeVisible()
+    await expect(page.getByTestId('dpx-viewer-title')).toHaveText('133191.dpx')   // the clicked frame, the folder's DPX files as the sequence
+    expect(api.state.browsed || []).toEqual([])
+  })
+
   test('the S3 explorer opens one folder at a time: a click lists that folder only, the breadcrumb goes back, no listing job runs', async ({ page, api }) => {
     await page.goto('/')
     const dialog = await openVolumes(page)

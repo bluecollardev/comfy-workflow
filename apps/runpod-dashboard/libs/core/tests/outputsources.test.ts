@@ -145,14 +145,15 @@ describe('registry and merge', () => {
 
 describe('the s3file guard', () => {
   const U = (key: string, vol = VOL) => `s3file://${vol}/${encodeURIComponent(key)}`
-  it('accepts a key under comfy-shared/output/ of a known volume (case-insensitive host)', () => {
+  it('accepts a file of a known volume (case-insensitive host): outputs, plates, inputs, graphs (ADR-045 amendment 2026-12-03)', () => {
     expect(outputsources.guardS3FileUrl(U(`${O}/proxy_v004/a b/f.dpx`))).toEqual({ volume_id: VOL, key: `${O}/proxy_v004/a b/f.dpx` })
     expect(outputsources.guardS3FileUrl(U(`${O}/x.dpx`, VOL.toUpperCase())).volume_id).toBe(VOL)
+    expect(outputsources.guardS3FileUrl(U('canalv2/plates/for_3D_conversion/008/133756.dpx'))).toEqual({ volume_id: VOL, key: 'canalv2/plates/for_3D_conversion/008/133756.dpx' })
+    expect(outputsources.guardS3FileUrl(U('comfy-shared/workflows/r/a.json')).key).toBe('comfy-shared/workflows/r/a.json')
   })
   it.each([
-    ['outside output', 'comfy-shared/models/x.safetensors'], ['the workflows', 'comfy-shared/workflows/r/a.json'], ['a sibling prefix', 'comfy-shared/output2/x'], ['dot dot', `${O}/../models/x`], ['dot dot encoded in segments', `${O}/a/../../x`],
-    ['empty segment', `${O}//x`], ['a folder', `${O}/a/`], ['the root only', `${O}/`], ['a backslash', `${O}/a\\..\\x`],
-  ])('rejects %s', (_n, key) => { expect(() => outputsources.guardS3FileUrl(U(key))).toThrow(/Only files under/) })
+    ['dot dot', `${O}/../models/x`], ['dot dot at the start', '../x'], ['empty segment', `${O}//x`], ['a folder', `${O}/a/`], ['no key', ''], ['a backslash', `${O}/a\\..\\x`], ['a dot segment', 'plates/./x'],
+  ])('rejects %s', (_n, key) => { expect(() => outputsources.guardS3FileUrl(U(key))).toThrow(/Only files of a known volume/) })
   it('rejects another volume, another scheme and a query', () => {
     expect(() => outputsources.guardS3FileUrl(U(`${O}/x.dpx`, 'zzzzzzzzzz'))).toThrow(/unknown volume/)
     expect(() => outputsources.guardS3FileUrl(`https://${VOL}/${encodeURIComponent(`${O}/x`)}`)).toThrow()
@@ -165,7 +166,7 @@ describe('the s3file guard', () => {
     expect(r.headers.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=user_x\/20261117\/EU-RO-1\/s3\/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/)
     expect(JSON.stringify(r)).not.toContain('rps_y')
     expect((await outputsources.signGet(U(`${O}/p/f.dpx`), { range: 'bytes=0-1,5-9' })).headers.range).toBeUndefined()   // only a single range is forwarded
-    await expect(outputsources.signGet(U('comfy-shared/models/x'))).rejects.toThrow(/Only files under/)
+    await expect(outputsources.signGet(U('comfy-shared/../x'))).rejects.toThrow(/Only files of a known volume/)
   })
   it('signing without keys is a clear 409, not a crash', async () => {
     delete process.env.RUNPOD_S3_SECRET_KEY

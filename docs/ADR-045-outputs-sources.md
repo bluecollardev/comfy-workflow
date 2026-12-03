@@ -72,3 +72,12 @@ Progress: one S3 listing has no folder count while it runs, so the job reports w
 ## Files below the open folder (2026-12-01)
 
 A storage or This PC source also lists every file under the open folder, in one recursive listing (`browse` with `recursive`), shown grouped by folder; the folder buttons stay. Why: a folder that holds only folders (`returns/BKK/`) looked empty. The listing stops at 5000 files and says so. The top of a bucket is not listed below (it is the whole bucket); the top of This PC's output folder is.
+
+## Amendment 2026-12-03: the volume explorer, one folder at a time, with previews
+
+Lucas: "why don't we load folders one level at a time in the file explorers ... i don't need to roll over all files" and "show me file previews too ... dpx ... or png or video".
+
+- **Volumes > Browse** (S3 route) lists the folder you open with one `aws s3 ls` of that prefix (`volumeround.level`, IPC `volumes.level`, MCP `volume_files` with `level: true`): 1 to 2 seconds on the real volume, where the three-level job with rolled-up sizes took minutes. Breadcrumbs, a filter, no sizes for folders. A volume with no S3 API still lists through a pod as a tree with sizes. A core older than the window falls back to that tree.
+- **Previews.** A PNG or a video is a thumbnail that opens the viewer; a DPX frame opens the DPX viewer on that frame, the folder's DPX files as its sequence. Bytes are read by the main process over S3 (`s3file://<volume>/<key>`, GET and HEAD only, signed there).
+- **The guard is wider.** Decision 7's rule (only keys under `comfy-shared/output/`) is replaced by: any file of a known volume. A key still has to be a file (no trailing slash), at most 1,024 bytes, with no `.`, `..` or empty segment, no backslash or control character, no query; the host must be a volume the app knows; anything else is a 403. Reason: the explorer previews plates (`canalv2/plates/...`), inputs and graphs, not only outputs. The keys never reach the page.
+
