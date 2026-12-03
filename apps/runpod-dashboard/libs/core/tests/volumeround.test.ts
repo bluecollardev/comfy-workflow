@@ -316,3 +316,25 @@ describe('a rounds folder under workflows/ and a chosen adapter (ADR-073)', () =
     expect(await volumeround.roundsSetup({ root: '' }, NF)).toMatchObject({ root: '', name: NF })   // a call can force workflows/ itself   // default: workflows/ itself
   })
 })
+
+// The volume explorer: one folder, one level, `aws s3 ls` of that folder only.
+describe('a volume folder, one level (the explorer)', () => {
+  const lvAws: podpull.AwsRunner = async (args) => {
+    calls.push(args)
+    const url = args[2]
+    if (args.includes('--recursive')) return { code: 1, stdout: '', stderr: 'a recursive listing must never be asked for' }
+    if (url === `s3://${VOL}/`) return { code: 0, stdout: '                           PRE comfy-shared/\n                           PRE plates/', stderr: '' }
+    if (url === `s3://${VOL}/comfy-shared/`) return { code: 0, stdout: `                           PRE models/\n                           PRE workflows/\n${ROW('README.md', 611)}`, stderr: '' }
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  it('lists the top and a folder, folders first, files with sizes, and never recursively', async () => {
+    const top = await volumeround.level(VOL, '/workspace', { aws: lvAws, fresh: true })
+    expect(top).toMatchObject({ path: '/workspace', truncated: false }); expect(top.folders.map((f) => f.path)).toEqual(['/workspace/comfy-shared', '/workspace/plates'])
+    const cs = await volumeround.level(VOL, '/workspace/comfy-shared', { aws: lvAws, fresh: true })
+    expect(cs.folders.map((f) => f.name)).toEqual(['models', 'workflows']); expect(cs.files).toEqual([{ name: 'README.md', bytes: 611, modified: '2026-11-17T10:00:00' }])
+    expect(calls.filter((a) => a[0] === 's3').every((a) => a[1] === 'ls' && !a.includes('--recursive'))).toBe(true)
+  })
+  it('refuses a path that climbs out of the volume', async () => {
+    await expect(volumeround.level(VOL, '/workspace/../etc', { aws: lvAws })).rejects.toThrow(/Not a folder of the volume/)
+  })
+})

@@ -101,6 +101,27 @@ export async function listPrefix(volumeId: string, prefix: string, o: { recursiv
   return keys
 }
 
+/** One folder of a volume, one level, read-only: `aws s3 ls` of that prefix, so it answers at once however big the volume is (the explorer opens a folder at a time; there are no rolled-up sizes). `path` is a pod path (`/workspace/comfy-shared/workflows`) or a key; folders come first. */
+export interface VolumeLevel { path: string; folders: { name: string; path: string }[]; files: { name: string; bytes: number; modified?: string }[]; truncated: boolean }
+export const LEVEL_MAX = 5000
+export async function level(volumeId: string, path = '', opts: VolumeOpts = {}): Promise<VolumeLevel> {
+  const rel = String(path || '').replace(/^\/+/, '').replace(/^workspace(\/|$)/, '').replace(/\/+$/, '')
+  const segs = rel ? rel.split('/') : []
+  if (segs.some((x) => !x || x === '.' || x === '..' || /[\u0000-\u001f\\]/.test(x))) throw bad(`Not a folder of the volume: ${path}`)
+  const keys = await listPrefix(volumeId, rel, { recursive: false }, opts)
+  const base = rel ? `${rel}/` : ''
+  const folders: VolumeLevel['folders'] = [], files: VolumeLevel['files'] = []
+  for (const k of keys) {
+    if (!k.key.startsWith(base) || k.key === base) continue
+    const name = k.key.slice(base.length)
+    if (k.key.endsWith('/')) { const n = name.replace(/\/$/, ''); if (n && !n.includes('/')) folders.push({ name: n, path: `/workspace/${base}${n}` }) }
+    else if (name && !name.includes('/')) files.push({ name, bytes: k.bytes, ...(k.modified ? { modified: k.modified } : {}) })
+  }
+  folders.sort((a, b) => a.name.localeCompare(b.name)); files.sort((a, b) => a.name.localeCompare(b.name))
+  const truncated = folders.length + files.length > LEVEL_MAX
+  return { path: `/workspace${rel ? `/${rel}` : ''}`, folders: folders.slice(0, LEVEL_MAX), files: files.slice(0, Math.max(0, LEVEL_MAX - folders.length)), truncated }
+}
+
 /** What the round is, from its listing, by the round adapter; the locked rules are applied again here (the core does not trust a replaced adapter to lock). */
 export async function describeRound(volumeId: string, round: string, opts: VolumeOpts = {}): Promise<RoundInfo> {
   const files = await roundFiles(volumeId, round, opts)

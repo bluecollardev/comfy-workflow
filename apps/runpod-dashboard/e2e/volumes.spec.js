@@ -70,8 +70,29 @@ test.describe('volumes: browse and erase', () => {
     await page.goto('/')
     const dialog = await openVolumes(page)
     await dialog.locator('[data-testid="volume"][data-id="vol2"]').getByTestId('volume-browse').click()
-    await expect(page.getByTestId('volume-files-plan')).toContainText('no pod')
+    const files = page.getByTestId('volume-files-modal')
+    await expect(files.getByTestId('volume-level-current')).toHaveAttribute('data-path', '/workspace')   // it lists the top at once: no Start, no pod
+    await expect(files.getByTestId('volume-level-folder')).toHaveText(['comfy-shared', 'plates'])
     await expect(page.getByTestId('volume-s3-note')).toHaveCount(0)
+  })
+
+  test('the S3 explorer opens one folder at a time: a click lists that folder only, the breadcrumb goes back, no listing job runs', async ({ page, api }) => {
+    await page.goto('/')
+    const dialog = await openVolumes(page)
+    await dialog.locator('[data-testid="volume"][data-id="vol2"]').getByTestId('volume-browse').click()
+    const files = page.getByTestId('volume-files-modal')
+    await files.locator('[data-testid="volume-level-folder"]', { hasText: 'comfy-shared' }).click()
+    await expect(files.getByTestId('volume-level-current')).toHaveAttribute('data-path', '/workspace/comfy-shared')
+    await expect(files.getByTestId('volume-level-row')).toHaveCount(3)   // models, workflows and README.md: this folder only
+    await expect(files.locator('[data-testid="volume-level-row"][data-kind="file"]')).toContainText('611 B')
+    await files.locator('[data-testid="volume-level-folder"]', { hasText: 'workflows' }).click()
+    await expect(files.getByTestId('volume-level-folder')).toHaveText(['proxy_v005'])
+    await files.locator('[data-testid="volume-level-crumb"][data-path="/workspace"]').click()
+    await expect(files.getByTestId('volume-level-folder')).toHaveText(['comfy-shared', 'plates'])
+    expect(api.state.levelCalls).toEqual(['/workspace', '/workspace/comfy-shared', '/workspace/comfy-shared/workflows', '/workspace'])   // one call per click
+    expect(api.state.browsed || []).toEqual([])   // no pod listing job
+    await files.getByTestId('volume-level-filter').fill('zzz')
+    await expect(files.getByTestId('volume-level-nomatch')).toBeVisible()
   })
 
   test('every action is an icon button with a name (tooltip and label), all one size and on one row', async ({ page }) => {

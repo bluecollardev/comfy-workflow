@@ -1268,8 +1268,9 @@ export async function volumeS3(volumeId: string, opts: Opts = {}): Promise<{ ok:
 /** A listing of a volume's keys under `prefix` over RunPod's S3 API (read-only: only `aws s3 ls`). List by prefix, never the whole volume (it pages 1,000 objects per call and takes minutes). `recursive: false` gives one level: folders have bytes 0 and a trailing slash. null when the S3 API cannot be used. */
 export async function listVolumeKeys(volumeId: string, prefix: string, o: { recursive?: boolean } = {}, opts: Opts = {}): Promise<{ key: string; bytes: number; modified?: string }[] | null> {
   volLabel(volumeId)
-  if (!/^[\w .+@=,()/-]{1,300}$/.test(prefix) || prefix.split('/').includes('..') || prefix.startsWith('/')) throw bad(`Not a path inside the volume: ${prefix}`)
-  const dir = prefix.replace(/\/+$/, '') + '/'
+  const root = prefix === '' && o.recursive === false   // the top of the volume, one level (the volume explorer); a recursive listing of everything is never asked for
+  if (!root && (!/^[\w .+@=,()/-]{1,300}$/.test(prefix) || prefix.split('/').includes('..') || prefix.startsWith('/'))) throw bad(`Not a path inside the volume: ${prefix}`)
+  const dir = root ? '' : prefix.replace(/\/+$/, '') + '/'
   if (mounts.dryRun(mounts.load())) return []
   const vol = await volumeOf({ ...opts, volumeId })
   const a = s3Access(vol); if (!a.ok) return null
