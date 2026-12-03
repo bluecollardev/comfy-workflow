@@ -1082,7 +1082,7 @@
         "broken": "ffmpeg does not work on this PC"
       }
     },
-    "type": { "output": "Output", "temp": "Preview" },
+    "type": { "output": "Output", "temp": "Preview", "volume": "Volume" },
     "loading": "Reading the pod's runs…",
     "noRuns": "No finished runs with output files on this pod yet (ComfyUI forgets its history when the pod is recreated).",
     "run": "{when} · {s} s",
