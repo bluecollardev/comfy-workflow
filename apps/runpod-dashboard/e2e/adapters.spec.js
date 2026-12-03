@@ -60,14 +60,15 @@ test.describe('Default Configuration › Import adapters', () => {
     await expect(row(cfg, 'panama-mine').getByTestId('adapter-yours')).toBeVisible()
   })
 
-  test('a modified built-in says so and offers Reset', async ({ page, api }) => {
+  test('a modified built-in says so, and Reset to Default in the header puts it back', async ({ page, api }) => {
     api.state.imports.adapters.find((a) => a.id === 'comfy-shared').modified = true
     const cfg = await openManager(page)
     await expect(row(cfg, 'comfy-shared').getByTestId('adapter-builtin')).toHaveText(t('studio.builtinModified'))
     api.state.imports.originals = { 'comfy-shared': api.state.imports.sources['comfy-shared'] }
     page.once('dialog', (d) => d.accept())
-    await row(cfg, 'comfy-shared').getByTestId('adapter-reset').click()
-    await expect(page.getByTestId('toast').filter({ hasText: t('studio.wasReset', { id: 'comfy-shared' }) })).toBeVisible()
+    await expect(row(cfg, 'comfy-shared').getByTestId('adapter-reset')).toHaveCount(0)   // not on the row
+    await cfg.getByTestId('adapter-reset-all').click()
+    await expect(page.getByTestId('toast').filter({ hasText: t('adapters.resetDone', { n: 1 }) })).toBeVisible()
     await expect(row(cfg, 'comfy-shared').getByTestId('adapter-builtin')).toHaveText(t('import.builtIn'))
   })
 

@@ -6,6 +6,7 @@
     <div class="d-flex align-items-center mb-2">
       <span class="small text-body-secondary" data-testid="adapters-count">{{ $t('adapters.count', { n: store.adapters.length }) }}</span>
       <div class="ms-auto d-flex gap-2 flex-wrap justify-content-end">
+        <BButton v-if="modifiedCount" size="sm" variant="outline-warning" class="text-nowrap" :disabled="busy" :title="$t('adapters.resetAllHint')" data-testid="adapter-reset-all" @click="resetAll"><i class="fa-solid fa-rotate-left me-1"></i>{{ $t('adapters.resetAll') }}</BButton>
         <BButton size="sm" variant="outline-light" class="text-nowrap" :disabled="busy" :title="$t('adapters.importHint')" data-testid="adapter-import" @click="pickFile"><i class="fa-solid fa-file-import me-1"></i>{{ $t('adapters.import') }}</BButton>
         <BButton size="sm" variant="outline-light" class="text-nowrap" :disabled="busy" :title="$t('adapters.exportHint')" data-testid="adapter-export" @click="doExport"><i class="fa-solid fa-file-export me-1"></i>{{ $t('adapters.export') }}</BButton>
         <BButton size="sm" variant="outline-light" class="text-nowrap" data-testid="adapter-new" @click="studio.openNew({})"><i class="fa-solid fa-plus me-1"></i>{{ $t('adapters.new') }}</BButton>
@@ -34,14 +35,11 @@
           <BBadge v-if="a.builtin" :variant="a.modified ? 'warning' : 'secondary'" class="fw-normal" data-testid="adapter-builtin">{{ a.modified ? $t('studio.builtinModified') : $t('import.builtIn') }}</BBadge>
           <BBadge v-else variant="info" class="fw-normal" data-testid="adapter-yours">{{ $t('import.yours') }}</BBadge>
         </div>
-        <div class="d-flex gap-1 flex-nowrap">
+        <div class="d-flex gap-1 flex-nowrap justify-content-end">   <!-- Rename, Edit and Duplicate keep the same place on every row; Delete (yours only) goes to their left -->
+          <BButton v-if="!a.builtin" size="sm" variant="outline-danger" class="text-nowrap" data-testid="adapter-delete" @click="del(a)"><i class="fa-solid fa-trash me-1"></i>{{ $t('adapters.delete') }}</BButton>
           <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.renameHint')" data-testid="adapter-rename" @click="startRename(a)"><i class="fa-solid fa-i-cursor me-1"></i>{{ $t('adapters.rename') }}</BButton>
           <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.editHint')" data-testid="adapter-edit" @click="studio.openAdapter(a.id, {})"><i class="fa-solid fa-pen me-1"></i>{{ $t('adapters.edit') }}</BButton>
           <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.duplicateHint')" data-testid="adapter-duplicate" @click="studio.openNew({ copyOf: a.id })"><i class="fa-regular fa-copy me-1"></i>{{ $t('adapters.duplicate') }}</BButton>
-          <div style="width: 11rem">   <!-- one fixed slot for Delete or Reset, so the other buttons never move -->
-            <BButton v-if="!a.builtin" size="sm" variant="outline-danger" class="text-nowrap w-100" data-testid="adapter-delete" @click="del(a)"><i class="fa-solid fa-trash me-1"></i>{{ $t('adapters.delete') }}</BButton>
-            <BButton v-else-if="a.modified" size="sm" variant="outline-warning" class="text-nowrap w-100" :title="$t('studio.resetHint')" data-testid="adapter-reset" @click="del(a)"><i class="fa-solid fa-rotate-left me-1"></i>{{ $t('studio.reset') }}</BButton>
-          </div>
         </div>
       </div>
     </div>
@@ -55,7 +53,7 @@
  * Adapter Studio (the same modal as New adapter and Write an adapter with Claude), for built-ins too: editing a built-in makes an override that
  * Reset removes. Duplicate copies any adapter under a new id; Delete removes yours. There is no approval step.
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { importsAPI } from '../api/imports'
 import { openTextFile, saveTextFile } from '../api/configio'
 import { useImportsStore } from '../stores/imports'
@@ -68,6 +66,14 @@ const studio = useStudioStore()
 const toast = useToastStore()
 const error = ref(null)
 const busy = ref(false), fileInput = ref(null)
+const modifiedCount = computed(() => store.adapters.filter((a) => a.builtin && a.modified).length)
+/** Reset to Default: every built-in you changed (edited or renamed) goes back to the shipped one; adapters of your own are not touched. */
+async function resetAll() {
+  const ids = store.adapters.filter((a) => a.builtin && a.modified).map((a) => a.id)
+  if (!ids.length || !window.confirm(t('adapters.confirmResetAll', { ids: ids.join(', ') }))) return
+  busy.value = true; error.value = null
+  try { for (const id of ids) await importsAPI.remove(id); toast.success(t('adapters.resetDone', { n: ids.length })); await store.loadAdapters() } catch (e) { error.value = errorText(e) } finally { busy.value = false }
+}
 const renaming = ref(''), draft = ref('')   // the adapter whose name is being edited in its row, and the text
 function startRename(a) { renaming.value = a.id; draft.value = a.name }
 async function saveName(a) {
