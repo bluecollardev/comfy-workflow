@@ -130,8 +130,9 @@ export function decodeDpx(bytes, { maxWidth = 1920 } = {}) {
  */
 export async function loadDpx(url, { signal, onProgress, maxWidth, fallback } = {}) {
   const check = (status) => {
-    if (status === 404) throw new DpxError('Missing: the pod has no such file', 'missing')
-    if (status < 200 || status > 299) throw new DpxError(`The pod answered HTTP ${status} for this frame`, 'http', { status })
+    const from = /^s3file:/i.test(String(url)) ? "The volume's S3 API" : 'The pod'   // a frame read from a network volume has no pod
+    if (status === 404) throw new DpxError(`Missing: ${from === 'The pod' ? 'the pod has' : 'the volume has'} no such file`, 'missing')
+    if (status < 200 || status > 299) throw new DpxError(`${from} answered HTTP ${status} for this frame${status === 403 && from !== 'The pod' ? ' (an app started before the read guard was widened needs a restart)' : ''}`, 'http', { status })
   }
   let bytes
   try {
