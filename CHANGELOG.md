@@ -5,7 +5,8 @@ completed items move here. Commit hashes are on `develop`.
 
 ## v1.9.0 (2026-12-03)
 
-- **feat(auto-sync): plates ride with Push** (ADR-074). A per-pod and per-volume `plates` setting (default on) watches the mapped plates folder and, after 60 s of quiet, runs an additive, plates-only push of what the volume lacks (no pod needed, never deletes). Off with `plates: false`, Push off, a pause, or an unmapped plates folder. Amends ADR-046.
+- **feat(auto-sync): plates ride with Push** (ADR-074). A per-pod and per-volume `plates` setting (default on) watches the mapped plates folder and, after 60 s of quiet, runs an additive, plates-only push of what the volume lacks (no pod needed, never deletes). Off with `plates: false`, Push off, a pause, or an unmapped plates folder. Amends ADR-046. A **Plates too** switch sits under Push in each volume's Sync rules and in This PC's rows (on by default).
+- **Gate:** the fast gate (core, MCP, IPC, unit, smoke) passed; the full gate was skipped for this minor at Lucas's request (`--skip-gate`).
 
 ## v1.8.9 (2026-12-03)
 
