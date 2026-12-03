@@ -24,11 +24,28 @@ export const isLockedPath = (p: string): boolean => p.toUpperCase().split('/').i
 export const DEFAULT_SECONDS_PER_GRAPH = 600
 export const CACHE_MS = 90_000
 
-export interface VolumeOpts extends podpull.Opts { now?: () => Date; fresh?: boolean }
+export interface VolumeOpts extends podpull.Opts { now?: () => Date; fresh?: boolean; /** a folder under comfy-shared/workflows/ that holds the rounds (`canalv2`); default the ROUNDS_ROOT setting, else none: the rounds sit directly in workflows/ */ root?: string; /** the round adapter that describes a listing; default the ROUNDS_ADAPTER setting, else brynley-rounds-layout */ adapter?: string }
 export interface RoundInfo extends imports.RoundDescription { volume_id: string; /** the graphs' paths as the pod's Workflows panel names them, per shot */ by_shot: Record<string, string[]> }
 
 /** The volume a volume source reads when none is named: the Shared volume, else the default one. */
 export function defaultVolumeId(): string { const c = mounts.load(); return (c.shared_volume_id || c.network_volume_id || '').trim() }
+
+/** A rounds folder as a clean relative path: one or more plain folder names (`canalv2`, `bh/canalv2`), never `..`; '' for none. */
+export function cleanRoot(raw: string): string {
+  const r = String(raw ?? '').trim().replace(/^\/+|\/+$/g, '')
+  if (!r) return ''
+  for (const seg of r.split('/')) if (!/^[A-Za-z0-9][\w.-]{0,80}$/.test(seg)) throw bad(`Not a rounds folder: ${r}`)
+  return r
+}
+/** The prefix of the rounds' folder: comfy-shared/workflows, or comfy-shared/workflows/<root>. */
+export const workflowsBase = (root = ''): string => { const r = cleanRoot(root); return r ? `${WORKFLOWS_KEY}/${r}` : WORKFLOWS_KEY }
+/** Which adapter describes the rounds and which folder under workflows/ they sit in. Folder: the call's `root`, else the ROUNDS_ROOT setting, else the adapter's own `root` (nf-rounds-layout carries `canalv2`), else none (workflows/ itself). Adapter: the call's, else ROUNDS_ADAPTER, else brynley-rounds-layout. */
+export async function roundsSetup(opts: { root?: string; adapter?: string } = {}): Promise<{ adapter: string; root: string }> {
+  const adapter = (opts.adapter || settings.lookup('ROUNDS_ADAPTER') || 'brynley-rounds-layout').trim()
+  const named = opts.root ?? (settings.lookup('ROUNDS_ROOT') || undefined)
+  const root = cleanRoot(named ?? (named === undefined ? ((await imports.list()).find((a) => a.id === adapter)?.root ?? '') : ''))
+  return { adapter, root }
+}
 
 export const roundName = (r: string): string => { if (!/^[A-Za-z0-9][\w.-]{0,80}$/.test(r) || r.includes('..')) throw bad(`Not a round folder name: ${r}`); return r }
 
@@ -47,9 +64,10 @@ export async function availability(volumeId?: string, opts: VolumeOpts = {}): Pr
 /** The files of one round, paths relative to the round folder. One prefix listing (cached for CACHE_MS). */
 export async function roundFiles(volumeId: string, round: string, opts: VolumeOpts = {}): Promise<{ path: string; bytes: number }[]> {
   roundName(round)
-  const key = `${volumeId}|${round}`, hit = cache.get(key)
+  const base = workflowsBase((await roundsSetup(opts)).root)
+  const key = `${volumeId}|${base}|${round}`, hit = cache.get(key)
   if (!opts.fresh && hit && nowMs(opts) - hit.at < CACHE_MS) return hit.files
-  const prefix = `${WORKFLOWS_KEY}/${round}/`
+  const prefix = `${base}/${round}/`
   const keys = await podpull.listVolumeKeys(volumeId, prefix, { recursive: true }, opts)
   if (keys === null) throw new CoreError(409, (await availability(volumeId, opts)).reason || 'This volume cannot be listed over the S3 API.')
   const files = keys.filter((k) => k.key.startsWith(prefix) && !k.key.endsWith('/')).map((k) => ({ path: k.key.slice(prefix.length), bytes: k.bytes }))
@@ -70,7 +88,10 @@ export async function listPrefix(volumeId: string, prefix: string, o: { recursiv
 /** What the round is, from its listing, by the round adapter; the locked rules are applied again here (the core does not trust a replaced adapter to lock). */
 export async function describeRound(volumeId: string, round: string, opts: VolumeOpts = {}): Promise<RoundInfo> {
   const files = await roundFiles(volumeId, round, opts)
-  const d = await imports.describeRound(files, { round })
+  const { adapter, root } = await roundsSetup(opts)
+  const d = await imports.describeRound(files, { round, adapter, parent: root })
+  // a graph's path is as the pod's Workflows panel names it, relative to workflows/: under the rounds folder when there is one (whichever adapter wrote it)
+  if (root) for (const g of d.graphs) g.path = `${root}/${g.path.startsWith(`${root}/`) ? g.path.slice(root.length + 1) : g.path}`
   const locked = new Set([...d.locked, ...[...LOCKED_SHOTS].filter((s) => d.shots.includes(s))])
   for (const g of d.graphs) if (isLockedPath(g.path)) locked.add(g.shot)
   const graphs = d.graphs.map((g) => ({ ...g, locked: locked.has(g.shot) || isLockedPath(g.path) }))
@@ -81,9 +102,10 @@ export async function describeRound(volumeId: string, round: string, opts: Volum
 
 /** The folders under comfy-shared/workflows/ (one level, one call). */
 export async function roundFolders(volumeId: string, opts: VolumeOpts = {}): Promise<string[]> {
-  const keys = await podpull.listVolumeKeys(volumeId, WORKFLOWS_KEY, { recursive: false }, opts)
+  const base = workflowsBase((await roundsSetup(opts)).root)
+  const keys = await podpull.listVolumeKeys(volumeId, base, { recursive: false }, opts)
   if (keys === null) throw new CoreError(409, (await availability(volumeId, opts)).reason)
-  return keys.filter((k) => k.key.endsWith('/')).map((k) => k.key.slice(WORKFLOWS_KEY.length + 1).replace(/\/$/, '')).filter((n) => /^[A-Za-z0-9][\w.-]{0,80}$/.test(n)).sort()
+  return keys.filter((k) => k.key.endsWith('/')).map((k) => k.key.slice(base.length + 1).replace(/\/$/, '')).filter((n) => /^[A-Za-z0-9][\w.-]{0,80}$/.test(n)).sort()
 }
 
 // ----- browsing a round's files (Import Round > Browse Files) -----
@@ -96,7 +118,7 @@ export interface BrowseEntry { path: string; dir: boolean; bytes: number; files?
  *  is an empty tree, not an error (`aws s3 ls` exits 1 with no message for it); a real failure keeps RunPod's own first line, with the S3 keys and any URL struck out. */
 export async function browseRound(volumeId: string, round: string, shot = '', opts: VolumeOpts = {}): Promise<{ volume_id: string; root: string; entries: BrowseEntry[]; files: number; bytes: number; truncated: boolean }> {
   roundName(round); if (shot) roundName(shot)
-  const root = `${WORKFLOWS_KEY}/${round}${shot ? `/${shot}` : ''}`
+  const root = `${workflowsBase((await roundsSetup(opts)).root)}/${round}${shot ? `/${shot}` : ''}`
   let keys: { key: string; bytes: number }[] | null
   try { keys = await podpull.listVolumeKeys(volumeId, `${root}/`, { recursive: true }, opts) } catch (e) {
     const m = (e as Error).message || ''

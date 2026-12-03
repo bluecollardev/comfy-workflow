@@ -78,7 +78,7 @@ async function main() {
     return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: adapter.kind === 'round' ? 'round' : 'shot-pack', result }
   }
   for (const k of ['detect', 'plan']) if (typeof adapter[k] !== 'function') throw new Error(`the adapter needs a ${k}(root, ctx) function`)
-  if (action === 'info') return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: adapter.kind === 'round' ? 'round' : 'shot-pack', result: null }
+  if (action === 'info') return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: adapter.kind === 'round' ? 'round' : 'shot-pack', root: typeof adapter.root === 'string' ? adapter.root : '', result: null }
   const result = action === 'detect' ? await adapter.detect(root, ctx) : await adapter.plan(root, ctx)
   return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: adapter.kind === 'round' ? 'round' : 'shot-pack', result }
 }
