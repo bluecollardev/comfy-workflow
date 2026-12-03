@@ -49,7 +49,11 @@
         <BButton variant="link" size="sm" class="p-0 ms-2 align-baseline" data-testid="volume-level-retry" @click="goLevel(lvPath)">{{ $t('volumes.retryList') }}</BButton>
       </BAlert>
       <DownloadPanel v-if="dl" :key="dl.key" :items="dl.items" :label="dl.label" @close="dl = null" />
-      <BFormInput v-model="lvFilter" size="sm" class="mb-2" :placeholder="$t('volumes.bhFilter')" :aria-label="$t('volumes.bhFilter')" data-testid="volume-level-filter" />
+      <div class="d-flex align-items-center gap-2 mb-2">
+        <BFormInput v-model="lvFilter" size="sm" :placeholder="$t('volumes.bhFilter')" :aria-label="$t('volumes.bhFilter')" data-testid="volume-level-filter" />
+        <BButton v-if="dpxMissing.length" size="sm" variant="outline-light" class="text-nowrap" :disabled="loadingPreviews" :title="$t('volumes.loadPreviewsHint')" data-testid="volume-level-load-previews" @click="loadPreviews"><BSpinner v-if="loadingPreviews" small class="me-1" /><i v-else class="fa-regular fa-images me-1"></i>{{ $t('volumes.loadPreviews', { n: dpxMissing.length }) }}</BButton>
+        <BButton v-if="loadingPreviews" size="sm" variant="outline-warning" class="text-nowrap" data-testid="volume-level-stop-previews" @click="stopPreviews">{{ $t('volumes.stopPreviews') }}</BButton>
+      </div>
       <div v-if="lvLoading" class="small text-body-secondary" data-testid="volume-level-loading"><BSpinner small class="me-2" />{{ $t('volumes.levelLoading') }}</div>
       <template v-else-if="!lvError">
         <BAlert v-if="lv?.truncated" :model-value="true" variant="warning" class="small py-2" data-testid="volume-level-truncated">{{ $t('volumes.levelTruncated') }}</BAlert>
@@ -58,7 +62,8 @@
             <button v-if="!r.dir && thumb(r)" type="button" class="preview" :title="r.name" data-testid="volume-level-preview" :data-kind="thumb(r).kind" @click="openFile(r)">
               <LazyMedia :kind="thumb(r).kind" fit="height" :src="thumb(r).src" :bytes="r.bytes" :alt="r.name" />
             </button>
-            <button v-else-if="!r.dir && isDpx(r.name)" type="button" class="preview" :title="$t('volumes.viewDpx')" data-testid="volume-level-dpx" @click="openFile(r)"><i class="fa-regular fa-image me-1"></i>DPX</button>
+            <button v-else-if="!r.dir && isDpx(r.name) && dpxThumbs[r.name]" type="button" class="preview" :title="$t('volumes.viewDpx')" data-testid="volume-level-dpx-thumb" @click="openFile(r)"><img :src="dpxThumbs[r.name]" :alt="r.name" /></button>
+            <button v-else-if="!r.dir && isDpx(r.name)" type="button" class="preview" :title="$t('volumes.viewDpx')" data-testid="volume-level-dpx" :data-state="dpxState[r.name] || ''" @click="openFile(r)"><BSpinner v-if="dpxState[r.name] === 'waiting'" small class="me-1" /><i v-else class="fa-regular fa-image me-1"></i>DPX</button>
             <span v-else class="preview"><i class="fa-regular" :class="r.dir ? 'fa-folder text-warning' : 'fa-file text-body-secondary'"></i></span>
             <BButton v-if="r.dir" variant="link" size="sm" class="p-0 font-monospace name text-start flex-grow-1" data-testid="volume-level-folder" @click="goLevel(r.path)">{{ r.name }}</BButton>
             <span v-else class="font-monospace name flex-grow-1" :title="r.path">{{ r.name }}</span>
@@ -81,7 +86,7 @@
  * VolumeFilesModal: what is on a network volume, as folders you open and close, with sizes. A volume cannot be read without a pod or RunPod's S3 API, so a listing is a job (three levels
  * from the folder asked for); a folder at the edge of what was listed has "List inside", which lists that folder the same way and adds it to the tree. Read-only.
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { volumesAPI } from '../api/volumes'
 import { errorText } from '../stores/toast'
 import { fmtBytes as fmt } from '../utils/studioTree'
@@ -91,6 +96,8 @@ import LazyMedia from './LazyMedia.vue'
 import OutputViewerModal from './OutputViewerModal.vue'
 import DpxViewerModal from './DpxViewerModal.vue'
 import { kindOf, viewUrl } from '../utils/outputs'
+import { sharedThumbs, thumbKey } from '../utils/thumbs'
+import { usePreviewsStore } from '../stores/previews'
 import { sharedDir } from '../utils/shareddir'
 
 const props = defineProps({ volume: { type: Object, default: null } })
@@ -115,15 +122,37 @@ const isDpx = (n) => /\.dpx$/i.test(n)
 const fileOf = (r) => ({ filename: r.name, subfolder: lvPath.value.replace(/^\/workspace\/?/, ''), type: 'volume', kind: kindOf(r.name), bytes: r.bytes })
 const thumb = (r) => { const k = kindOf(r.name); return k === 'image' || k === 'video' ? { kind: k, src: viewUrl(s3Base.value, fileOf(r)) } : null }
 const viewing = ref(null), dpx = ref(null)
-function openFile(r) {
-  if (!isDpx(r.name)) { viewing.value = { file: fileOf(r) }; return }
-  const seq = (lv.value?.files || []).filter((f) => isDpx(f.name))
-  dpx.value = { frames: seq.map(fileOf), start: Math.max(0, seq.findIndex((f) => f.name === r.name)) }
+// DPX thumbnails: the app's thumbnail store (utils/thumbs.js) decodes a frame to a small JPEG and keeps it in IndexedDB. A frame is ~50 MB, so nothing loads by itself: a cached preview shows at
+// once, and "Load Previews" starts the app's preview batch (stores/previews.js) for this folder: a job in the Queue (Generations) with Stop, History notes and Retry Failed, four frames at a time,
+// that goes on when this window is closed. The key is the volume and the file, so a frame seen before is never read twice.
+const previewsStore = usePreviewsStore()
+const dpxThumbs = reactive({})
+const dpxRows = computed(() => (lv.value?.files || []).filter((f) => isDpx(f.name)))
+const dpxMissing = computed(() => dpxRows.value.filter((f) => !dpxThumbs[f.name]))
+const tkey = (r) => thumbKey(`volume.${props.volume?.id || ''}`, fileOf(r))
+const tjob = (r) => ({ url: viewUrl(s3Base.value, fileOf(r)), bytes: r.bytes })
+const mineRunning = computed(() => previewsStore.running && previewsStore.batch?.label === (props.volume?.name || '') && previewsStore.batch?.scope === lvPath.value)
+const loadingPreviews = computed(() => mineRunning.value)
+const dpxState = computed(() => Object.fromEntries(dpxRows.value.map((r) => [r.name, previewsStore.results[tkey(r)]?.status === 'error' ? 'error' : (mineRunning.value && !dpxThumbs[r.name] ? 'waiting' : '')])))
+let thumbRun = 0
+function resetThumbs() { thumbRun++; for (const k of Object.keys(dpxThumbs)) delete dpxThumbs[k] }   // a running batch is the app's: it goes on
+async function peekThumbs(mine) {   // what is already in the cache, nothing fetched
+  for (const r of dpxRows.value.slice(0, 300)) {
+    const hit = await sharedThumbs().peek(tkey(r), tjob(r)).catch(() => null)
+    if (mine !== thumbRun) return
+    if (hit?.status === 'ready' && hit.url) dpxThumbs[r.name] = hit.url
+  }
 }
+watch(() => previewsStore.version, () => { if (levelMode.value && lv.value) peekThumbs(thumbRun) })   // a frame of the batch finished: look again
+function loadPreviews() {
+  if (previewsStore.running) return
+  previewsStore.start(dpxMissing.value.map((r) => ({ key: tkey(r), job: tjob(r), name: r.name })), props.volume?.name || '', lvPath.value, false, '')
+}
+const stopPreviews = () => previewsStore.stop()
 async function goLevel(p) {
   const mine = ++lvSeq
-  lvLoading.value = true; lvError.value = ''; lvFilter.value = ''
-  try { const r = await volumesAPI.level(props.volume.id, p); if (mine !== lvSeq) return; lv.value = r; lvPath.value = r.path } catch (e) { if (mine !== lvSeq) return; if (/no core call/i.test(String(e?.message || e))) { levelMode.value = false; return }   /* a core older than this window (a dev session not restarted): the pod-based tree below still works */ lvError.value = errorText(e) } finally { if (mine === lvSeq) lvLoading.value = false }
+  lvLoading.value = true; lvError.value = ''; lvFilter.value = ''; resetThumbs()
+  try { const r = await volumesAPI.level(props.volume.id, p); if (mine !== lvSeq) return; lv.value = r; lvPath.value = r.path; peekThumbs(thumbRun) } catch (e) { if (mine !== lvSeq) return; if (/no core call/i.test(String(e?.message || e))) { levelMode.value = false; return }   /* a core older than this window (a dev session not restarted): the pod-based tree below still works */ lvError.value = errorText(e) } finally { if (mine === lvSeq) lvLoading.value = false }
 }
 const entries = ref(new Map())       // absolute path -> bytes, merged across the listings
 const edge = ref(new Set())          // folders whose insides were not listed (they sat at the edge of a listing)
@@ -186,6 +215,7 @@ onBeforeUnmount(stop)
 
 <style scoped>
 .preview { width: 5rem; height: 2.8rem; flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 0; border: 0; background: transparent; color: inherit; font-size: 0.75rem; }
+.preview img { max-width: 100%; max-height: 100%; }
 .preview :deep(.thumb) { height: 2.8rem; }
 .preview :deep(.lm) { max-width: 100%; }
 .explorer { background: #20232a; max-height: 60vh; overflow: auto; }
