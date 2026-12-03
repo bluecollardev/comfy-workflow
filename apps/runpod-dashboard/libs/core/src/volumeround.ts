@@ -39,15 +39,27 @@ export function cleanRoot(raw: string): string {
 }
 /** The prefix of the rounds' folder: comfy-shared/workflows, or comfy-shared/workflows/<root>. */
 export const workflowsBase = (root = ''): string => { const r = cleanRoot(root); return r ? `${WORKFLOWS_KEY}/${r}` : WORKFLOWS_KEY }
-/** Which adapter describes the rounds and which folder under workflows/ they sit in. Folder: the call's `root`, else the ROUNDS_ROOT setting, else the adapter's own `root` (nf-rounds-layout carries `canalv2`), else none (workflows/ itself). Adapter: the call's, else ROUNDS_ADAPTER, else brynley-rounds-layout. */
-export async function roundsSetup(opts: { root?: string; adapter?: string } = {}): Promise<{ adapter: string; root: string }> {
-  const adapter = (opts.adapter || settings.lookup('ROUNDS_ADAPTER') || 'brynley-rounds-layout').trim()
-  const named = opts.root ?? (settings.lookup('ROUNDS_ROOT') || undefined)
-  const root = cleanRoot(named ?? (named === undefined ? ((await imports.list()).find((a) => a.id === adapter)?.root ?? '') : ''))
-  return { adapter, root }
+/** The folder a call or the ROUNDS_ROOT setting forces for every round (`canalv2`); undefined when neither does: then each round carries its own folder in its id (`canalv2/<round>`, see roundFolders). */
+export const forcedRoot = (opts: { root?: string } = {}): string | undefined => { const v = opts.root ?? (settings.lookup('ROUNDS_ROOT') || undefined); return v === undefined ? undefined : cleanRoot(v) }
+/** The folders under workflows/ that the built-in and your round adapters claim as theirs (an adapter's `root`: nf-rounds-layout claims `canalv2`), plus ROUNDS_ROOT when set. Nothing to set up: the adapters bring their paths. */
+export async function claimedRoots(opts: { root?: string } = {}): Promise<{ root: string; adapter: string }[]> {
+  const out: { root: string; adapter: string }[] = []
+  for (const a of await imports.list()) if (a.kind === 'round' && !a.error && a.root) { const r = cleanRoot(a.root); if (r && !out.some((x) => x.root === r)) out.push({ root: r, adapter: a.id }) }
+  const f = forcedRoot(opts)
+  if (f && !out.some((x) => x.root === f)) out.push({ root: f, adapter: '' })
+  return out
+}
+/** Which adapter describes a round and which folder it sits in. Folder: the forced one (call or ROUNDS_ROOT), else the one in the round's id (`canalv2/<round>`), else workflows/ itself. Adapter: the call's, else ROUNDS_ADAPTER, else the adapter that claims the folder, else brynley-rounds-layout. */
+export async function roundsSetup(opts: { root?: string; adapter?: string } = {}, round = ''): Promise<{ adapter: string; root: string; name: string }> {
+  const parts = round.split('/').filter(Boolean), name = parts[parts.length - 1] ?? '', embedded = parts.slice(0, -1).join('/')
+  const root = forcedRoot(opts) ?? embedded
+  const adapter = (opts.adapter || settings.lookup('ROUNDS_ADAPTER') || (root ? (await claimedRoots({})).find((c) => c.root === root)?.adapter : '') || 'brynley-rounds-layout').trim()
+  return { adapter, root, name: forcedRoot(opts) !== undefined ? round : name }
 }
 
 export const roundName = (r: string): string => { if (!/^[A-Za-z0-9][\w.-]{0,80}$/.test(r) || r.includes('..')) throw bad(`Not a round folder name: ${r}`); return r }
+/** A round's id: its folder name, or `<folder under workflows/>/<round>` when the adapter's folder holds it (canalv2/nf-4k-v18_pod_...). */
+export const roundId = (r: string): string => { const parts = String(r).split('/'); if (parts.length > 3 || !parts.every((x) => /^[A-Za-z0-9][\w.-]{0,80}$/.test(x))) throw bad(`Not a round folder name: ${r}`); return r }
 
 const cache = new Map<string, { at: number; files: { path: string; bytes: number }[] }>()
 const listCache = new Map<string, { at: number; keys: { key: string; bytes: number; modified?: string }[] }>()
@@ -63,8 +75,8 @@ export async function availability(volumeId?: string, opts: VolumeOpts = {}): Pr
 
 /** The files of one round, paths relative to the round folder. One prefix listing (cached for CACHE_MS). */
 export async function roundFiles(volumeId: string, round: string, opts: VolumeOpts = {}): Promise<{ path: string; bytes: number }[]> {
-  roundName(round)
-  const base = workflowsBase((await roundsSetup(opts)).root)
+  roundId(round)
+  const base = workflowsBase(forcedRoot(opts) ?? '')
   const key = `${volumeId}|${base}|${round}`, hit = cache.get(key)
   if (!opts.fresh && hit && nowMs(opts) - hit.at < CACHE_MS) return hit.files
   const prefix = `${base}/${round}/`
@@ -88,8 +100,9 @@ export async function listPrefix(volumeId: string, prefix: string, o: { recursiv
 /** What the round is, from its listing, by the round adapter; the locked rules are applied again here (the core does not trust a replaced adapter to lock). */
 export async function describeRound(volumeId: string, round: string, opts: VolumeOpts = {}): Promise<RoundInfo> {
   const files = await roundFiles(volumeId, round, opts)
-  const { adapter, root } = await roundsSetup(opts)
-  const d = await imports.describeRound(files, { round, adapter, parent: root })
+  const { adapter, root, name } = await roundsSetup(opts, round)
+  const d = await imports.describeRound(files, { round: name, adapter, parent: root })
+  d.round = round   // the id the window knows it by (with its folder, when it has one)
   // a graph's path is as the pod's Workflows panel names it, relative to workflows/: under the rounds folder when there is one (whichever adapter wrote it)
   if (root) for (const g of d.graphs) g.path = `${root}/${g.path.startsWith(`${root}/`) ? g.path.slice(root.length + 1) : g.path}`
   const locked = new Set([...d.locked, ...[...LOCKED_SHOTS].filter((s) => d.shots.includes(s))])
@@ -102,10 +115,25 @@ export async function describeRound(volumeId: string, round: string, opts: Volum
 
 /** The folders under comfy-shared/workflows/ (one level, one call). */
 export async function roundFolders(volumeId: string, opts: VolumeOpts = {}): Promise<string[]> {
-  const base = workflowsBase((await roundsSetup(opts)).root)
-  const keys = await podpull.listVolumeKeys(volumeId, base, { recursive: false }, opts)
+  const names = (keys: { key: string }[], base: string) => keys.filter((k) => k.key.endsWith('/')).map((k) => k.key.slice(base.length + 1).replace(/\/$/, '')).filter((n) => /^[A-Za-z0-9][\w.-]{0,80}$/.test(n))
+  const forced = forcedRoot(opts)
+  if (forced !== undefined) {   // one folder for every round (a call's root or ROUNDS_ROOT)
+    const base = workflowsBase(forced)
+    const keys = await podpull.listVolumeKeys(volumeId, base, { recursive: false }, opts)
+    if (keys === null) throw new CoreError(409, (await availability(volumeId, opts)).reason)
+    return names(keys, base).sort()
+  }
+  const keys = await podpull.listVolumeKeys(volumeId, WORKFLOWS_KEY, { recursive: false }, opts)
   if (keys === null) throw new CoreError(409, (await availability(volumeId, opts)).reason)
-  return keys.filter((k) => k.key.endsWith('/')).map((k) => k.key.slice(base.length + 1).replace(/\/$/, '')).filter((n) => /^[A-Za-z0-9][\w.-]{0,80}$/.test(n)).sort()
+  const claimed = await claimedRoots({})
+  const out = names(keys, WORKFLOWS_KEY).filter((n) => !claimed.some((c) => c.root === n))   // a claimed folder is a place rounds sit in, not a round
+  for (const c of claimed) {
+    const base = workflowsBase(c.root)
+    let sub: { key: string }[] | null = []
+    try { sub = await podpull.listVolumeKeys(volumeId, base, { recursive: false }, opts) } catch { sub = [] }   // the folder is not on this volume: no rounds there
+    for (const n of names(sub ?? [], base)) out.push(`${c.root}/${n}`)
+  }
+  return out.sort()
 }
 
 // ----- browsing a round's files (Import Round > Browse Files) -----
@@ -117,8 +145,8 @@ export interface BrowseEntry { path: string; dir: boolean; bytes: number; files?
  *  One recursive prefix listing of that round (or shot) only, never the volume; at most BROWSE_MAX_FILES files are shown (`truncated` says when more exist). A prefix with nothing in it
  *  is an empty tree, not an error (`aws s3 ls` exits 1 with no message for it); a real failure keeps RunPod's own first line, with the S3 keys and any URL struck out. */
 export async function browseRound(volumeId: string, round: string, shot = '', opts: VolumeOpts = {}): Promise<{ volume_id: string; root: string; entries: BrowseEntry[]; files: number; bytes: number; truncated: boolean }> {
-  roundName(round); if (shot) roundName(shot)
-  const root = `${workflowsBase((await roundsSetup(opts)).root)}/${round}${shot ? `/${shot}` : ''}`
+  roundId(round); if (shot) roundName(shot)
+  const root = `${workflowsBase(forcedRoot(opts) ?? '')}/${round}${shot ? `/${shot}` : ''}`
   let keys: { key: string; bytes: number }[] | null
   try { keys = await podpull.listVolumeKeys(volumeId, `${root}/`, { recursive: true }, opts) } catch (e) {
     const m = (e as Error).message || ''
