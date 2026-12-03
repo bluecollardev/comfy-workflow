@@ -85,7 +85,7 @@ test.describe('Import Shot Pack', () => {
     const row = dialog.locator('[data-testid="import-adapter-row"][data-id="agent-made"]')
     await expect(row.getByTestId('import-adapter-kind')).toHaveText(t('import.yours'))
     await expect(dialog.locator('[data-testid="import-adapter-row"][data-id="comfy-shared"]').getByTestId('import-adapter-kind')).toHaveText(t('studio.builtinModified'))
-    await expect(dialog.getByTestId('import-adapter').locator('option')).toHaveCount(4)   // best match + the three adapters: nothing waits for approval
+    await expect(dialog.getByTestId('import-adapter').locator('option')).toHaveCount(5)   // best match + the four adapters: nothing waits for approval
     await expect(row.getByTestId('import-adapter-edit')).toHaveText(t('adapters.edit'))   // it is called Edit, not Inspect
     await expect(dialog.getByTestId('import-adapter-read')).toHaveCount(0)
   })
