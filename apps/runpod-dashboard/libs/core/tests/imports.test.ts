@@ -44,12 +44,12 @@ const OK_ADAPTER = (ops = '[]') => `${HEADER}export default { id: 'mine', name: 
 describe('adapters', () => {
   it('lists the four built-ins, with their code hash, and none of yours until you add them', async () => {
     const rows = await im.list()
-    expect(rows.map((r) => r.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux'])
+    expect(rows.map((r) => r.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'canal-rounds-layout', 'canal-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux'])
     expect(rows.every((r) => r.builtin && !r.error && /^[0-9a-f]{64}$/.test(r.sha256))).toBe(true)
   }, 20000)
 
   it('says what each adapter reads (a chip in the list): the two package adapters are shot packs, the rounds adapter is a round, yours default to a shot pack; a bad kind is refused', async () => {
-    expect(Object.fromEntries((await im.list()).map((r) => [r.id, r.kind]))).toEqual({ 'brynley-rounds': 'round', 'brynley-rounds-layout': 'round', 'comfy-shared': 'shot-pack', 'nf-rounds': 'round', 'nf-rounds-layout': 'round', 'panama-imax-redux': 'shot-pack' })
+    expect(Object.fromEntries((await im.list()).map((r) => [r.id, r.kind]))).toEqual({ 'brynley-rounds': 'round', 'brynley-rounds-layout': 'round', 'canal-rounds': 'round', 'canal-rounds-layout': 'round', 'comfy-shared': 'shot-pack', 'nf-rounds': 'round', 'nf-rounds-layout': 'round', 'panama-imax-redux': 'shot-pack' })
     const text = im.template('mine', 'Mine')
     expect(text).toMatch(/^ {2}kind: 'shot-pack'/m)   // a new adapter starts as a shot pack
     expect(im.validateSource(text, 'mine').filter((e) => /kind/.test(e))).toEqual([])
@@ -378,7 +378,7 @@ describe('managing your adapters', () => {
   it('deletes yours, refuses a built-in, and says when there is none', async () => {
     await im.save('mine', OK_ADAPTER())
     expect(im.remove('mine')).toEqual({ id: 'mine' })
-    expect((await im.list()).map((a) => a.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux'])
+    expect((await im.list()).map((a) => a.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'canal-rounds-layout', 'canal-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux'])
     expect(existsSync(join(adaptersDir(), 'mine.mjs'))).toBe(false)
     expect(() => im.remove('comfy-shared')).toThrow(/built-in/)
     expect(() => im.remove('mine')).toThrow(/no adapter mine/)
@@ -453,7 +453,7 @@ describe('the Studio\'s files: built-in overrides, prompts, history, names, the 
     const row = await im.save('comfy-shared', text)
     expect(row).toMatchObject({ id: 'comfy-shared', builtin: true, modified: true, name: 'Mine, edited' })
     expect(row.original).toBe(shipped); expect(row.file).toBe(join(adaptersDir(), 'comfy-shared.mjs'))
-    expect((await im.list()).map((a) => a.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux'])   // one row, not two
+    expect((await im.list()).map((a) => a.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'canal-rounds-layout', 'canal-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux'])   // one row, not two
     const src = im.source('comfy-shared')
     expect(src).toMatchObject({ builtin: true, modified: true, text }); expect(src.original).toBe(before)
     expect(readFileSync(shipped, 'utf8')).toBe(before)
@@ -499,7 +499,7 @@ describe('the Studio\'s files: built-in overrides, prompts, history, names, the 
     expect(im.validateSource(bare, 'bare')).toEqual([expect.stringContaining('no documentation header')])
     expect(im.validateSource('// short\n' + bare, 'bare')).toEqual([expect.stringContaining('no documentation header')])   // a comment is not documentation until it says something
     expect(im.validateSource(OK_ADAPTER(), 'mine')).toEqual([])
-    for (const id of ['brynley-rounds', 'brynley-rounds-layout', 'comfy-shared', 'nf-rounds', 'nf-rounds-layout', 'panama-imax-redux']) expect(im.validateSource(im.source(id).text, id), id).toEqual([])
+    for (const id of ['brynley-rounds', 'brynley-rounds-layout', 'canal-rounds', 'canal-rounds-layout', 'comfy-shared', 'nf-rounds', 'nf-rounds-layout', 'panama-imax-redux']) expect(im.validateSource(im.source(id).text, id), id).toEqual([])
     expect(im.validateSource(im.template('new-one'), 'new-one')).toEqual([])
     const doc = '/**\n * Rewritten header. What it does: it maps nothing, on purpose. Detects: nothing. Maps: nothing. Leaves in place: everything. Needs: nothing. Limits: none.\n */'
     const out = im.withDocHeader(OK_ADAPTER(), doc)
