@@ -122,7 +122,7 @@ export function defaultState() {
       adapters: [
         { id: 'comfy-shared', name: 'A ComfyUI-Shared folder', version: 1, kind: 'shot-pack', builtin: true, sha256: 'a'.repeat(64), file: '' },
         { id: 'panama-imax-redux', name: 'Panama Canal v2 delivery package', version: 1, kind: 'shot-pack', builtin: true, sha256: 'b'.repeat(64), file: '' },
-        { id: 'nf-rounds-layout', name: 'nf rounds on a volume (<round>/nf-NN/<run>/nf-NN_graph_<ver>_<tag>.json), described in place', version: 1, kind: 'round', root: 'canalv2', builtin: true, sha256: 'd'.repeat(64), file: '' },
+        { id: 'nf-rounds-layout', name: 'Stereo (nf) rounds: on the volume', layout: 'workflows/canalv2/<round>/nf-NN/<run>/nf-NN_graph_<ver>_<tag>.json', version: 1, kind: 'round', root: 'canalv2', builtin: true, sha256: 'd'.repeat(64), file: '' },
         { id: 'agent-made', name: 'Agent made', version: 1, kind: 'round', builtin: false, sha256: 'c'.repeat(64), file: '/home/me/.config/runpod-pod-manager/adapters/agent-made.mjs' },
       ],
       sources: {

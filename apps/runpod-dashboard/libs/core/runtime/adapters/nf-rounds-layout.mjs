@@ -33,7 +33,8 @@ const isGraph = (name) => /\.json$/i.test(name) && !/-inputs-manifest\.json$/i.t
 
 export default {
   id: 'nf-rounds-layout',
-  name: 'nf rounds on a volume (<round>/nf-NN/<run>/nf-NN_graph_<ver>_<tag>.json), described in place',
+  name: "Stereo (nf) rounds: on the volume",
+  layout: "workflows/canalv2/<round>/nf-NN/<run>/nf-NN_graph_<ver>_<tag>.json",   // shown under the name in Default Configuration
   version: 1,
   kind: 'round',   // a round of per-shot graphs, read from a listing
   root: 'canalv2', // the folder under workflows/ these rounds sit in; the ROUNDS_ROOT setting or a call's `root` overrides it, '' means workflows/ itself

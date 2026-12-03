@@ -31,7 +31,8 @@ const HANDOFF = /^handoff\.json$/i
 
 export default {
   id: 'canal-rounds',
-  name: 'canal rounds, not nf (workflows/<project>/<round>/<shot>/<run>/<shot>_pod.json)',
+  name: "Canal pod rounds: import a folder",
+  layout: "workflows/<project>/<round>/<shot>/<run>/<shot>_pod.json",   // shown under the name in Default Configuration
   version: 1,
   kind: 'round',
 

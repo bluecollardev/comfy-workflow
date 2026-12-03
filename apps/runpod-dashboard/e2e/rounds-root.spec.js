@@ -11,7 +11,7 @@ test('the volume source has a Rounds Folder and a Round Adapter; Apply saves bot
   const root = dlg.getByTestId('import-round-rounds-root'), adapter = dlg.getByTestId('import-round-rounds-adapter'), apply = dlg.getByTestId('import-round-rounds-apply')
   await expect(root).toHaveValue(''); await expect(root).toHaveAttribute('placeholder', "every adapter's folder (default)")
   await expect(apply).toBeDisabled()
-  await expect(adapter.locator('option')).toContainText(["Default (Brynley's rounds)", 'nf rounds on a volume (<round>/nf-NN/<run>/nf-NN_graph_<ver>_<tag>.json), described in place', 'Agent made'])
+  await expect(adapter.locator('option')).toContainText(["Default (Brynley's rounds)", 'Stereo (nf) rounds: on the volume', 'Agent made'])
   await adapter.selectOption('nf-rounds-layout')
   await expect(apply).toBeEnabled()
   await root.fill('canalv2/')

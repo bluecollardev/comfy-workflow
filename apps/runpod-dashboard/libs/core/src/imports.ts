@@ -25,7 +25,7 @@ export interface Op { op: OpName; kind: OpKind; from?: string; to?: string; byte
 export interface Finding { level: 'info' | 'warn' | 'problem'; text: string; path?: string }
 /** What an adapter reads (ADR-043/044): a delivery package (`shot-pack`, the default) or a round of per-shot graphs (`round`). Shown as a chip. */
 export type AdapterKind = 'shot-pack' | 'round'
-export interface AdapterInfo { id: string; name: string; version: number; kind: AdapterKind; /** a round adapter's own folder under workflows/ (`canalv2`), the default when no setting or call names one */ root?: string; builtin: boolean; file: string; sha256: string; error?: string
+export interface AdapterInfo { id: string; name: string; version: number; kind: AdapterKind; /** a round adapter's own folder under workflows/ (`canalv2`), the default when no setting or call names one */ root?: string; /** the file layout it reads, shown under its name */ layout?: string; builtin: boolean; file: string; sha256: string; error?: string
   /** A built-in whose file in the adapters folder is used instead of the shipped one (an override, ADR-009): the shipped file is `original` and is never touched. */
   modified?: boolean; original?: string }
 export interface PlanSummary { copies: number; links: number; notes: number; bytes: number; by_kind: Record<string, { files: number; bytes: number }> }
@@ -69,7 +69,7 @@ export function spec(): string {
 /** Whether this Node can fence a child with --permission (22.13+ and Electron's Node). */
 export const fenceSupported = (): boolean => process.allowedNodeEnvironmentFlags.has('--permission')
 
-interface Ran { ok: boolean; error?: string; id?: string; name?: string; version?: number; kind?: string; root?: string; result?: unknown }
+interface Ran { ok: boolean; error?: string; id?: string; name?: string; version?: number; kind?: string; root?: string; layout?: string; result?: unknown }
 
 /** Run the runner on one adapter file, fenced where the Node allows it. */
 async function runAdapter(file: string, action: 'info' | 'detect' | 'plan' | 'describe', source: string | null, options: unknown = {}, stdin?: string): Promise<{ out: Ran; fenced: boolean }> {
@@ -128,13 +128,13 @@ export async function list(): Promise<AdapterInfo[]> {
     const over = users.find((f) => basename(f, '.mjs') === id)
     const file = over || shipped
     const out = await adapterInfo(file)
-    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', ...(out.root ? { root: String(out.root) } : {}), builtin: true, file, sha256: await sha256File(file), ...(over ? { modified: true, original: shipped } : {}), ...(out.ok ? {} : { error: out.error }) })
+    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', ...(out.root ? { root: String(out.root) } : {}), ...(out.layout ? { layout: String(out.layout) } : {}), builtin: true, file, sha256: await sha256File(file), ...(over ? { modified: true, original: shipped } : {}), ...(out.ok ? {} : { error: out.error }) })
   }
   for (const file of users) {
     const id = basename(file, '.mjs')
     if (builtinIds.has(id)) continue
     const out = await adapterInfo(file)
-    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', ...(out.root ? { root: String(out.root) } : {}), builtin: false, file, sha256: await sha256File(file), ...(out.ok ? {} : { error: out.error }) })
+    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', ...(out.root ? { root: String(out.root) } : {}), ...(out.layout ? { layout: String(out.layout) } : {}), builtin: false, file, sha256: await sha256File(file), ...(out.ok ? {} : { error: out.error }) })
   }
   return rows
 }
@@ -325,7 +325,18 @@ export function setName(text: string, name: string): string {
 
 /** Name an adapter for easy reference: a new display name, and/or a new id (the file name, with the prompt and the history moving along). Not for a built-in. */
 export async function rename(id: string, to: { id?: string; name?: string }): Promise<AdapterInfo> {
-  if (builtinFiles().some((f) => basename(f, '.mjs') === id)) throw bad(`${id} is a built-in adapter; duplicate it to give a copy another name`)
+  const shipped = builtinFiles().find((f) => basename(f, '.mjs') === id)
+  if (shipped) {   // a built-in keeps its id; its display name is changed in an override (the shipped file is never touched; Reset removes it)
+    if (to.id && to.id !== id) throw bad(`${id} is a built-in adapter; duplicate it to give a copy another id`)
+    if (to.name === undefined) throw bad('nothing to rename')
+    mkdirSync(adaptersDir(), { recursive: true })
+    const dest = join(adaptersDir(), `${id}.mjs`)
+    const text = setName(existsSync(dest) ? readFileSync(dest, 'utf8') : readFileSync(shipped, 'utf8'), to.name)
+    backup(id, dest, 'mjs', text)
+    writeFileSync(dest, text)
+    hist.record({ kind: 'change', area: 'adapter', action: 'renamed', what: id, detail: to.name.trim() })
+    return (await list()).find((a) => a.file === dest)!
+  }
   const file = join(adaptersDir(), `${id}.mjs`)
   if (!existsSync(file)) throw bad(`no adapter ${id} in ${adaptersDir()}`)
   let text = readFileSync(file, 'utf8')
