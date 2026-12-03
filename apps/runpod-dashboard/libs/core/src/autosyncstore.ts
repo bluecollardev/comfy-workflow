@@ -16,8 +16,8 @@ import * as history from './history.js'
 import { autosyncFile, autosyncManifestFile, autosyncStateFile } from './paths.js'
 import * as podnames from './podnames.js'
 
-export interface Settings { enabled: boolean; pull: boolean; push: boolean; /** Push also carries the mapped plates folder (docs/ADR-074) */ plates: boolean; approved_by: string; approved_at?: string }
-export const DEFAULTS: Settings = { enabled: false, pull: true, push: false, plates: true, approved_by: '' }
+export interface Settings { enabled: boolean; pull: boolean; push: boolean; /** Push also carries every other mapped folder: plates, the project tree, custom folders (docs/ADR-074) */ folders: boolean; approved_by: string; approved_at?: string }
+export const DEFAULTS: Settings = { enabled: false, pull: true, push: false, folders: true, approved_by: '' }
 /** Shown where Push is described: models/ is never pushed by Auto sync. */
 export const PUSH_NOTE = 'Auto sync never pushes models/ (the app already provides the models); the Sync window still can.'
 export const NEEDS_NAME = 'Auto sync needs the name of who says yes'
@@ -43,7 +43,7 @@ function writeJson(file: string, value: unknown): void {
 
 const all = (): Record<string, Partial<Settings>> => readJson<Record<string, Partial<Settings>>>(autosyncFile(), {})
 const norm = (s: Partial<Settings> | undefined): Settings => ({
-  enabled: s?.enabled === true, pull: s?.pull === undefined ? DEFAULTS.pull : s.pull === true, push: s?.push === true, plates: s?.plates === undefined ? DEFAULTS.plates : s.plates === true,
+  enabled: s?.enabled === true, pull: s?.pull === undefined ? DEFAULTS.pull : s.pull === true, push: s?.push === true, folders: (s?.folders ?? (s as { plates?: boolean } | undefined)?.plates) === undefined ? DEFAULTS.folders : (s?.folders ?? (s as { plates?: boolean }).plates) === true,
   approved_by: typeof s?.approved_by === 'string' ? s.approved_by : '', ...(typeof s?.approved_at === 'string' ? { approved_at: s.approved_at } : {}),
 })
 export const VOLUME_PREFIX = 'volume:'
@@ -93,9 +93,9 @@ export const enabledPods = (): { pod_id: string; settings: Settings; via: 'pod' 
 }
 
 function save(key: string, before: Settings, input: Partial<Settings>): Settings {
-  if (input == null || typeof input !== 'object') throw bad('settings is { enabled, pull, push, plates, approved_by }')
-  for (const k of ['enabled', 'pull', 'push', 'plates'] as const) if (input[k] !== undefined && typeof input[k] !== 'boolean') throw bad(`${k} is true or false`)
-  const next: Settings = { ...before, ...(input.enabled !== undefined ? { enabled: input.enabled } : {}), ...(input.pull !== undefined ? { pull: input.pull } : {}), ...(input.push !== undefined ? { push: input.push } : {}), ...(input.plates !== undefined ? { plates: input.plates } : {}) }
+  if (input == null || typeof input !== 'object') throw bad('settings is { enabled, pull, push, folders, approved_by }')
+  for (const k of ['enabled', 'pull', 'push', 'folders'] as const) if (input[k] !== undefined && typeof input[k] !== 'boolean') throw bad(`${k} is true or false`)
+  const next: Settings = { ...before, ...(input.enabled !== undefined ? { enabled: input.enabled } : {}), ...(input.pull !== undefined ? { pull: input.pull } : {}), ...(input.push !== undefined ? { push: input.push } : {}), ...(input.folders !== undefined ? { folders: input.folders } : {}) }
   const by = typeof input.approved_by === 'string' ? input.approved_by.trim() : ''
   if (next.enabled) {
     if (!by && !(before.enabled && before.approved_by)) throw bad(NEEDS_NAME)   // a change to one that is already on keeps the yes it was given
@@ -120,8 +120,8 @@ function write(key: string, before: Settings, input: Partial<Settings>, now: () 
   const next = save(key, before, input)
   if (next.enabled && input.approved_by && typeof input.approved_by === 'string' && input.approved_by.trim()) next.approved_at = stamp
   const file = all(); file[key] = norm(next); writeJson(autosyncFile(), file)
-  const changed = before.enabled !== next.enabled || (next.enabled && (before.pull !== next.pull || before.push !== next.push || before.plates !== next.plates))
-  if (changed) history.record({ kind: 'change', area, action: next.enabled ? 'auto sync on' : 'auto sync off', what, detail: next.enabled ? `pull ${next.pull ? 'on' : 'off'}, push ${next.push ? 'on' : 'off'}${next.push ? `, plates ${next.plates ? 'on' : 'off'}` : ''}` : undefined, ...(next.enabled ? { approved_by: next.approved_by } : {}) }, now)
+  const changed = before.enabled !== next.enabled || (next.enabled && (before.pull !== next.pull || before.push !== next.push || before.folders !== next.folders))
+  if (changed) history.record({ kind: 'change', area, action: next.enabled ? 'auto sync on' : 'auto sync off', what, detail: next.enabled ? `pull ${next.pull ? 'on' : 'off'}, push ${next.push ? 'on' : 'off'}${next.push ? `, folders ${next.folders ? 'on' : 'off'}` : ''}` : undefined, ...(next.enabled ? { approved_by: next.approved_by } : {}) }, now)
   return norm(next)
 }
 /** Remove a volume's settings. */

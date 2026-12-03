@@ -225,7 +225,7 @@ const bh = ref(null), exploring = ref(false)   // the BH exchange bucket's statu
 const volAuto = reactive({})   // volume id -> its Auto Sync settings (volume level, docs/ADR-068); the This PC row reads them
 // Each volume's Auto Sync form, one copy: its own row and the This PC row edit the same one.
 const volForms = reactive({}), volBase = reactive({}), filled = new Map()
-const snap = (f) => JSON.stringify([f.pull, f.push, f.plates, f.approved_by])
+const snap = (f) => JSON.stringify([f.pull, f.push, f.folders, f.approved_by])
 function refill(id) { fillForm(volForms[id], volAuto[id]); volBase[id] = snap(volForms[id]) }
 watch(() => store.volumes.map((v) => [v.id, volAuto[v.id]]), (list) => {
   for (const [id, settings] of list) {

@@ -14,8 +14,8 @@
             <label class="mb-0" :for="`oc-push-${volume.id}`">{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</label>
           </div>
           <div v-if="form.push" class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0 ms-4">
-            <input :id="`oc-plates-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.plates" @change="setFlag(form, 'plates', $event.target.checked)" data-testid="volume-autosync-plates" />
-            <label class="mb-0" :for="`oc-plates-${volume.id}`" :title="$t('volumes.platesHelp')">{{ $t('volumes.platesToo') }}</label>
+            <input :id="`oc-folders-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.folders" @change="setFlag(form, 'folders', $event.target.checked)" data-testid="volume-autosync-folders" />
+            <label class="mb-0" :for="`oc-folders-${volume.id}`" :title="$t('volumes.foldersHelp')">{{ $t('volumes.foldersToo') }}</label>
           </div>
         </div>
         <div v-for="ev in PULL" :key="ev" class="mb-3" :data-testid="`sync-pull-${ev}`">

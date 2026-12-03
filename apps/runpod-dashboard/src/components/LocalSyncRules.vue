@@ -50,8 +50,8 @@
               <label class="mb-0" :for="`lu-${v.id}`">{{ $t('volumes.onChangeTo', { name: v.name || v.id }) }}</label>
             </div>
             <div v-if="forms[v.id].push" class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0 ms-4 mt-1">
-              <input :id="`lup-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="forms[v.id].plates" data-testid="volume-autosync-plates" @change="setFlag(forms[v.id], 'plates', $event.target.checked)" />
-              <label class="mb-0" :for="`lup-${v.id}`" :title="$t('volumes.platesHelp')">{{ $t('volumes.platesToo') }}</label>
+              <input :id="`lup-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="forms[v.id].folders" data-testid="volume-autosync-folders" @change="setFlag(forms[v.id], 'folders', $event.target.checked)" />
+              <label class="mb-0" :for="`lup-${v.id}`" :title="$t('volumes.foldersHelp')">{{ $t('volumes.foldersToo') }}</label>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
               <label class="mb-0 small" :for="`lp-by-${v.id}`">{{ $t('autosync.approvedBy') }}</label>

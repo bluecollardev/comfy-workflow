@@ -516,7 +516,7 @@ export async function mockApi(page, state) {
     if (path.startsWith('/autosync')) {
       const as = (state.autosync ||= { settings: {}, status: { paused: false, items: [] } })
       if (state.autosyncOld) return json({ detail: `no core call autosync.${path.slice(10) || 'get'}` }, 500)
-      const DEF = { enabled: false, pull: true, push: false, plates: true, approved_by: '' }
+      const DEF = { enabled: false, pull: true, push: false, folders: true, approved_by: '' }
       // volume-level Auto sync (ADR-068): state.autosync.volumes = { volumeId: settings }, state.autosync.volumeItems = { volumeId: [status items] }
       if (path === '/autosync/volume' || path === '/autosync/volume/status') {
         as.volumes ||= {}
