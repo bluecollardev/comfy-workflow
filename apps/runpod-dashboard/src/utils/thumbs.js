@@ -1,7 +1,7 @@
 // Previews of DPX sequences (docs/ADR-045, ADR-037): the FIRST frame of a sequence, decoded to about 320 px, kept as a small WebP/JPEG data URL in IndexedDB.
 // A frame is ~50 MB, so this is lazy and bounded: one sequence at a time, only a click loads one (a tile that scrolls away while loading is cancelled), a preview already in the cache shows at once, and a finished
 // thumbnail is fetched once ever (volume + folder + first file, whatever address served it). Everything here is pure (the cache and the producer are passed in) except `idbBackend` and `produceDpxThumb`.
-import { DpxError, drawToCanvas, loadDpx, problemOfError } from './dpx.js'
+import { DpxError, drawToCanvas, loadDpx, loadDpxSparse, problemOfError } from './dpx.js'
 
 /** How many tiles may load by themselves per modal open: all of them (Lucas, 2026-11-25: 'auto load', the first frame preloaded; this was 0 from 2026-11-17, 'this causes too much loading'). Still bounded by the page: only tiles on screen ask, one at a time, top to bottom (`enqueue`), a tile that scrolls away is cancelled, and a preview already in the cache shows at once with no fetch. A number turns the cap back on; 0 is click-only. */
 export const AUTO_CAP = Infinity
@@ -171,15 +171,22 @@ const coded = (code, message) => Object.assign(new Error(message), { code })
  * error with a `code` the tile turns into a sentence: `timeout`, `restart` (the running app has no s3file:// yet), `keys` (409 from the volume source), `pod404` (the pod does not serve the file).
  */
 export async function produceDpxThumb({ url, fallback }, signal) {
-  const T = thumbTimeouts(), ac = new AbortController(), isS3 = /^s3file:/.test(url)
+  const isS3 = /^s3file:/.test(url), T = thumbTimeouts(), ac = new AbortController()
+  if (isS3) { T.firstByte = Math.max(T.firstByte, 120_000); T.whole = Math.max(T.whole, 600_000) }   // a 50 MB frame from a volume over a slow link: time to arrive, not a verdict
   let timedOut = 0
   const onAbort = () => ac.abort()
   signal?.addEventListener('abort', onAbort)
   const whole = setTimeout(() => { timedOut = T.whole; ac.abort() }, T.whole)
   const first = setTimeout(() => { timedOut = T.firstByte; ac.abort() }, T.firstByte)
   const guarded = fallback && ((u) => new Promise((res, rej) => { ac.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true }); Promise.resolve(fallback(u)).then(res, rej) }))
-  let frame
-  try { frame = await loadDpx(url, { signal: ac.signal, maxWidth: THUMB_WIDTH, fallback: guarded, onProgress: () => clearTimeout(first) }) } catch (e) {
+  let frame, sparse = false
+  try {
+    // A volume's frame is read by a few dozen rows (Range), not whole: a few seconds and about 1 MB instead of ~50 MB. A DPX that cannot be sampled (run-length encoded, odd layout) is read whole.
+    if (isS3 && !globalThis.__NO_SPARSE_DPX__) {
+      try { frame = await loadDpxSparse(url, { signal: ac.signal, onProgress: () => clearTimeout(first) }); sparse = true } catch (e) { if (!(e instanceof DpxError && e.kind === 'unsupported-sparse')) throw e }
+    }
+    if (!frame) frame = await loadDpx(url, { signal: ac.signal, maxWidth: THUMB_WIDTH, fallback: guarded, onProgress: () => clearTimeout(first) })
+  } catch (e) {
     if (e?.name === 'AbortError') { if (timedOut && !signal?.aborted) throw coded('timeout', `No answer after ${Math.round(timedOut / 1000)} s`); throw e }
     if (e instanceof DpxError) {
       if (e.kind === 'network' && isS3) throw coded('restart', e.message)
@@ -190,8 +197,13 @@ export async function produceDpxThumb({ url, fallback }, signal) {
     throw e
   } finally { clearTimeout(first); clearTimeout(whole); signal?.removeEventListener('abort', onAbort) }
   if (frame.problem) return { empty: true, reason: frame.problem.kind, verdict: true, stats: frame.stats || null }
-  const c = document.createElement('canvas')
+  let c = document.createElement('canvas')
   drawToCanvas(c, frame)
+  if (sparse) {   // a few dozen rows at full width: scaled to a thumbnail with the picture's real proportions
+    const t = c; c = document.createElement('canvas')
+    c.width = THUMB_WIDTH; c.height = Math.max(1, Math.round((THUMB_WIDTH * frame.displayHeight) / frame.displayWidth))
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(t, 0, 0, c.width, c.height)
+  }
   let url2 = c.toDataURL('image/webp', 0.75)
   if (!url2.startsWith('data:image/webp')) url2 = c.toDataURL('image/jpeg', 0.75)
   return { url: url2, ...(frame.header ? { header: { transfer: frame.header.transfer, colorimetric: frame.header.colorimetric } } : {}) }   // the header's colour fields ride with the preview: the tile's chips need them and a preview is the only thing that downloads a frame

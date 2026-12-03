@@ -158,6 +158,45 @@ export async function loadDpx(url, { signal, onProgress, maxWidth, fallback } = 
   return decodeDpx(bytes, { maxWidth })
 }
 
+/**
+ * A preview of a DPX without reading all of it (a frame is ~50 MB; a thumbnail needs a few dozen rows): the header, then `rows` evenly spaced rows by HTTP Range, a few at a time, joined into a
+ * small DPX of the same header with the new height, and decoded by decodeDpx at full width (so every pixel format it reads works). The result is `rows` lines tall, so a caller stretches it to the
+ * picture's real proportions with `displayWidth` and `displayHeight`. Only a plain DPX (one image, not run-length encoded) can be sampled; anything else is a DpxError `unsupported-sparse` and the
+ * caller reads the whole file. `fetchFn(url, { headers, signal })` is `fetch`; a server that ignores Range answers 200 with the whole file, which is sliced (slow, but right).
+ */
+export async function loadDpxSparse(url, { signal, rows = 60, concurrency = 12, onProgress, fetchFn = (u, o) => fetch(u, o) } = {}) {
+  const range = async (from, to) => {
+    const r = await fetchFn(url, { headers: { Range: `bytes=${from}-${to}` }, signal })
+    if (r.status === 404) throw new DpxError('Missing: no such file', 'missing')
+    if (r.status !== 206 && r.status !== 200) throw new DpxError(`The server answered HTTP ${r.status} for this frame`, 'http', { status: r.status })
+    const buf = new Uint8Array(await r.arrayBuffer())
+    return r.status === 200 ? buf.subarray(from, to + 1) : buf
+  }
+  const head = await range(0, 8191)
+  onProgress?.(head.byteLength, 0)
+  const h = parseDpxHeader(head)
+  if (h.encoding !== 0) throw new DpxError('Not a plain DPX: run-length encoded', 'unsupported-sparse')
+  if (head.byteLength < h.dataOffset) throw new DpxError('The DPX header is longer than expected', 'unsupported-sparse')
+  const n = Math.max(2, Math.min(rows, h.height))
+  const ys = Array.from({ length: n }, (_, i) => Math.min(h.height - 1, Math.floor(((i + 0.5) * h.height) / n)))
+  const out = new Uint8Array(h.dataOffset + n * h.stride)
+  out.set(head.subarray(0, h.dataOffset), 0)
+  let next = 0
+  const worker = async () => {
+    while (next < ys.length) {
+      const k = next++, y = ys[k], from = h.dataOffset + y * h.stride
+      const row = await range(from, from + h.rowBytes - 1)
+      if (row.byteLength < h.rowBytes) throw new DpxError(`Truncated DPX: row ${y} is ${row.byteLength} bytes, needs ${h.rowBytes}`, 'truncated', { have: row.byteLength, need: h.rowBytes })
+      out.set(row, h.dataOffset + k * h.stride)
+      onProgress?.(row.byteLength, 0)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, n) }, worker))
+  new DataView(out.buffer).setUint32(776, n, h.littleEndian)   // the height of the file we built
+  const frame = decodeDpx(out, { maxWidth: h.width })
+  return { ...frame, displayWidth: h.width, displayHeight: h.height, sampledRows: n }
+}
+
 /** A small least-recently-used cache of decoded frames, by key (the frame's address). */
 export function frameCache(size = 6) {
   const m = new Map()
