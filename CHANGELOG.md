@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.8.10 (2026-12-03)
+
+- **feat(auto-sync): plates ride with Push** (ADR-074). A per-pod and per-volume `plates` setting (default on) watches the mapped plates folder and, after 60 s of quiet, runs an additive, plates-only push of what the volume lacks (no pod needed, never deletes). Off with `plates: false`, Push off, a pause, or an unmapped plates folder. Amends ADR-046.
+
 ## v1.8.9 (2026-12-03)
 
 - **fix(electron): `spawn aws ENOENT` when the app is opened from Finder or the Dock.** A packaged app gets launchd's bare PATH, so Homebrew's `aws` was invisible to auto sync, publish, delete and the Panama import. The app now adds `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin` (those that exist) to its PATH at startup. `electron/tool-path.cjs`, 3 tests. The AWS CLI still has to be installed (`brew install awscli`).
