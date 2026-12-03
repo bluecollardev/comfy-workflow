@@ -47,7 +47,7 @@ export function plan(cfg: mounts.MountsConfig, only: Set<string> = new Set(), pl
   const out: Step[] = []
   const rows = mounts.folderRows(cfg)
   for (const r of rows) {
-    if (r.custom || (only.size && !only.has(r.key))) continue
+    if ((r.custom && !only.has(r.key)) || (only.size && !only.has(r.key))) continue
     if (r.key === 'plates' && !plates) continue
     if (!r.local) { warn(`skip ${r.key}: not mapped on this PC`); continue }
     out.push({ key: r.key, local: slash(r.local), remote: slash(r.container) })
