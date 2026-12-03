@@ -148,3 +148,40 @@ test('no timecode when the field is unset or not valid; the decoded frame carrie
   assert.equal(parseDpxHeader(makeDpx({ timecode: 0x25000000 })).timecode, null)   // hour 25
   assert.equal(decodeDpx(makeDpx({ transfer: 2 })).header.transfer, 2)
 })
+
+// A preview by sampling rows over HTTP Range (utils/dpx.js loadDpxSparse): the header and a few dozen rows, not the whole frame.
+const rangeServer = (buf, { ignoreRange = false } = {}) => {
+  const calls = []
+  const fetchFn = async (_url, { headers } = {}) => {
+    const m = /^bytes=(\d+)-(\d+)$/.exec(headers?.Range || '')
+    calls.push(headers?.Range)
+    if (!m || ignoreRange) return { status: 200, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) }
+    const a = Number(m[1]), b = Math.min(Number(m[2]), buf.byteLength - 1)
+    return { status: 206, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset + a, buf.byteOffset + b + 1) }
+  }
+  return { fetchFn, calls }
+}
+test('loadDpxSparse reads the header and the sampled rows only, and decodes the rows it asked for', async () => {
+  const { loadDpxSparse } = await import('./dpx.js')
+  const buf = makeDpx({ width: 64, height: 400, bits: 16, fn: (x, y, c) => (c === 0 ? y * 100 : c === 1 ? x * 500 : 1000) })
+  const s = rangeServer(buf)
+  const f = await loadDpxSparse('s3file://v/k', { rows: 20, fetchFn: s.fetchFn })
+  assert.equal(s.calls.length, 21)   // the header and 20 rows, never the whole file
+  assert.equal(f.displayWidth, 64); assert.equal(f.displayHeight, 400); assert.equal(f.sampledRows, 20); assert.equal(f.width, 64); assert.equal(f.height, 20)
+  const row5 = Math.floor((5.5 * 400) / 20)   // the row the sampler took for output row 5
+  const redOf = (y) => Math.round((y * 100 / 65535) * 255)
+  assert.equal(f.data[(5 * 64) * 4], redOf(row5))   // the first pixel of output row 5 is that row's red
+})
+test('loadDpxSparse works on 10-bit filled files and on a server that ignores Range', async () => {
+  const { loadDpxSparse } = await import('./dpx.js')
+  const buf = makeDpx({ width: 48, height: 90, bits: 10, packing: 1, fn: (x, y, c) => (c === 2 ? 1023 : (x * 7 + y) & 1023) })
+  const f = await loadDpxSparse('u', { rows: 9, fetchFn: rangeServer(buf, { ignoreRange: true }).fetchFn })
+  assert.equal(f.height, 9); assert.equal(f.displayHeight, 90); assert.equal(f.data[2], 255)   // blue is full scale
+})
+test('loadDpxSparse refuses what it cannot sample (run-length encoded), a missing file and an HTTP error', async () => {
+  const { loadDpxSparse } = await import('./dpx.js')
+  const rle = makeDpx({ width: 16, height: 40 }); rle.writeUInt16BE(1, 806)
+  await assert.rejects(loadDpxSparse('u', { fetchFn: rangeServer(rle).fetchFn }), (e) => e.kind === 'unsupported-sparse')
+  await assert.rejects(loadDpxSparse('u', { fetchFn: async () => ({ status: 404 }) }), (e) => e.kind === 'missing')
+  await assert.rejects(loadDpxSparse('u', { fetchFn: async () => ({ status: 403 }) }), (e) => e.kind === 'http' && e.status === 403)
+})
