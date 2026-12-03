@@ -5,6 +5,7 @@ import { defineConfig, devices } from '@playwright/test'
 const PORT = Number(process.env.PW_PORT || 5173)
 
 export default defineConfig({
+  expect: { timeout: 15_000 },   // a wait catches a hang, not a busy machine (Lucas, 2026-12-03; ADR-005 amendment)
   testDir: './e2e',
   fullyParallel: true,
   retries: process.env.CI ? 1 : 0,
