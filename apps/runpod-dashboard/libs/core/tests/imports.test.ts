@@ -490,7 +490,9 @@ describe('the Studio\'s files: built-in overrides, prompts, history, names, the 
     await im.save('other', OK_ADAPTER().replace("id: 'mine'", "id: 'other'"))
     await expect(im.rename('shots-v2', { id: 'other' })).rejects.toThrow(/already an adapter other/)
     await expect(im.rename('shots-v2', { id: 'comfy-shared' })).rejects.toThrow(/already an adapter/)
-    await expect(im.rename('comfy-shared', { name: 'x' })).rejects.toThrow(/built-in/)
+    await expect(im.rename('comfy-shared', { id: 'x-copy' })).rejects.toThrow(/built-in/)   // a built-in keeps its id
+    const renamed = await im.rename('comfy-shared', { name: 'My shared folder' })   // its display name is the person's to change: an override, the shipped file untouched
+    expect(renamed).toMatchObject({ id: 'comfy-shared', name: 'My shared folder', builtin: true, modified: true })
     expect(() => im.setName(OK_ADAPTER(), 'a\nb')).toThrow(/one line/)
   }, 60000)
 

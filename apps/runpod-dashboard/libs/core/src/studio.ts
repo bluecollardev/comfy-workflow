@@ -193,6 +193,7 @@ async function runTool(name: string, input: Record<string, unknown>, c: Ctx): Pr
     }
     case 'rename_adapter': {
       const id = idOf(input)
+      if ((await im.list()).some((a) => a.id === id && a.builtin)) throw bad(`${id} is a built-in adapter: renaming one is the person's (Rename in Default Configuration), not the chat's`)   // the person can give a built-in another name; Claude cannot touch built-ins
       const to: { id?: string; name?: string } = {}
       if (typeof input.name === 'string' && input.name) to.name = input.name
       if (input.new_id !== undefined) to.id = idOf(input, 'new_id')
