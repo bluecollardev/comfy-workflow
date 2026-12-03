@@ -32,7 +32,8 @@ const GRAPH = /^(nf-\d{2,4}[a-z]?)_graph_(v\d+)_(.+?)(_api)?\.json$/i   // nf-01
 
 export default {
   id: 'nf-rounds',
-  name: 'nf rounds (workflows/<project>/<round>/nf-NN/<run>/nf-NN_graph_<ver>_<tag>.json)',
+  name: "Stereo (nf) rounds: import a folder",
+  layout: "workflows/<project>/<round>/nf-NN/<run>/nf-NN_graph_<ver>_<tag>.json",   // shown under the name in Default Configuration
   version: 1,
   kind: 'round',   // a round of per-shot graphs
 

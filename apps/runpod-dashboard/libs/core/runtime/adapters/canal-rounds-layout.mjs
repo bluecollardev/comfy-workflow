@@ -29,7 +29,8 @@ const isGraph = (name) => GRAPH.test(name)
 
 export default {
   id: 'canal-rounds-layout',
-  name: 'canal rounds on a volume (<round>/<shot>/<run>/<shot>_pod.json), described in place',
+  name: "Canal pod rounds: on the volume",
+  layout: "workflows/canalv2/<round>/<shot>/<run>/<shot>_pod.json",   // shown under the name in Default Configuration
   version: 1,
   kind: 'round',
   root: 'canalv2', // the folder under workflows/ these rounds sit in; ROUNDS_ROOT or a call's `root` overrides it, '' means workflows/ itself

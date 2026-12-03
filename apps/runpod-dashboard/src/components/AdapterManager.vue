@@ -13,20 +13,36 @@
       <input ref="fileInput" type="file" accept=".json,application/json" class="d-none" data-testid="adapter-import-file" @change="onFile" />
     </div>
 
-    <div v-for="a in store.adapters" :key="a.id" class="d-flex align-items-center gap-2 py-2 border-bottom flex-wrap" data-testid="adapter-row" :data-id="a.id">
-      <div class="flex-grow-1 lh-sm" style="min-width: 12rem">
-        <span class="fw-semibold">{{ a.name }}</span> <code class="small text-body-secondary">{{ a.id }}</code>
+    <div v-for="a in store.adapters" :key="a.id" class="d-flex align-items-start gap-3 py-2 border-bottom flex-nowrap" data-testid="adapter-row" :data-id="a.id">
+      <div class="flex-grow-1 lh-sm" style="min-width: 0">
+        <div v-if="renaming === a.id" class="d-flex align-items-center gap-2 flex-wrap" data-testid="adapter-rename-row">
+          <BFormInput v-model="draft" size="sm" style="max-width: 26rem" maxlength="80" data-testid="adapter-rename-input" @keyup.enter="saveName(a)" @keyup.esc="renaming = ''" />
+          <BButton size="sm" variant="primary" :disabled="busy || !draft.trim()" data-testid="adapter-rename-save" @click="saveName(a)">{{ $t('adapters.renameSave') }}</BButton>
+          <BButton size="sm" variant="outline-light" data-testid="adapter-rename-cancel" @click="renaming = ''">{{ $t('adapters.renameCancel') }}</BButton>
+        </div>
+        <div v-else class="d-flex align-items-baseline gap-2" style="min-width: 0">
+          <span class="fw-semibold text-truncate" :title="a.name" data-testid="adapter-name">{{ a.name }}</span>
+          <code class="small text-body-secondary flex-shrink-0">{{ a.id }}</code>
+        </div>
+        <small v-if="a.layout" class="d-block text-body-secondary font-monospace text-truncate" :title="a.layout" data-testid="adapter-layout">{{ a.layout }}</small>
         <small class="d-block text-body-secondary font-monospace">{{ a.sha256.slice(0, 12) }}…</small>
         <small v-if="a.error" class="text-danger d-block">{{ a.error }}</small>
       </div>
-      <BBadge :variant="a.kind === 'round' ? 'primary' : 'success'" class="fw-normal" :title="$t(a.kind === 'round' ? 'adapters.kindRoundHint' : 'adapters.kindShotPackHint')" data-testid="adapter-kind" :data-kind="a.kind === 'round' ? 'round' : 'shot-pack'">{{ $t(a.kind === 'round' ? 'adapters.kindRound' : 'adapters.kindShotPack') }}</BBadge>
-      <BBadge v-if="a.builtin" :variant="a.modified ? 'warning' : 'secondary'" class="fw-normal" data-testid="adapter-builtin">{{ a.modified ? $t('studio.builtinModified') : $t('import.builtIn') }}</BBadge>
-      <BBadge v-else variant="info" class="fw-normal" data-testid="adapter-yours">{{ $t('import.yours') }}</BBadge>
-      <div class="d-flex gap-1">
-        <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.editHint')" data-testid="adapter-edit" @click="studio.openAdapter(a.id, {})"><i class="fa-solid fa-pen me-1"></i>{{ $t('adapters.edit') }}</BButton>
-        <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.duplicateHint')" data-testid="adapter-duplicate" @click="studio.openNew({ copyOf: a.id })"><i class="fa-regular fa-copy me-1"></i>{{ $t('adapters.duplicate') }}</BButton>
-        <BButton v-if="!a.builtin" size="sm" variant="outline-danger" class="text-nowrap" data-testid="adapter-delete" @click="del(a)"><i class="fa-solid fa-trash me-1"></i>{{ $t('adapters.delete') }}</BButton>
-        <BButton v-else-if="a.modified" size="sm" variant="outline-warning" class="text-nowrap" :title="$t('studio.resetHint')" data-testid="adapter-reset" @click="del(a)"><i class="fa-solid fa-rotate-left me-1"></i>{{ $t('studio.reset') }}</BButton>
+      <div class="d-flex align-items-start gap-2 flex-nowrap flex-shrink-0">
+        <div class="d-flex flex-column align-items-end gap-1" style="width: 7.5rem">
+          <BBadge :variant="a.kind === 'round' ? 'primary' : 'success'" class="fw-normal" :title="$t(a.kind === 'round' ? 'adapters.kindRoundHint' : 'adapters.kindShotPackHint')" data-testid="adapter-kind" :data-kind="a.kind === 'round' ? 'round' : 'shot-pack'">{{ $t(a.kind === 'round' ? 'adapters.kindRound' : 'adapters.kindShotPack') }}</BBadge>
+          <BBadge v-if="a.builtin" :variant="a.modified ? 'warning' : 'secondary'" class="fw-normal" data-testid="adapter-builtin">{{ a.modified ? $t('studio.builtinModified') : $t('import.builtIn') }}</BBadge>
+          <BBadge v-else variant="info" class="fw-normal" data-testid="adapter-yours">{{ $t('import.yours') }}</BBadge>
+        </div>
+        <div class="d-flex gap-1 flex-nowrap">
+          <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.renameHint')" data-testid="adapter-rename" @click="startRename(a)"><i class="fa-solid fa-i-cursor me-1"></i>{{ $t('adapters.rename') }}</BButton>
+          <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.editHint')" data-testid="adapter-edit" @click="studio.openAdapter(a.id, {})"><i class="fa-solid fa-pen me-1"></i>{{ $t('adapters.edit') }}</BButton>
+          <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.duplicateHint')" data-testid="adapter-duplicate" @click="studio.openNew({ copyOf: a.id })"><i class="fa-regular fa-copy me-1"></i>{{ $t('adapters.duplicate') }}</BButton>
+          <div style="width: 7.5rem">   <!-- one fixed slot for Delete or Reset, so the other buttons never move -->
+            <BButton v-if="!a.builtin" size="sm" variant="outline-danger" class="text-nowrap w-100" data-testid="adapter-delete" @click="del(a)"><i class="fa-solid fa-trash me-1"></i>{{ $t('adapters.delete') }}</BButton>
+            <BButton v-else-if="a.modified" size="sm" variant="outline-warning" class="text-nowrap w-100" :title="$t('studio.resetHint')" data-testid="adapter-reset" @click="del(a)"><i class="fa-solid fa-rotate-left me-1"></i>{{ $t('studio.reset') }}</BButton>
+          </div>
+        </div>
       </div>
     </div>
     <div v-if="!store.adapters.some((a) => !a.builtin)" class="small text-body-secondary mt-2" data-testid="adapters-none">{{ $t('adapters.none') }}</div>
@@ -52,6 +68,12 @@ const studio = useStudioStore()
 const toast = useToastStore()
 const error = ref(null)
 const busy = ref(false), fileInput = ref(null)
+const renaming = ref(''), draft = ref('')   // the adapter whose name is being edited in its row, and the text
+function startRename(a) { renaming.value = a.id; draft.value = a.name }
+async function saveName(a) {
+  busy.value = true; error.value = null
+  try { await importsAPI.rename(a.id, { name: draft.value.trim() }); renaming.value = ''; toast.success(t('adapters.renamed', { id: a.id })); await store.loadAdapters() } catch (e) { error.value = errorText(e) } finally { busy.value = false }
+}
 /** Export Adapters: your adapters and the built-ins you changed, with their prompts, as one file to give someone (Binc). */
 async function doExport() {
   busy.value = true; error.value = null

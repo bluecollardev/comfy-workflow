@@ -32,7 +32,8 @@ const isGraph = (name) => /\.json$/i.test(name) && !/-inputs-manifest\.json$/i.t
 
 export default {
   id: 'brynley-rounds-layout',
-  name: "Brynley's rounds on a volume (<round>/<shot>/<shot>__<variant>__<round>.json), described in place",
+  name: "Brynley's rounds: on the volume",
+  layout: "workflows/<round>/<shot>/<shot>__<variant>__<round>.json",   // shown under the name in Default Configuration
   version: 1,
   kind: 'round',   // a round of per-shot graphs, read from a listing
 

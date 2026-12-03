@@ -70,7 +70,8 @@ async function findRounds(ctx) {
 
 export default {
   id: 'brynley-rounds',
-  name: "Brynley's rounds (<round>/<shot>/<shot>__<variant>__<round>.json)",
+  name: "Brynley's rounds: import a folder",
+  layout: "<round>/<shot>/<shot>__<variant>__<round>.json",   // shown under the name in Default Configuration
   version: 1,
   kind: 'round',   // a round of per-shot graphs
 
