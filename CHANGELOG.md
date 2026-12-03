@@ -3,6 +3,12 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.1 (2026-12-03)
+
+- **feat(auto-sync): every mapped folder rides with Push** (ADR-074, amended). Plates, the project tree and custom folders (not ComfyUI-Shared, which keeps its own watcher) are watched; one additive folder push runs when the watcher starts (catch-up, so files already missing are sent without a change) and again after 60 s of quiet. The 1.9.0 `plates` flag is now `folders` (stored value kept). A custom folder is pushed when named in a push.
+- **fix(sync-rules): Configure Sync's Push copy names every mapped folder**; **Mapped Folders Too** is always shown, greyed until Push is on.
+- **Heads-up:** the catch-up sends everything the volume lacks, including a large project tree. Turn Mapped Folders Too off to keep it out.
+
 ## v1.9.0 (2026-12-03)
 
 - **feat(auto-sync): plates ride with Push** (ADR-074). A per-pod and per-volume `plates` setting (default on) watches the mapped plates folder and, after 60 s of quiet, runs an additive, plates-only push of what the volume lacks (no pod needed, never deletes). Off with `plates: false`, Push off, a pause, or an unmapped plates folder. Amends ADR-046. A **Plates too** switch sits under Push in each volume's Sync rules and in This PC's rows (on by default).
