@@ -29,7 +29,7 @@
         <small v-if="a.error" class="text-danger d-block">{{ a.error }}</small>
       </div>
       <div class="d-flex align-items-start gap-2 flex-nowrap flex-shrink-0">
-        <div class="d-flex flex-column align-items-end gap-1" style="width: 7.5rem">
+        <div class="d-flex flex-column align-items-end gap-1" style="width: 9.5rem">
           <BBadge :variant="a.kind === 'round' ? 'primary' : 'success'" class="fw-normal" :title="$t(a.kind === 'round' ? 'adapters.kindRoundHint' : 'adapters.kindShotPackHint')" data-testid="adapter-kind" :data-kind="a.kind === 'round' ? 'round' : 'shot-pack'">{{ $t(a.kind === 'round' ? 'adapters.kindRound' : 'adapters.kindShotPack') }}</BBadge>
           <BBadge v-if="a.builtin" :variant="a.modified ? 'warning' : 'secondary'" class="fw-normal" data-testid="adapter-builtin">{{ a.modified ? $t('studio.builtinModified') : $t('import.builtIn') }}</BBadge>
           <BBadge v-else variant="info" class="fw-normal" data-testid="adapter-yours">{{ $t('import.yours') }}</BBadge>
@@ -38,7 +38,7 @@
           <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.renameHint')" data-testid="adapter-rename" @click="startRename(a)"><i class="fa-solid fa-i-cursor me-1"></i>{{ $t('adapters.rename') }}</BButton>
           <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.editHint')" data-testid="adapter-edit" @click="studio.openAdapter(a.id, {})"><i class="fa-solid fa-pen me-1"></i>{{ $t('adapters.edit') }}</BButton>
           <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('adapters.duplicateHint')" data-testid="adapter-duplicate" @click="studio.openNew({ copyOf: a.id })"><i class="fa-regular fa-copy me-1"></i>{{ $t('adapters.duplicate') }}</BButton>
-          <div style="width: 7.5rem">   <!-- one fixed slot for Delete or Reset, so the other buttons never move -->
+          <div style="width: 11rem">   <!-- one fixed slot for Delete or Reset, so the other buttons never move -->
             <BButton v-if="!a.builtin" size="sm" variant="outline-danger" class="text-nowrap w-100" data-testid="adapter-delete" @click="del(a)"><i class="fa-solid fa-trash me-1"></i>{{ $t('adapters.delete') }}</BButton>
             <BButton v-else-if="a.modified" size="sm" variant="outline-warning" class="text-nowrap w-100" :title="$t('studio.resetHint')" data-testid="adapter-reset" @click="del(a)"><i class="fa-solid fa-rotate-left me-1"></i>{{ $t('studio.reset') }}</BButton>
           </div>
