@@ -99,7 +99,12 @@ test('This PC row: each volume ticks which events come down; On Change pushes up
   await expect(s1.getByTestId('volume-autosync-error')).toContainText('needs the name')
   await s1.getByTestId('volume-autosync-approved-by').fill('Lucas'); await page.getByTestId('volumes-save').click()
   await expect(page.getByTestId('volumes-saved')).toBeVisible()
-  expect(api.state.autosync.volumeCalls.at(-1)).toMatchObject({ volume_id: 'vol1', enabled: true, pull: false, push: true, approved_by: 'Lucas' })
+  expect(api.state.autosync.volumeCalls.at(-1)).toMatchObject({ volume_id: 'vol1', enabled: true, pull: false, push: true, plates: true, approved_by: 'Lucas' })
+  // Plates ride with Push (ADR-074): a switch under Push, on by default, saved as plates: false when turned off
+  await expect(s1.getByTestId('volume-autosync-plates')).toBeChecked()
+  await s1.getByTestId('volume-autosync-plates').uncheck(); await page.getByTestId('volumes-save').click()
+  await expect(page.getByTestId('volumes-saved')).toBeVisible()
+  expect(api.state.autosync.volumeCalls.at(-1)).toMatchObject({ volume_id: 'vol1', push: true, plates: false })
 })
 
 test('a storage row has the same icon-only buttons as a volume row: Explore, Sync, Erase (Not built yet) and Delete (unlinks after a confirm; disabled for the default)', async ({ page, api }) => {

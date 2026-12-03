@@ -120,8 +120,8 @@ function write(key: string, before: Settings, input: Partial<Settings>, now: () 
   const next = save(key, before, input)
   if (next.enabled && input.approved_by && typeof input.approved_by === 'string' && input.approved_by.trim()) next.approved_at = stamp
   const file = all(); file[key] = norm(next); writeJson(autosyncFile(), file)
-  const changed = before.enabled !== next.enabled || (next.enabled && (before.pull !== next.pull || before.push !== next.push))
-  if (changed) history.record({ kind: 'change', area, action: next.enabled ? 'auto sync on' : 'auto sync off', what, detail: next.enabled ? `pull ${next.pull ? 'on' : 'off'}, push ${next.push ? 'on' : 'off'}` : undefined, ...(next.enabled ? { approved_by: next.approved_by } : {}) }, now)
+  const changed = before.enabled !== next.enabled || (next.enabled && (before.pull !== next.pull || before.push !== next.push || before.plates !== next.plates))
+  if (changed) history.record({ kind: 'change', area, action: next.enabled ? 'auto sync on' : 'auto sync off', what, detail: next.enabled ? `pull ${next.pull ? 'on' : 'off'}, push ${next.push ? 'on' : 'off'}${next.push ? `, plates ${next.plates ? 'on' : 'off'}` : ''}` : undefined, ...(next.enabled ? { approved_by: next.approved_by } : {}) }, now)
   return norm(next)
 }
 /** Remove a volume's settings. */
