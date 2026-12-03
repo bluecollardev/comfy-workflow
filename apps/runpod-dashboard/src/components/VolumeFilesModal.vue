@@ -1,5 +1,6 @@
 <template>
   <BModal :model-value="!!volume" :title="$t('volumes.browseTitle', { name: volume?.name || '' })" size="xl" scrollable lazy ok-only :ok-title="$t('panama.filesClose')" ok-variant="outline-light" data-testid="volume-files-modal" @update:model-value="(v) => !v && close()">
+    <template v-if="!levelMode">
     <BAlert v-if="error" :model-value="true" variant="danger" data-testid="volume-files-error">{{ error }}
       <BButton variant="link" size="sm" class="p-0 ms-2 align-baseline" data-testid="volume-files-retry" @click="list(base)">{{ $t('volumes.retryList') }}</BButton>
     </BAlert>
@@ -35,6 +36,37 @@
         </div>
       </div>
     </template>
+    </template>
+    <template v-else>   <!-- RunPod's S3 API: one folder at a time, instant, no rolled-up sizes -->
+      <nav class="d-flex align-items-center flex-wrap gap-1 mb-2 small" data-testid="volume-level-crumbs" aria-label="breadcrumb">
+        <template v-for="(c, i) in crumbs" :key="c.path">
+          <i v-if="i" class="fa-solid fa-chevron-right text-body-secondary" style="font-size: 0.65rem"></i>
+          <BButton v-if="i < crumbs.length - 1" size="sm" variant="link" class="p-0" data-testid="volume-level-crumb" :data-path="c.path" @click="goLevel(c.path)">{{ c.label }}</BButton>
+          <span v-else class="fw-semibold" data-testid="volume-level-current" :data-path="c.path">{{ c.label }}</span>
+        </template>
+      </nav>
+      <BAlert v-if="lvError" :model-value="true" variant="danger" data-testid="volume-level-error">{{ lvError }}
+        <BButton variant="link" size="sm" class="p-0 ms-2 align-baseline" data-testid="volume-level-retry" @click="goLevel(lvPath)">{{ $t('volumes.retryList') }}</BButton>
+      </BAlert>
+      <DownloadPanel v-if="dl" :key="dl.key" :items="dl.items" :label="dl.label" @close="dl = null" />
+      <BFormInput v-model="lvFilter" size="sm" class="mb-2" :placeholder="$t('volumes.bhFilter')" :aria-label="$t('volumes.bhFilter')" data-testid="volume-level-filter" />
+      <div v-if="lvLoading" class="small text-body-secondary" data-testid="volume-level-loading"><BSpinner small class="me-2" />{{ $t('volumes.levelLoading') }}</div>
+      <template v-else-if="!lvError">
+        <BAlert v-if="lv?.truncated" :model-value="true" variant="warning" class="small py-2" data-testid="volume-level-truncated">{{ $t('volumes.levelTruncated') }}</BAlert>
+        <div class="explorer rounded p-2" data-testid="volume-level-list">
+          <div v-for="r in lvRows" :key="r.path" class="d-flex align-items-center gap-2 small row-line" data-testid="volume-level-row" :data-kind="r.dir ? 'folder' : 'file'" :data-name="r.name">
+            <i class="fa-regular" :class="r.dir ? 'fa-folder text-warning' : 'fa-file text-body-secondary'"></i>
+            <BButton v-if="r.dir" variant="link" size="sm" class="p-0 font-monospace name text-start flex-grow-1" data-testid="volume-level-folder" @click="goLevel(r.path)">{{ r.name }}</BButton>
+            <span v-else class="font-monospace name flex-grow-1" :title="r.path">{{ r.name }}</span>
+            <span class="text-end text-body-secondary" style="width: 6rem">{{ r.dir ? '' : fmt(r.bytes) }}</span>
+            <span class="text-body-secondary" style="width: 8.5rem">{{ r.dir ? '' : (r.modified || '').replace('T', ' ').slice(0, 16) }}</span>
+            <span class="act"><BButton v-if="r.dir && savable(r.path)" size="sm" variant="link" class="p-0" :title="$t('volumes.saveShared')" :aria-label="$t('volumes.saveShared')" data-testid="volume-files-save" @click="save(r.path)"><i class="fa-solid fa-download"></i></BButton></span>
+          </div>
+          <div v-if="lv && !lv.folders.length && !lv.files.length" class="small text-body-secondary p-2" data-testid="volume-level-empty">{{ $t('volumes.bhEmpty') }}</div>
+          <div v-else-if="lv && !lvRows.length" class="small text-body-secondary p-2" data-testid="volume-level-nomatch">{{ $t('volumes.bhNoMatch') }}</div>
+        </div>
+      </template>
+    </template>
   </BModal>
 </template>
 
@@ -57,6 +89,21 @@ const ui = useUiStore()
 const addKeys = () => { ui.configFocus = 's3'; ui.configOpen = true }
 const emit = defineEmits(['close'])
 const job = ref(null), plan = ref(null), error = ref(''), working = ref(false)
+// One folder at a time (the S3 route): core volumes.level, `aws s3 ls` of that folder only. A volume with no S3 API still lists through a pod, as a tree with sizes (below).
+const levelMode = ref(false), lv = ref(null), lvLoading = ref(false), lvError = ref(''), lvPath = ref('/workspace'), lvFilter = ref('')
+let lvSeq = 0
+const crumbs = computed(() => { const parts = lvPath.value.split('/').filter(Boolean).slice(1); return [{ label: '/workspace', path: '/workspace' }, ...parts.map((p, i) => ({ label: p, path: `/workspace/${parts.slice(0, i + 1).join('/')}` }))] })
+const lvRows = computed(() => {
+  if (!lv.value) return []
+  const q = lvFilter.value.trim().toLowerCase()
+  const rows = [...lv.value.folders.map((f) => ({ dir: true, ...f })), ...lv.value.files.map((f) => ({ dir: false, path: `${lv.value.path}/${f.name}`, ...f }))]
+  return q ? rows.filter((r) => r.name.toLowerCase().includes(q)) : rows
+})
+async function goLevel(p) {
+  const mine = ++lvSeq
+  lvLoading.value = true; lvError.value = ''; lvFilter.value = ''
+  try { const r = await volumesAPI.level(props.volume.id, p); if (mine !== lvSeq) return; lv.value = r; lvPath.value = r.path } catch (e) { if (mine === lvSeq) lvError.value = errorText(e) } finally { if (mine === lvSeq) lvLoading.value = false }
+}
 const entries = ref(new Map())       // absolute path -> bytes, merged across the listings
 const edge = ref(new Set())          // folders whose insides were not listed (they sat at the edge of a listing)
 const collapsed = ref(new Set())
@@ -112,7 +159,7 @@ async function list(path) {
   try { job.value = await volumesAPI.browse(props.volume.id, path === '/workspace' ? '' : path); timer = setInterval(poll, 2000) } catch (e) { working.value = false; error.value = errorText(e) }
 }
 function close() { stop(); if (job.value && working.value) volumesAPI.cancel(job.value.id).catch(() => {}); emit('close') }
-watch(() => props.volume?.id, async (id) => { stop(); dl.value = null; job.value = null; plan.value = null; error.value = ''; entries.value = new Map(); edge.value = new Set(); collapsed.value = new Set(); seen.clear(); working.value = false; if (id) { try { plan.value = await volumesAPI.plan(id) } catch { /* the start says why */ } } }, { immediate: true })
+watch(() => props.volume?.id, async (id) => { stop(); dl.value = null; job.value = null; plan.value = null; error.value = ''; entries.value = new Map(); edge.value = new Set(); collapsed.value = new Set(); seen.clear(); working.value = false; levelMode.value = false; lv.value = null; lvError.value = ''; lvPath.value = '/workspace'; if (id) { try { plan.value = await volumesAPI.plan(id) } catch { /* the start says why */ } if (plan.value?.route === 's3') { levelMode.value = true; await goLevel('/workspace') } } }, { immediate: true })
 onBeforeUnmount(stop)
 </script>
 

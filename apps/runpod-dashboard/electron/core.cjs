@@ -123,6 +123,7 @@ const TABLE = {
     setOrder: (c, ids) => c.mounts.setVolumeOrder(ids),   // saves only this field
     plan: (c, id) => c.podpull.volumePlan(id),   // what a browse or erase on this volume would run on and cost
     browse: (c, id, path) => c.podpull.browseVolume(id, path ? { path } : {}),
+    level: (c, id, path) => c.volumeround.level(id, path || ''),   // one folder, one level, over the S3 API: instant, no sizes rolled up
     erase: (c, id, keys, o) => c.podpull.eraseVolume(id, keys || [], o || {}),
     clone: (c, id, o) => c.podpull.cloneVolume(id, o || {}),
     job: (c, id) => c.podpull.job(id),
