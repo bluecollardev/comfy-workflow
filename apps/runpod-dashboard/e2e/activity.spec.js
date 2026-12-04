@@ -40,7 +40,7 @@ test('Activity: pick pods, one stream with their lines and runs, filter by level
   await m.getByTestId('activity-level').selectOption('all')
   await m.getByTestId('activity-search').fill('memory')
   await expect(m.getByTestId('activity-line')).toHaveCount(2)
-  await expect(m.locator('mark')).toHaveText('memory')   // the match is marked
+  await expect(m.locator('mark')).toHaveText(['memory', 'memory'])   // the match is marked
   await m.getByTestId('activity-search-clear').click()
   await expect(m.getByTestId('activity-line')).toHaveCount(10)
   await page.getByRole('tab', { name: 'History', exact: true }).click()
@@ -104,4 +104,18 @@ test('Activity: a slow read shows a spinner, not an empty list', async ({ page, 
   await expect(m.getByTestId('activity-empty')).toHaveCount(0)
   await expect(m.getByTestId('activity-line')).toHaveCount(1)
   await expect(m.getByTestId('activity-loading')).toHaveCount(0)
+})
+
+test('Activity: on the History tab Watch Runs leads the first row and Refresh and Export sit on the right', async ({ page, api }) => {
+  api.state.merged = []
+  await page.goto('/')
+  await page.getByTestId('open-history').click()
+  await page.getByRole('tab', { name: 'History', exact: true }).click()
+  const h = page.getByTestId('activity-history')
+  const tb = await h.getByTestId('activity-toolbar').boundingBox(), w = await h.getByTestId('activity-watch-runs').boundingBox()
+  const r = await h.getByTestId('activity-refresh').boundingBox(), x = await h.getByTestId('activity-export').boundingBox()
+  expect(w.x - tb.x).toBeLessThan(40)   // Watch Runs at the left of the toolbar row
+  expect(w.y).toBeLessThan(tb.y + tb.height)   // on that row, not the next
+  expect(tb.x + tb.width - (x.x + x.width)).toBeLessThan(40)   // Export at the right end
+  expect(r.x).toBeGreaterThan(w.x + 200); expect(r.x + r.width).toBeLessThanOrEqual(x.x + 1)   // Refresh just before it
 })
