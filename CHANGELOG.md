@@ -3,7 +3,7 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## Unreleased (image)
+## v1.9.11 (2026-12-04)
 
 - **test: the flaky `rounds-root` Select All test is fixed at its cause.** The fixture planned no shots for rounds the test listed, so the modal un-ticked them a moment after Select All ("no shots"); a test that looked in time passed. A listed round now plans with its shots.
 - **feat(image): `comfy-image --name <tag>` names a build by a release version** (`image/<set>__<name>-<time>`; the packs still come from the set). ADR-078 amendment.
