@@ -9,6 +9,7 @@ import { core } from './bridge';
 const ipc = core && {
   env: ({ source = 'image', image = 'prebuilt' } = {}) => core.invoke('images', 'env', [{ source, image }]),
   dockerfile: (image) => core.invoke('images', 'dockerfile', [{ image }]),
+  latest: (fresh = false) => core.invoke('images', 'latest', [{ fresh }]),
 };
 
 const http = {
@@ -18,6 +19,7 @@ const http = {
   },
 };
 
+http.latest = async (fresh = false) => { const { data } = await axios.get(`${API_BASE}/images/latest`, { params: { fresh } }); return data };
 http.dockerfile = async (image) => { const { data } = await axios.get(`${API_BASE}/images/dockerfile`, { params: { image } }); return data };
 
 export const imagesAPI = ipc || http;

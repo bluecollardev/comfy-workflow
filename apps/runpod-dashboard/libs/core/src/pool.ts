@@ -59,6 +59,7 @@ function update(agentId: string, patch: Partial<PoolAgent>): PoolAgent {
 /** Ours when it has been pushed somewhere a pod can pull it, else the stock ComfyUI image: the Python booted
  *  RunPod's stock template, and an agent must be creatable on a PC that has not built and pushed an image yet. */
 export function imageChoice(cfg: mounts.MountsConfig): 'configured' | 'prebuilt' {
+  if (cfg.image === 'latest') return 'configured'   // ADR-077: create() looks the newest build up and fails loudly; never the stock image by accident
   try { pods.resolveImage('configured', cfg); return 'configured' } catch { return 'prebuilt' }
 }
 

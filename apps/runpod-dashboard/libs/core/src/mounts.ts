@@ -29,7 +29,8 @@ export const PULL_SHARED_DEFAULT = ['output'] as const
  *  COMFY_IMAGE overrides it, and an image saved in the Default Configuration wins over both. */
 /** Pinned by digest (ADR-020 amendment 2026-11-15): the contract-v26 tag is re-pushed on every rebuild, a digest is not. Bump it with a release when a new build is trusted. */
 export const DEFAULT_IMAGE_REF = 'ghcr.io/bluecollardev/comfy-app@sha256:c0b6ec76db493318d0b28b5e9905523abe0cfb2246baca92326044dc462d5969'
-export const DEFAULT_IMAGE = () => process.env.COMFY_IMAGE || DEFAULT_IMAGE_REF
+/** `latest` (ADR-077): the newest build of our image on the registry, found when a pod is created. COMFY_IMAGE still overrides it; a saved image wins over both. */
+export const DEFAULT_IMAGE = () => process.env.COMFY_IMAGE || 'latest'
 
 export interface Link { path: string; target: string; required: boolean; mode: string; what: string; folder: string }
 export interface CustomFolder { name: string; local: string; container: string; link: string; mode: string }

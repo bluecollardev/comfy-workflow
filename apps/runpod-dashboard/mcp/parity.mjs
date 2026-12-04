@@ -51,7 +51,7 @@ export const PARITY = {
   'imports.remove': 'adapter_manage', 'imports.exportAdapters': 'adapters_export', 'imports.importAdapters': 'adapters_import', 'imports.template': 'adapter_manage', 'imports.getPrompt': 'adapter_manage', 'imports.savePrompt': 'adapter_manage', 'imports.rename': 'adapter_manage', 'imports.history': 'adapter_manage', 'imports.duplicate': 'adapter_manage',
   'studio.step': "window: the Adapter Studio's chat loop; the MCP client is itself the model that writes the adapter (adapter_spec, package_tree, package_file, adapter_save, import_plan)",
   'studio.saveChecked': 'adapter_save', 'studio.document': 'adapter_document', 'studio.tree': 'package_tree', 'studio.file': 'package_file', 'studio.problems': 'adapter_problems', 'studio.context': 'package_summary',
-  'images.env': 'image_env', 'images.dockerfile': 'image_dockerfile',
+  'images.env': 'image_env', 'images.dockerfile': 'image_dockerfile', 'images.latest': 'image_latest',
   'mcp.endpoints': 'mcp_endpoints', 'mcp.targets': 'mcp_endpoints',
   'mcp.probe': 'window: probes the servers this app itself serves, from the Connect tab',
   'mcp.serve': "window: switches the app's own MCP hosting on and off, and a client connected to it already has it",

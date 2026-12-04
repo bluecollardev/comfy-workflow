@@ -25,7 +25,9 @@ function fakeFetch(answers: (query: string) => unknown) {
 describe('the image a pod boots', () => {
   it('must be pullable', () => {
     const cfg = mounts.defaults()
-    expect(pods.resolveImage('configured', cfg)).toBe('ghcr.io/bluecollardev/comfy-app@sha256:c0b6ec76db493318d0b28b5e9905523abe0cfb2246baca92326044dc462d5969')   // the default is already pullable
+    expect(cfg.image).toBe('latest')   // the default (ADR-077): resolved to the newest build when a pod is created (imagelatest.test.ts)
+    cfg.image = mounts.DEFAULT_IMAGE_REF
+    expect(pods.resolveImage('configured', cfg)).toBe(mounts.DEFAULT_IMAGE_REF)   // a pinned reference is already pullable
     cfg.image = 'comfy-app:contract-v26'   // a bare local name (what the default used to be) is refused
     expect(() => pods.resolveImage('configured', cfg)).toThrow(/local image name/)
     cfg.image = 'ghcr.io/example/comfy-app:v26'
@@ -100,7 +102,7 @@ describe('CUDA 13 (ADR-030)', () => {
 
 describe('the registry credential', () => {
   it('goes to RunPod with the mounts and without them: a private image needs it either way', () => {
-    const cfg = mounts.validate(mounts.normalize({ ...mounts.load(), registry_auth_id: 'auth123', apply_by_default: true }))
+    const cfg = mounts.validate(mounts.normalize({ ...mounts.load(), image: mounts.DEFAULT_IMAGE_REF, registry_auth_id: 'auth123', apply_by_default: true }))
     expect(pods.plan({ name: 't', apply_mounts: true }, cfg).input.containerRegistryAuthId).toBe('auth123')
     expect(pods.plan({ name: 't', apply_mounts: false }, cfg).input.containerRegistryAuthId).toBe('auth123')
     expect(pods.plan({ name: 't', apply_mounts: false }, mounts.validate(mounts.normalize({ ...cfg, registry_auth_id: '' }))).input.containerRegistryAuthId).toBeUndefined()

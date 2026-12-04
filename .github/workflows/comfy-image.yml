@@ -52,8 +52,9 @@ jobs:
         run: |
           V="${{ steps.v.outputs.variant }}"; C="${{ steps.v.outputs.cuda }}"
           REF="ghcr.io/bluecollardev/comfy-app:$V${C:+-cu$C}"
-          SHA="${GITHUB_SHA::7}"
-          docker tag "$REF" "$REF-$SHA" && docker push "$REF-$SHA"
+          # The naming standard (ADR-078): the channel tag <set> moves with every build (Latest follows it); the build tag <set>-<YYYYMMDD>-<short sha> never moves.
+          BUILD="$REF-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          docker tag "$REF" "$BUILD" && docker push "$BUILD"
           DIGEST="$(docker inspect --format '{{index .RepoDigests 0}}' "$REF")"
-          echo "pin this: $DIGEST   (also tagged $REF-$SHA)"
-          { echo "### Image built"; echo; echo "Pin it in Default Configuration (image):"; echo; echo '```'; echo "$DIGEST"; echo '```'; echo "Commit tag: \`$REF-$SHA\`"; } >> "$GITHUB_STEP_SUMMARY"
+          echo "pin this: $DIGEST   (also tagged $BUILD)"
+          { echo "### Image built"; echo; echo "Channel tag (moves): \`$REF\`"; echo "Build tag (never moves): \`$BUILD\`"; echo; echo "Pin it in Default Configuration (image):"; echo; echo '```'; echo "$DIGEST"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
