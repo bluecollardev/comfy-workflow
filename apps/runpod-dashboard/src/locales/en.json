@@ -1629,6 +1629,12 @@
   },
   "errorText": { "more": "Details", "title": "Error", "close": "Close", "copy": "Copy", "copied": "Copied" },
   "queue": {
+    "selectAll": "Select every task of this import that can be cancelled",
+    "selectTask": "Select this task",
+    "selectedCount": "{n} selected",
+    "selectClear": "Clear",
+    "cancelSelected": "Cancel Selected ({n})",
+    "confirmCancelSelected": "Cancel {n} selected tasks? {running} of them are running: those stop and their pods are deleted.",
     "convertRec709": "Converted to Rec.709",
     "tagOnly": "Tag only",
     "export": "Export",

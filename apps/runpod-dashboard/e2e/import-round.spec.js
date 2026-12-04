@@ -333,3 +333,23 @@ test('Import Round: step 3 opens with the Default Configuration cards already ch
   await expect(dlg.getByTestId('import-round-chosen-card')).toContainText('RTX 4090')
   await expect(dlg.getByTestId('import-round-chosen-card')).toContainText('RTX 4000 Ada')
 })
+
+test('Queue: Select All on an import picks every task that can be cancelled, and Cancel Selected cancels them after one confirmation', async ({ page, api }) => {
+  const one = []
+  await page.route('**/queue/tasks/*/cancel', async (r) => { one.push(r.request().url().split('/').slice(-2)[0]); await r.fulfill({ json: {} }) })
+  const task = (id, shot, state) => ({ id, import_id: 'a', round: 'round-a', shot, kind: 'run', state, depends_on: [], pod_id: null, pod_name: null })
+  api.state.queue = { active: 1, imports: [{ id: 'a', round: 'round-a', approved_by: 'L', created_at: '2026-11-09T01:00:00Z', state: 'active', spent_usd: 0, cap_enabled: true, cost_cap_usd: 10, max_pods: 2, counts: {} }],
+    tasks: [task('t1', 's1', 'waiting'), task('t2', 's2', 'waiting'), task('t3', 's3', 'running'), task('t4', 's4', 'done')] }
+  await page.goto('/'); await queueTab(page, 'imports')
+  const q = page.getByTestId('queue-modal')
+  await expect(q.getByTestId('queue-select')).toHaveCount(3)   // the finished task has no checkbox
+  await q.getByTestId('queue-select-all').check()
+  await expect(q.getByTestId('queue-select-count')).toContainText('3 selected')
+  await q.getByTestId('queue-cancel-selected').click()
+  expect(await answerConfirm(page, false)).toContain('3 selected tasks')   // no: nothing is cancelled
+  await page.waitForTimeout(300); expect(one).toHaveLength(0)
+  await q.getByTestId('queue-cancel-selected').click()
+  await answerConfirm(page, true)
+  await expect.poll(() => one.sort()).toEqual(['t1', 't2', 't3'])
+  await expect(q.getByTestId('queue-select-bar')).toHaveCount(0)
+})
