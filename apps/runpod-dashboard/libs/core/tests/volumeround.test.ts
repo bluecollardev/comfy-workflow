@@ -230,6 +230,19 @@ describe('the three guards', () => {
     // the core's own rule applied inside describeRound: cgi-042 and 04_GRAPH stay locked
     expect((await volumeround.describeRound(VOL, 'proxy_v005', opts())).locked).toEqual(['cgi-042', 'enhance-141'])
   })
+  it('a pool card with none in stock does not refuse the import: it is estimated at the dearest card with a price, and the run waits for a free card', async () => {
+    world({ cardPrice: async (g) => (g === 'dearest' ? 0.72 : null) })   // the pool card has no price (none in stock)
+    const p = await queue.planImport('proxy_v005', { source: 'volume', volume_id: VOL })
+    expect(p.blocked).toBeUndefined(); expect(p.price_per_hour).toBe(0.72); expect(p.est_total_usd).toBe(0.36)
+    expect(p.assumption).toMatch(/dearest card with a price.*waits for one to be free/)
+    await queue.importRound('proxy_v005', { source: 'volume', volume_id: VOL, approved_by: 'L' })   // queued, not refused
+    expect(queue.list().tasks.length).toBeGreaterThan(0)
+  })
+  it('with no price anywhere (RunPod unreachable) the import still says the cost cannot be estimated', async () => {
+    world({ cardPrice: async () => null })
+    const p = await queue.planImport('proxy_v005', { source: 'volume', volume_id: VOL })
+    expect(p.est_total_usd).toBeNull(); expect(p.blocked).toMatch(/has no price right now/)
+  })
   it('(c) the estimate is in the plan before start, and start refuses when it would pass the cap', async () => {
     world()
     const p = await queue.planImport('proxy_v005', { source: 'volume', volume_id: VOL, cost_cap_usd: 0.1 })

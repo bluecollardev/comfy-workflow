@@ -320,3 +320,16 @@ test('Queue: Export log saves a CSV of the tasks and opens the PDF page', async 
   const [pop] = await Promise.all([page.waitForEvent('popup'), q.getByTestId('queue-export-pdf').click()])
   await expect(pop.locator('table')).toContainText('cgi-042')
 })
+
+test('Import Round: step 3 opens with the Default Configuration cards already chosen (and Choose Card can change them)', async ({ page, api }) => {
+  api.state.mounts.config.default_gpu = 'rtx4090'; api.state.mounts.config.default_cards = ['rtx4090', 'rtx4000ada']; api.state.mounts.stored = true
+  await page.goto('/')
+  await page.getByTestId('open-import-round').click()
+  const dlg = page.getByTestId('import-round-modal')
+  await dlg.getByTestId('import-round-option').first().locator('input').check()
+  await dlg.getByTestId('import-round-next').click()
+  await dlg.getByTestId('import-round-next').click()
+  await dlg.getByTestId('import-round-run').check()
+  await expect(dlg.getByTestId('import-round-chosen-card')).toContainText('RTX 4090')
+  await expect(dlg.getByTestId('import-round-chosen-card')).toContainText('RTX 4000 Ada')
+})

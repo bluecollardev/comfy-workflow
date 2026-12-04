@@ -152,6 +152,7 @@ const realDeps: Deps = {
   cardPrice: async (gpu) => {
     const menu = (await pods.gpuMenu()).gpus
     // auto = the cheapest card in stock among the cards auto may pick: price it at that card
+    if (gpu === 'dearest') { const ps = menu.filter((g) => g.value !== 'auto' && g.in_stock && g.price != null).map((g) => g.price as number); return ps.length ? Math.max(...ps) : null }
     if (gpu === 'auto') { const ps = menu.filter((g) => g.value !== 'auto' && (g as { auto?: boolean }).auto && g.in_stock && g.price != null).map((g) => g.price as number); return ps.length ? Math.min(...ps) : null }
     return menu.find((g) => g.value === gpu)?.price ?? null
   },
@@ -331,7 +332,10 @@ export async function planVolumeImport(round: string, o: ImportOpts = {}): Promi
   const graphs = Object.values(graphsBy).reduce((a, b) => a + b, 0)
   const med = deps.runSeconds()
   const secs = med.seconds ?? volumeround.DEFAULT_SECONDS_PER_GRAPH
-  const poolPrice = await deps.cardPrice(poolGpu()).catch(() => null)
+  let poolPrice = await deps.cardPrice(poolGpu()).catch(() => null)
+  // A card with none in stock has no price, which used to refuse the import. The run waits for a free card anyway (begin: asks again every minute), so the estimate (and the cap) use the dearest card that does have a price: never under what the pod will cost.
+  let priceGuess = false
+  if (poolPrice == null) { const d = await deps.cardPrice('dearest').catch(() => null); if (d != null) { poolPrice = d; priceGuess = true } }
   const prices = await cardPrices(shots, o)
   const est = poolPrice == null && shots.some((s) => prices[s] == null) ? null : Math.round(shots.reduce((a, s) => a + graphsBy[s] * (secs / 3600) * ((prices[s] ?? poolPrice) as number), 0) * 100) / 100
   const capOn = cfg.import_cap_enabled
@@ -340,7 +344,7 @@ export async function planVolumeImport(round: string, o: ImportOpts = {}): Promi
   const remaining = deps.remainingUsd()
   const limit = [cap, remaining].filter((x): x is number => x != null).reduce<number | null>((a, x) => (a == null ? x : Math.min(a, x)), null)
   const over = limit != null && est != null && est > limit
-  const assumption = `${graphs} graph(s) x ${secs} s each (${med.seconds != null ? `the median of ${med.samples} run(s) in the History` : `no run in the History: the default ${volumeround.DEFAULT_SECONDS_PER_GRAPH} s`}) x the pod's hourly price (${poolPrice != null ? `$${poolPrice}/h for the pool card ${poolGpu()}` : 'the pool card has no price'}; a card chosen for a shot is priced at its own).${severalCards(o) ? ` ${MOST_EXPENSIVE}` : ''}`
+  const assumption = `${graphs} graph(s) x ${secs} s each (${med.seconds != null ? `the median of ${med.samples} run(s) in the History` : `no run in the History: the default ${volumeround.DEFAULT_SECONDS_PER_GRAPH} s`}) x the pod's hourly price (${poolPrice != null ? (priceGuess ? `$${poolPrice}/h, the dearest card with a price, because the pool card ${poolGpu()} has none in stock right now: the run waits for one to be free` : `$${poolPrice}/h for the pool card ${poolGpu()}`) : 'the pool card has no price'}; a card chosen for a shot is priced at its own).${severalCards(o) ? ` ${MOST_EXPENSIVE}` : ''}`
   const blocked = refused.length ? `${refused.join(', ')} ${refused.length === 1 ? 'is' : 'are'} locked (client-approved, or under 04_GRAPH): listed for reference, never run (Binc's rules).` : over ? `The estimate $${est} passes the ${cap != null && est! > cap ? `cap $${cap}` : `USD ${remaining} left of the agent spend cap`}: raise the cap on purpose, or choose fewer shots.` : est == null ? `The pool card (${poolGpu()}) has no price right now: it is not in stock at the volume's datacenter, or RunPod could not be reached. Choose a card for each shot, or change the default card in Default Configuration.` : undefined
   return { round, shots, price_per_hour: poolPrice, pull_hours: 0, est_total_usd: est, max_pods: max, cost_cap_usd: cap, cap_enabled: capOn, over_cap: over,
     source: 'volume', volume_id: volumeId, graphs, graphs_by_shot: graphsBy, seconds_per_graph: secs, samples: med.samples, locked: info.locked, refused, remaining_usd: remaining, assumption, ...(blocked ? { blocked } : {}) }
@@ -427,7 +431,7 @@ export async function importRounds(items: RoundItem[], o: Omit<ImportOpts, 'shot
 // ----- the scheduler -----
 /** Waiting for a card to be free again: ask again every minute, for half an hour. */
 export const CARD_RETRY_MS = 60_000
-export const MAX_CARD_WAITS = 30
+export const MAX_CARD_WAITS = 720   // one try a minute: 12 hours (the same give-up as Retry Later)
 /** A run that never started because its pull did not finish says so, and why. */
 const NOT_STARTED = 'Not started: its pull did not finish'
 const ev = (t: Task, text: string) => { (t.events ||= []).push({ at: deps.now().toISOString(), text }); if (t.events.length > 60) t.events.splice(0, t.events.length - 60) }
