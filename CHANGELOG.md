@@ -3,7 +3,7 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## v1.9.8 (unreleased)
+## v1.9.8 (2026-12-04)
 
 - **fix(run-watch): it does not ask RunPod while RunPod is limiting requests**, and says so once instead of a note a minute.
 - **fix(pods): a pod the queue made on another machine shows in its round.** The round map lives on the machine that made the pod, so Binc's `queue-<round>-<n>` pods sat under No round here; the round is now read from the name (shown only, nothing written, a round chosen here wins).
