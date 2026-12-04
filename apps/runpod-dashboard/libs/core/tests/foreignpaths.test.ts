@@ -27,3 +27,17 @@ describe('foreignpaths: a model path saved on another machine becomes the pod\'s
     expect(fp.rewriteForeignModelPaths({} as Record<string, unknown>)).toEqual([])
   })
 })
+
+describe('missingOnVolume', () => {
+  const rw = { node: '31', class_type: 'BincDepthAnythingV2', input: 'model', from: '/Volumes/M2Hub/x/ComfyUI/models/depth_anything/Depth-Anything-V2-Large-hf', to: '/workspace/comfy-shared/models/depth_anything/Depth-Anything-V2-Large-hf' }
+  const lv = (folders: string[], files: string[] = [], truncated = false) => async () => ({ folders: folders.map((name) => ({ name })), files: files.map((name) => ({ name })), truncated })
+  it('reports a model that is definitely absent, not one present, not one it cannot tell', async () => {
+    const m = await import('../src/foreignpaths.js')
+    expect((await m.missingOnVolume('vol1', [rw], lv(['Other']))).length).toBe(1)
+    expect((await m.missingOnVolume('vol1', [rw], lv(['Depth-Anything-V2-Large-hf']))).length).toBe(0)
+    expect((await m.missingOnVolume('vol1', [rw], lv([], [], true))).length).toBe(0)   // too big to list: no claim
+    expect((await m.missingOnVolume('vol1', [rw], async () => { throw new Error('no S3') })).length).toBe(0)   // cannot read: no claim
+    expect((await m.missingOnVolume('', [rw], lv([]))).length).toBe(0)   // volume unknown
+    expect(m.missingText([rw])).toMatch(/is not on the pod's volume: depth_anything\/Depth-Anything-V2-Large-hf/)
+  })
+})

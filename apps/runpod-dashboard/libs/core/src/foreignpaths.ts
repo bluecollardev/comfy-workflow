@@ -43,3 +43,22 @@ export function rewriteForeignModelPaths(api: Record<string, unknown>): Rewrite[
 
 /** One plain line per rewrite for the run's log. */
 export const describe = (r: Rewrite): string => `${r.class_type || 'node'} #${r.node} ${r.input}: ${r.from} -> ${r.to} (the model must be on the volume under models/${r.to.slice(POD_MODELS.length + 1).split('/')[0]}/)`
+
+export interface LevelFn { (volumeId: string, path: string): Promise<{ folders: { name: string }[]; files: { name: string }[]; truncated?: boolean }> }
+/** Which rewritten models are NOT on the volume. Each target is looked for under comfy-shared/models/<folder>/ (one level: the first name of the rest, a file or a folder). A volume that cannot be read, or a folder too big to list, says nothing about it: only a definite absence is reported. */
+export async function missingOnVolume(volumeId: string, rewrites: Rewrite[], level?: LevelFn): Promise<Rewrite[]> {
+  if (!volumeId || !rewrites.length) return []
+  const lv = level ?? (await import('./volumeround.js')).level
+  const missing: Rewrite[] = []
+  for (const r of rewrites) {
+    const rel = r.to.slice(POD_MODELS.length + 1).split('/'), folder = rel[0], first = rel[1]
+    if (!folder || !first) continue
+    try {
+      const l = await lv(volumeId, `comfy-shared/models/${folder}`)
+      if (l.truncated) continue
+      if (![...l.folders, ...l.files].some((x) => x.name === first)) missing.push(r)
+    } catch { /* cannot tell: not reported */ }
+  }
+  return missing
+}
+export const missingText = (m: Rewrite[]): string => `The model${m.length === 1 ? '' : 's'} this graph names ${m.length === 1 ? 'is' : 'are'} not on the pod's volume: ${m.map((r) => `${r.to.slice(POD_MODELS.length + 1)} (${r.class_type || 'node'} #${r.node}, saved as ${r.from})`).join('; ')}. Put ${m.length === 1 ? 'it' : 'them'} under comfy-shared/models/ on the volume (Models, or a sync), then run again.`
