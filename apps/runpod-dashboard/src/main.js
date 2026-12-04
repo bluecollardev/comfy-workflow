@@ -14,6 +14,7 @@ import {
   BContainer,
   BDropdown,
   BDropdownItem,
+  BDropdownDivider,
   BForm,
   BFormCheckbox,
   BFormCheckboxGroup,
@@ -61,6 +62,7 @@ app.component('BCollapse', BCollapse)
 app.component('BContainer', BContainer)
 app.component('BDropdown', BDropdown)
 app.component('BDropdownItem', BDropdownItem)
+app.component('BDropdownDivider', BDropdownDivider)
 app.component('BForm', BForm)
 app.component('BFormCheckbox', BFormCheckbox)
 app.component('BFormCheckboxGroup', BFormCheckboxGroup)
