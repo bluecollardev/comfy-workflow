@@ -24,3 +24,7 @@ Lucas, looking at a pod's Workflows panel: the nine `binc-stereo-*` / `cgi-042-*
 - A pack is trusted as the round ships it (its code runs on the pod): it comes from BH's bucket through the same pull as the graphs.
 - Pip installs at start add time to a pod's first start when a round brings new packs.
 - Not done: calling the script from the queue for a reused running pod (it would need a restart, which interrupts a running graph).
+
+## Amendment 2026-12-04: packs placed on the volume are linked too
+
+Lucas asked how node packs picked from a folder reach a pod. An import writes them to the mapped ComfyUI-Shared under `node-packs/<project>/<pack>/`, and a push or a sync can put them at `/workspace/comfy-shared/node-packs/<project>/<pack>/`, but nothing linked that folder into `custom_nodes`; only a round's own `<shot>/nodes/` packs were. `round-nodes.sh` now also walks `NODE_PACKS_ROOT` (default `/workspace/comfy-shared/node-packs`): a `<project>/<pack>/` folder that has an `__init__.py` goes through the same rules (same bytes as one the image has: skipped; else linked, with a hash suffix when the name is taken; its requirements installed). A folder without `__init__.py` is ignored. **Needs a new image.** Auto Sync still does not push `node-packs` (it is not among the mapped ComfyUI-Shared folders), so a pack gets onto the volume by a sync run or an import's sync.

@@ -463,6 +463,7 @@
     "syncSharedPodHint": "For this pod only. The Default Configuration's choice is overridden here.",
     "syncShared_input": "Input",
     "syncShared_models": "Models",
+    "syncShared_node-packs": "Node Packs",
     "syncShared_output": "Output",
     "syncShared_workflows": "Workflows",
     "sharedPush": "Push",

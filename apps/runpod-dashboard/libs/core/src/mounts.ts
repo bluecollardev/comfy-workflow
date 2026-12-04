@@ -22,8 +22,8 @@ import * as settings from './settings.js'
 import { folderShapes, shape } from './shape.js'
 
 /** The ComfyUI-Shared subfolders a push can carry, in the order the panel shows them; and what carries by default: not `output`, which pods write and a push of it only sends the PC's own old renders up. */
-export const SYNC_SHARED = ['input', 'models', 'output', 'workflows'] as const
-export const SYNC_SHARED_DEFAULT = ['input', 'models', 'workflows'] as const
+export const SYNC_SHARED = ['input', 'models', 'node-packs', 'output', 'workflows'] as const
+export const SYNC_SHARED_DEFAULT = ['input', 'models', 'node-packs', 'workflows'] as const
 export const PULL_SHARED_DEFAULT = ['output'] as const
 /** The pod image selected by default (ADR-020, ADR-024): ours, on GitHub's registry, built by Actions. A pod cannot pull a bare local name, so the default is the registry reference;
  *  COMFY_IMAGE overrides it, and an image saved in the Default Configuration wins over both. */

@@ -195,9 +195,9 @@ describe('mcp_http: the MCP servers the app serves over HTTP', () => {
     expect(() => m.put(with_('pod-manager', 9000))).not.toThrow()
   })
 
-  it('sync_shared: the ComfyUI-Shared folders a push carries; default input, models, workflows; unknown names and an old file without it are handled', () => {
-    expect(m.defaults().sync_shared).toEqual(['input', 'models', 'workflows'])
-    expect(m.normalize({}).sync_shared).toEqual(['input', 'models', 'workflows'])             // a config saved before the field existed
+  it('sync_shared: the ComfyUI-Shared folders a push carries; default input, models, node-packs, workflows; unknown names and an old file without it are handled', () => {
+    expect(m.defaults().sync_shared).toEqual(['input', 'models', 'node-packs', 'workflows'])
+    expect(m.normalize({}).sync_shared).toEqual(['input', 'models', 'node-packs', 'workflows'])             // a config saved before the field existed
     expect(m.normalize({ sync_shared: ['workflows', 'output', 'nonsense', 'input'] }).sync_shared).toEqual(['input', 'output', 'workflows'])   // known names, in the panel's order
     expect(m.normalize({ sync_shared: [] }).sync_shared).toEqual([])                          // none is a choice: only what else is in the folder goes
     const cfg = m.defaults(); cfg.sync_shared = ['output']
