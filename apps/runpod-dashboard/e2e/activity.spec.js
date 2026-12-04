@@ -56,6 +56,22 @@ test('Activity: with no run on the picked pods it says no workflows have run, no
   await expect(m.getByTestId('activity-pod-note')).toHaveCount(0)
 })
 
+test('Activity: clearing the search brings every line back even while a read is out', async ({ page, api }) => {
+  api.state.mergedDelayMs = 800
+  api.state.merged = [line('pod-aaaaaaaa', 'ComfyUI-Dev', '2026-12-04T13:00:01Z', 'info', 'ComfyUI listening'), line('pod-aaaaaaaa', 'ComfyUI-Dev', '2026-12-04T13:00:02Z', 'error', 'CUDA out of memory')]
+  await page.goto('/')
+  await page.getByTestId('open-history').click()
+  const m = page.getByTestId('activity-modal')
+  await m.locator('[data-testid="activity-pod"][data-pod="pod-aaaaaaaa"] input').check()
+  await expect(m.getByTestId('activity-line')).toHaveCount(2)
+  await m.getByTestId('activity-search').fill('memory')
+  await expect(m.getByTestId('activity-line')).toHaveCount(1)
+  await m.getByTestId('activity-search').fill('mem')   // a read starts ...
+  await m.getByTestId('activity-search-clear').click()   // ... and the search is cleared while it is out
+  await expect(m.getByTestId('activity-line')).toHaveCount(2)
+  await expect(m.getByTestId('activity-search')).toHaveValue('')
+})
+
 test('Activity: Watch Runs switches the run watch on and off, and a pod that could not be read says why', async ({ page, api }) => {
   api.state.merged = []; api.state.mergedNotes = { 'pod-bbbbbbbb': 'no saved log for this pod' }
   await page.goto('/')
@@ -63,7 +79,7 @@ test('Activity: Watch Runs switches the run watch on and off, and a pod that cou
   const m = page.getByTestId('activity-modal')
   await m.getByTestId('activity-watch-runs').check()
   await expect.poll(() => api.state.runwatchCalls).toEqual(['start'])
-  await m.getByTestId('activity-keep-logs').selectOption({ label: 'every 10 min' })
+  await m.getByTestId('activity-keep-logs').selectOption({ label: 'Save logs every 10 min' })
   await expect.poll(() => api.state.runwatchKeep).toEqual([600])   // how often the pods' logs are kept is a setting
   await m.getByTestId('activity-watch-runs').uncheck()
   await expect.poll(() => api.state.runwatchCalls).toEqual(['start', 'stop'])

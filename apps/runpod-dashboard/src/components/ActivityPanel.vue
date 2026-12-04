@@ -40,7 +40,7 @@
             <input v-model="text" type="text" class="form-control" :placeholder="$t('activity.search')" :aria-label="$t('activity.search')" data-testid="activity-search" @keydown.esc="text = ''" />
             <button v-if="text" type="button" class="btn btn-outline-secondary" :title="$t('activity.searchClear')" :aria-label="$t('activity.searchClear')" data-testid="activity-search-clear" @click="text = ''"><i class="fa-solid fa-xmark"></i></button>
           </div>
-          <label class="d-inline-flex align-items-center gap-1 text-body-secondary mb-0 small" :title="$t('activity.keepLogsTitle')">{{ $t('activity.keepLogs') }}
+          <label class="d-inline-flex align-items-center gap-1 text-body-secondary mb-0 small" :title="$t('activity.keepLogsTitle')">
             <BFormSelect :model-value="watch.log_every_s ?? 180" size="sm" class="w-auto" data-testid="activity-keep-logs" :options="keepOptions" @update:model-value="setKeep" />
           </label>
           <BButton v-if="mode === 'history'" size="sm" variant="outline-light" data-testid="activity-refresh" @click="load"><i class="fa-solid fa-rotate me-1"></i>{{ $t('activity.refresh') }}</BButton>
@@ -115,7 +115,16 @@ const spend = ref(null)
 const money = (n) => `$${Number(n || 0).toFixed(2)}`
 const costOf = (id) => Math.round((spend.value?.sessions || []).filter((x) => x.pod_id === id).reduce((a, x) => a + x.cost, 0) * 100) / 100
 const todayCost = computed(() => (spend.value?.by_day || []).find((d) => d.day === new Date().toISOString().slice(0, 10))?.cost || 0)
-const entries = ref([]), podNotes = ref([]), total = ref(0), truncated = ref(false), error = ref('')
+/** What is shown follows the search and the level AT ONCE, from the lines already read; the exact answer (all the pods' lines, not only the newest 1000) arrives behind it and replaces it. */
+const got = ref([]), gotKey = ref(''), base = ref(null)   // base: the last read with no filter
+const filterKey = () => `${level.value}|${text.value.trim().toLowerCase()}`
+const localFilter = (list) => {
+  const q = text.value.trim().toLowerCase()
+  return list.filter((e) => (level.value === 'errors' ? e.level === 'error' : level.value === 'warnings' ? e.level !== 'info' : true) && (!q || String(e.text).toLowerCase().includes(q) || String(e.pod_name).toLowerCase().includes(q)))
+}
+const entries = computed(() => (gotKey.value === `${level.value}|${text.value.trim().toLowerCase()}` ? got.value : base.value ? localFilter(base.value) : got.value))
+const podNotes = ref([]), total = ref(0)
+const truncated = ref(false), error = ref('')
 const scroller = ref(null)
 const watch = ref({ enabled: false, every_s: 60, totals: { succeeded: 0, failed: 0, running: 0 }, runs: [] })
 const allIds = computed(() => pods.pods.map((p) => p.id)), runningIds = computed(() => pods.pods.filter((p) => p.status === 'running').map((p) => p.id))
@@ -148,17 +157,18 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 function highlight(s) { const q = text.value.trim(); if (!q) return [{ t: s, hit: false }]; return s.split(new RegExp(`(${esc(q)})`, 'i')).filter((x) => x !== '').map((x) => ({ t: x, hit: x.toLowerCase() === q.toLowerCase() })) }
 const sinceIso = () => (since.value ? new Date(Date.now() - { '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3 }[since.value]).toISOString() : undefined)
 
-let busy = false
+let busy = false, again = false
 async function load() {
   const ids = [...selected.value].filter((id) => allIds.value.includes(id))
-  if (!ids.length) { entries.value = []; total.value = 0; podNotes.value = []; return }
-  if (busy) return
+  if (!ids.length) { got.value = []; base.value = null; gotKey.value = filterKey(); total.value = 0; podNotes.value = []; return }
+  if (busy) { again = true; return }   // a change (the search cleared, a filter) made while a read is out is read again when it ends, never dropped
   busy = true; loading.value = true
   try {
+    const key = filterKey()
     const r = await podlogsAPI.merged({ pod_ids: ids, level: level.value, text: text.value.trim() || undefined, mode: mode.value, ...(mode.value === 'history' ? { since: sinceIso() } : {}), lines: 1000 })
-    entries.value = r.entries || []; podNotes.value = r.pods || []; total.value = r.total ?? entries.value.length; truncated.value = !!r.truncated; error.value = ''
+    got.value = r.entries || []; gotKey.value = key; if (key === 'all|') base.value = got.value; podNotes.value = r.pods || []; total.value = r.total ?? got.value.length; truncated.value = !!r.truncated; error.value = ''
     if (mode.value === 'live' && follow.value) { await nextTick(); if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight }
-  } catch (e) { error.value = t('activity.readFailed', { why: errorText(e) }) } finally { busy = false; loading.value = false }
+  } catch (e) { error.value = t('activity.readFailed', { why: errorText(e) }) } finally { busy = false; loading.value = false; if (again) { again = false; void load() } }
 }
 async function loadWatch() { watch.value = await runwatchAPI.status(); try { spend.value = await historyAPI.spend() } catch { /* the lines still show */ } }
 const keepOptions = computed(() => [{ value: 60, text: t('activity.every', { n: 1 }) }, { value: 180, text: t('activity.every', { n: 3 }) }, { value: 600, text: t('activity.every', { n: 10 }) }, { value: 1800, text: t('activity.every', { n: 30 }) }, { value: 0, text: t('activity.never') }])
@@ -172,8 +182,9 @@ let timer = null, debounce = null
 // the next read is asked 4 s after the last one ENDED (a slow read never piles up behind itself)
 const tickLive = async () => { if (open.value && mode.value === 'live' && !paused.value) await load(); if (open.value) { loadWatch(); timer = setTimeout(tickLive, 4000) } }
 vwatch(open, (o) => { clearTimeout(timer); if (o) { reread(); loadWatch(); timer = setTimeout(tickLive, 0) } }, { immediate: true })
-vwatch([selected, mode, level, since], () => { if (open.value) load() })
-vwatch(text, () => { clearTimeout(debounce); debounce = setTimeout(() => { if (open.value) load() }, 300) })
+vwatch([selected, mode, since], () => { base.value = null; if (open.value) load() })
+vwatch(level, () => { if (open.value) load() })
+vwatch(text, (v) => { clearTimeout(debounce); debounce = setTimeout(() => { if (open.value) load() }, v ? 300 : 0) })   // clearing is read at once
 onBeforeUnmount(() => { clearTimeout(timer); clearTimeout(debounce) })
 </script>
 
