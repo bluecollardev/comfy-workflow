@@ -46,6 +46,16 @@ test('Activity: pick pods, one stream with their lines and runs, filter by level
   await expect(m.getByTestId('activity-pick')).toBeVisible()
 })
 
+test('Activity: with no run on the picked pods it says no workflows have run, not a note per pod', async ({ page, api }) => {
+  api.state.merged = [line('pod-aaaaaaaa', 'ComfyUI-Dev', '2026-12-04T13:00:01Z', 'info', 'ComfyUI listening')]; api.state.mergedNotes = { 'pod-aaaaaaaa': "ComfyUI's own log could not be read: Pod pod-aaaaaaaa is not running" }
+  await page.goto('/')
+  await page.getByTestId('open-history').click()
+  const m = page.getByTestId('activity-modal')
+  await m.locator('[data-testid="activity-pod"][data-pod="pod-aaaaaaaa"] input').check()
+  await expect(m.getByTestId('activity-no-runs')).toHaveText('No workflows have run on these pods.')
+  await expect(m.getByTestId('activity-pod-note')).toHaveCount(0)
+})
+
 test('Activity: Watch Runs switches the run watch on and off, and a pod that could not be read says why', async ({ page, api }) => {
   api.state.merged = []; api.state.mergedNotes = { 'pod-bbbbbbbb': 'no saved log for this pod' }
   await page.goto('/')

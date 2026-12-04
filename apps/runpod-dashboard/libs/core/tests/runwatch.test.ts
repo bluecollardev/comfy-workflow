@@ -10,6 +10,7 @@ describe('runwatch: the pods\' logs are kept while it is on (ADR-080)', () => {
   })
   afterEach(() => { runwatch.stop(); runwatch.setDeps(null); delete process.env.RUN_WATCH_FILE; delete process.env.HISTORY_FILE })
   it('saves each running pod\'s log on the schedule (default 3 minutes), not a stopped pod\'s, and not when set to 0', async () => {
+    expect(runwatch.status().enabled).toBe(true)   // on by default: a first run has no file
     runwatch.start({}); expect(runwatch.status().log_every_s).toBe(180)
     await runwatch.tick(); expect(saved).toEqual(['aaa1'])
     t += 60_000; await runwatch.tick(); expect(saved).toEqual(['aaa1'])      // too soon

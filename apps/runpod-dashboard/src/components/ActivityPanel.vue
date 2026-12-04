@@ -40,6 +40,9 @@
             <input v-model="text" type="text" class="form-control" :placeholder="$t('activity.search')" :aria-label="$t('activity.search')" data-testid="activity-search" @keydown.esc="text = ''" />
             <button v-if="text" type="button" class="btn btn-outline-secondary" :title="$t('activity.searchClear')" :aria-label="$t('activity.searchClear')" data-testid="activity-search-clear" @click="text = ''"><i class="fa-solid fa-xmark"></i></button>
           </div>
+          <label class="d-inline-flex align-items-center gap-1 text-body-secondary mb-0 small" :title="$t('activity.keepLogsTitle')">{{ $t('activity.keepLogs') }}
+            <BFormSelect :model-value="watch.log_every_s ?? 180" size="sm" class="w-auto" data-testid="activity-keep-logs" :options="keepOptions" @update:model-value="setKeep" />
+          </label>
           <BButton v-if="mode === 'history'" size="sm" variant="outline-light" data-testid="activity-refresh" @click="load"><i class="fa-solid fa-rotate me-1"></i>{{ $t('activity.refresh') }}</BButton>
           <BButton size="sm" variant="outline-light" class="ms-auto" :disabled="!entries.length" data-testid="activity-export" @click="exportText"><i class="fa-solid fa-file-export me-1"></i>{{ $t('activity.export') }}</BButton>
         </div>
@@ -48,9 +51,6 @@
             <BFormCheckbox v-model="follow" switch class="small mb-0" data-testid="activity-follow">{{ $t('activity.follow') }}</BFormCheckbox>
           </template>
           <BFormCheckbox :model-value="watch.enabled" switch class="mb-0" :title="$t('activity.watchRunsTitle')" data-testid="activity-watch-runs" @update:model-value="setWatch">{{ $t('activity.watchRuns') }}</BFormCheckbox>
-          <label class="d-inline-flex align-items-center gap-1 text-body-secondary mb-0" :title="$t('activity.keepLogsTitle')">{{ $t('activity.keepLogs') }}
-            <BFormSelect :model-value="watch.log_every_s ?? 180" size="sm" class="w-auto" data-testid="activity-keep-logs" :options="keepOptions" @update:model-value="setKeep" />
-          </label>
           <BButton v-if="mode === 'live'" size="sm" :variant="paused ? 'warning' : 'outline-light'" class="ms-auto" data-testid="activity-pause" @click="paused = !paused"><i class="fa-solid me-1" :class="paused ? 'fa-play' : 'fa-pause'"></i>{{ paused ? $t('activity.resume') : $t('activity.pause') }}</BButton>
         </div>
         <div data-testid="activity-totals" class="d-flex flex-wrap align-items-baseline gap-2 mb-2 small">
@@ -59,6 +59,7 @@
           <span class="text-body-secondary" data-testid="activity-count">· {{ $t('activity.count', { n: entries.length, total }) }}<template v-if="truncated"> · {{ $t('activity.truncated', { n: entries.length }) }}</template></span>
         </div>
         <div v-if="error" class="alert alert-danger small py-2" data-testid="activity-error">{{ error }}</div>
+        <div v-if="noRuns" class="small text-body-secondary mb-1" data-testid="activity-no-runs">{{ $t('activity.noRuns') }}</div>
         <div v-for="p in notedPods" :key="p.id" class="small text-body-secondary" :title="$t('activity.noteTitle')" data-testid="activity-pod-note"><span class="chip-dot me-1" :style="{ background: colorOf(p.id) }"></span>{{ p.name }}: {{ p.note }}</div>
         <details v-if="summary.length" class="mb-2 small" open data-testid="activity-summary">
           <summary class="fw-semibold">{{ $t('activity.summary', { errors: summaryTotals.error, warnings: summaryTotals.warning }) }}</summary>
@@ -118,7 +119,8 @@ const entries = ref([]), podNotes = ref([]), total = ref(0), truncated = ref(fal
 const scroller = ref(null)
 const watch = ref({ enabled: false, every_s: 60, totals: { succeeded: 0, failed: 0, running: 0 }, runs: [] })
 const allIds = computed(() => pods.pods.map((p) => p.id)), runningIds = computed(() => pods.pods.filter((p) => p.status === 'running').map((p) => p.id))
-const notedPods = computed(() => podNotes.value.filter((p) => p.note && selected.value.has(p.id)))
+const notedPods = computed(() => podNotes.value.filter((p) => p.note && selected.value.has(p.id) && !/is not running|could not be read/.test(p.note)))
+const noRuns = computed(() => selected.value.size > 0 && !loading.value && !entries.value.some((e) => e.source === 'event' && e.what === 'run') && !watch.value.runs.some((r) => selected.value.has(r.pod_id)))
 const PALETTE = ['#4dabf7', '#ffa94d', '#69db7c', '#f783ac', '#b197fc', '#ffd43b', '#3bc9db', '#ff8787']
 const colorOf = (id) => PALETTE[Math.max(0, allIds.value.indexOf(id)) % PALETTE.length]
 /** Warnings and errors grouped: the same message (numbers and ids ignored) on any number of pods is one row, most frequent first. A click searches for it. */

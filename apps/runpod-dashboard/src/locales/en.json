@@ -2229,7 +2229,8 @@
   "activity": {
     "title": "Activity",
     "today": "Today",
-    "keepLogs": "Keep pod logs",
+    "noRuns": "No workflows have run on these pods.",
+    "keepLogs": "Save Logs",
     "keepLogsTitle": "While the watch is on, save every running pod's log this often, so its errors are still in History after the pod is stopped or gone.",
     "every": "every {n} min",
     "never": "never",

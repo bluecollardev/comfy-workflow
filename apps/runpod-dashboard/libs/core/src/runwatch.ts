@@ -46,7 +46,7 @@ function load(): Saved {
   if (saved) return saved
   let raw: Partial<Saved> = {}
   try { if (existsSync(runWatchFile())) raw = JSON.parse(readFileSync(runWatchFile(), 'utf8')) } catch { /* a bad file starts clean */ }
-  saved = { enabled: !!raw.enabled, every_s: Math.max(MIN_EVERY_S, Number(raw.every_s) || DEFAULT_EVERY_S), log_every_s: raw.log_every_s === 0 ? 0 : Math.max(MIN_LOG_EVERY_S, Number(raw.log_every_s) || DEFAULT_LOG_EVERY_S), match: typeof raw.match === 'string' ? raw.match : '', seen: raw.seen && typeof raw.seen === 'object' ? raw.seen : {} }
+  saved = { enabled: raw.enabled === undefined ? true : !!raw.enabled, every_s: Math.max(MIN_EVERY_S, Number(raw.every_s) || DEFAULT_EVERY_S), log_every_s: raw.log_every_s === 0 ? 0 : Math.max(MIN_LOG_EVERY_S, Number(raw.log_every_s) || DEFAULT_LOG_EVERY_S), match: typeof raw.match === 'string' ? raw.match : '', seen: raw.seen && typeof raw.seen === 'object' ? raw.seen : {} }
   return saved
 }
 function save(): void {
@@ -115,7 +115,7 @@ export function start(o: { every_s?: number; log_every_s?: number; match?: strin
   s.enabled = true; save(); runTimer(); return status()
 }
 export function stop(): Status { const s = load(); s.enabled = false; save(); stopTimer(); return status() }
-/** At app start: carry on if it was left on. */
+/** At app start: the watch is on unless it was switched off (a first run has no file: on), so every run seen while the app runs is recorded. */
 export function resume(): void { if (load().enabled && !timer) runTimer() }
 export function status(): Status {
   const s = load(), runs = [...runMap.values()].sort((a, b) => String(b.started_at || b.first_seen).localeCompare(String(a.started_at || a.first_seen)))
