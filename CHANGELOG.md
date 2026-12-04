@@ -3,7 +3,7 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## v1.9.6 (unreleased)
+## v1.9.6 (2026-12-04)
 
 - **feat(pods): Select Stopped, a bulk delete for old runs.** A button beside Import Round(s) turns on a select mode: a checkbox left of the name on each stopped card, Select All Stopped, Clear, and Delete Selected (n). One confirmation names the pods and says which have no saved log (RunPod does not serve a stopped pod's log; the app still saves one just before each delete). Deletes run one after another; a failed one stays selected.
 
