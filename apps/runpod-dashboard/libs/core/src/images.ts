@@ -9,6 +9,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { CoreError, bad } from './errors.js'
 import { dockerfilePath } from './paths.js'
 import { PREBUILT_IMAGE } from './pods.js'
+import * as imagelatest from './imagelatest.js'
 
 export interface KV { key: string; value: string }
 export interface ImageEnv { source: string; image: string; env: KV[]; build_args: KV[]; skipped: number; build_source: string | null }
@@ -101,7 +102,7 @@ export function repoOf(image: string): string {
 }
 
 export async function envFromImage(image: string, inspect: Inspector = dockerInspect): Promise<ImageEnv> {
-  const ref = (image === 'prebuilt' ? PREBUILT_IMAGE : image).trim()
+  const ref = (image === 'prebuilt' ? PREBUILT_IMAGE : image === 'latest' ? (await imagelatest.latest()).ref : image).trim()
   if (!ref) throw bad('No image given')
   const config = await inspect(ref)
   const all = (config.Env || []).map((e) => { const i = e.indexOf('='); return i < 0 ? { key: e, value: '' } : { key: e.slice(0, i), value: e.slice(i + 1) } })
@@ -176,9 +177,10 @@ const fetchText: Fetcher = async (url) => { try { const r = await fetch(url, { s
 const DOCKERFILE_PATHS = ['Dockerfile', 'docker/Dockerfile', 'build/Dockerfile', 'Dockerfile.cuda']
 
 export async function dockerfile(params: { image?: string } = {}, registry: Registry = registryConfig, get: Fetcher = fetchText): Promise<DockerfileView> {
-  const image = (params.image || '').trim()
+  let image = (params.image || '').trim()
   const out: DockerfileView = { image, created: null, labels: {}, env: [], ports: [], entrypoint: [], cmd: [], workdir: '', built: null, source: null, source_path: null, source_kind: null, source_url: null, source_note: null, error: null }
   if (!image) { out.error = 'No image'; return out }
+  if (image === 'latest') { try { image = (await imagelatest.latest()).ref; out.image = image } catch (e) { out.error = (e as Error).message; return out } }   // ADR-077
   try {
     const d = await registry(image)
     const c = d.config || {}
@@ -207,3 +209,7 @@ export async function dockerfile(params: { image?: string } = {}, registry: Regi
   }
   return out
 }
+
+// ----- the newest build of our image (ADR-077) -----
+/** The newest build and the ones before it, for the Image menu; `fresh` skips the one-minute memo. */
+export async function latest(params: { fresh?: boolean } = {}): Promise<imagelatest.LatestImage> { return imagelatest.latest({ fresh: !!params.fresh }) }

@@ -1,0 +1,74 @@
+/**
+ * "Latest" for the pod image (ADR-077). The Default Configuration's image may be the word `latest`: at pod creation the app finds the newest
+ * build of our image on GitHub's registry and uses that tag. The builds are pushed by Actions (apps/comfy-app/build.sh --remote) under tags such as
+ * `nf-v019` and `contract-v27`, each also tagged `<tag>-<short sha>`; a `-cu13` tag is the Blackwell variant, which `gpus.imageFor` picks by card.
+ *
+ * The list comes from GitHub's packages API with a token that can read packages: GITHUB_TOKEN / GH_TOKEN, else the GitHub CLI's (`gh auth token`),
+ * else the GitHub account connected in the app. No token, no network or no such package is a clear error and the pod is not created: a pod never
+ * silently gets an older image than the one asked for.
+ */
+import { execFile } from 'node:child_process'
+import { CoreError } from './errors.js'
+import * as git from './git.js'
+import { DEFAULT_IMAGE_REF } from './mounts.js'
+
+export const LATEST = 'latest'
+export interface Candidate { tag: string; digest: string; pushed_at: string }
+export interface LatestImage { ref: string; tag: string; digest: string; pushed_at: string; candidates: Candidate[]; checked_at: string }
+export type Fetch = typeof fetch
+
+/** `ghcr.io/<owner>/<name>` of our image: the owner and package the default reference names. */
+export function packageOf(image = DEFAULT_IMAGE_REF): { host: string; owner: string; name: string } {
+  const [host, owner, name] = image.split('@')[0].replace(/:[^/:]+$/, '').split('/')
+  return { host, owner, name }
+}
+
+/** A build's own tag: not the `<tag>-<short sha>` twin, not the Blackwell `-cu13` variant. */
+export const isMainTag = (t: string) => !/-[0-9a-f]{7,}$/.test(t) && !t.endsWith('-cu13')
+
+interface Version { name: string; updated_at: string; metadata?: { container?: { tags?: string[] } } }
+
+/** The newest main-tag builds, newest first, from the packages API's version list. */
+export function candidatesOf(versions: Version[]): Candidate[] {
+  const out: Candidate[] = []
+  for (const v of [...versions].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))) {
+    for (const tag of v.metadata?.container?.tags ?? []) if (isMainTag(tag)) out.push({ tag, digest: v.name, pushed_at: v.updated_at })
+  }
+  return out
+}
+
+const run = (cmd: string, args: string[]) => new Promise<string>((resolve) => execFile(cmd, args, { timeout: 10_000 }, (err, stdout) => resolve(err ? '' : stdout.toString().trim())))
+export type TokenSource = () => Promise<string>
+export const defaultToken: TokenSource = async () => {
+  const env = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim()
+  if (env) return env
+  const gh = await run('gh', ['auth', 'token'])
+  if (gh) return gh
+  const account = git.accountForHost('github.com')
+  return account ? await git.accessToken(account).catch(() => '') : ''
+}
+
+let memo: { at: number; value: LatestImage } | null = null
+/** What `latest` resolved to the last time (create, or the window's refresh); null before the first. Sync users (the preview) read this. */
+export const lastKnown = (): LatestImage | null => memo?.value ?? null
+export const forget = () => { memo = null }
+
+export async function latest(o: { fetchFn?: Fetch; token?: TokenSource; now?: () => number; fresh?: boolean; image?: string } = {}): Promise<LatestImage> {
+  const now = o.now ?? Date.now
+  if (!o.fresh && memo && now() - memo.at < 60_000) return memo.value
+  const { host, owner, name } = packageOf(o.image)
+  const tok = await (o.token ?? defaultToken)()
+  if (!tok) throw new CoreError(401, 'Latest needs a GitHub token that can read packages: run `gh auth login` (scope read:packages), set GITHUB_TOKEN, or connect GitHub in the app. Or type an image reference instead of Latest.')
+  const r = await (o.fetchFn ?? fetch)(`https://api.github.com/users/${owner}/packages/container/${name}/versions?per_page=100`, {
+    headers: { Authorization: `Bearer ${tok}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }, signal: AbortSignal.timeout(20_000),
+  }).catch((e: Error) => { throw new CoreError(502, `Latest: GitHub could not be reached (${e.message}).`) })
+  if (r.status === 401 || r.status === 403) throw new CoreError(401, 'Latest: the GitHub token cannot read packages (needs the read:packages scope).')
+  if (r.status === 404) throw new CoreError(404, `Latest: no package ${host}/${owner}/${name} visible to this token.`)
+  if (!r.ok) throw new CoreError(502, `Latest: GitHub answered ${r.status}.`)
+  const candidates = candidatesOf((await r.json()) as Version[])
+  if (!candidates.length) throw new CoreError(404, `Latest: ${host}/${owner}/${name} has no tagged build.`)
+  const top = candidates[0]
+  const value: LatestImage = { ref: `${host}/${owner}/${name}:${top.tag}`, ...top, candidates: candidates.slice(0, 12), checked_at: new Date(now()).toISOString() }
+  memo = { at: now(), value }
+  return value
+}

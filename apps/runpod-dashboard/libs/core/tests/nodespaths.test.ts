@@ -46,7 +46,7 @@ describe('custom nodes from the volume (ADR-076)', () => {
   })
 
   it('appends the argument to COMFY_ARGS once, keeping the memory flags', () => {
-    const cfg = { ...mounts.defaults(), network_volume_id: 'vol1', data_center_id: 'EU-RO-1', dry_run: false, apply_by_default: true }
+    const cfg = { ...mounts.defaults(), image: mounts.DEFAULT_IMAGE_REF, network_volume_id: 'vol1', data_center_id: 'EU-RO-1', dry_run: false, apply_by_default: true }
     const a = pods.plan({ name: 'p', gpu: 'rtx4090' } as never, cfg, {}, nodes.ARG).input as { env?: Record<string, string> }
     expect(a.env?.COMFY_ARGS).toBe(`${mounts.DEFAULT_COMFY_ARGS} ${nodes.ARG}`)
     const b = pods.plan({ name: 'p', gpu: 'rtx4090' } as never, cfg, {}, '').input as { env?: Record<string, string> }

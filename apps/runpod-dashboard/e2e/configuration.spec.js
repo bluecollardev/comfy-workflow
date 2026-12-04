@@ -61,6 +61,25 @@ test.describe('configuration', () => {
     await expect(row.getByTestId('folder-local-custom-nodes')).not.toHaveClass(/is-invalid/)   // an absolute path is never red
   })
 
+  test('the image is a dropdown: Latest, the newest builds, and a clear x (ADR-077)', async ({ page }) => {
+    await page.goto('/')
+    const dialog = await openConfig(page)
+    const input = dialog.getByTestId('cfg-image')
+    await expect(dialog.getByTestId('cfg-image-clear')).toBeVisible()   // there is a value (the fixture's image)
+    await dialog.getByTestId('cfg-image-clear').click()
+    await expect(input).toHaveValue('')
+    await expect(dialog.getByTestId('cfg-image-clear')).toHaveCount(0)   // nothing to clear
+    await dialog.getByTestId('cfg-image-menu').locator('button').first().click()   // the caret
+    await expect(dialog.getByTestId('cfg-image-latest')).toContainText('ghcr.io/bluecollardev/comfy-app:nf-v019')
+    await expect(dialog.getByTestId('cfg-image-candidate')).toHaveCount(2)
+    await dialog.getByTestId('cfg-image-candidate').nth(1).click()
+    await expect(input).toHaveValue('ghcr.io/bluecollardev/comfy-app:contract-v27')
+    await dialog.getByTestId('cfg-image-menu').locator('button').first().click()
+    await dialog.getByTestId('cfg-image-latest').click()
+    await expect(input).toHaveValue('latest')
+    await expect(dialog.getByTestId('cfg-image-latest-note')).toContainText('nf-v019')
+  })
+
   test('the folder picker browses this PC and fills the row', async ({ page, api }) => {
     await page.goto('/')
     const dialog = await openConfig(page)

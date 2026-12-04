@@ -141,9 +141,20 @@
         <BCol md="8">
           <BFormGroup :label="$t('config.image')" label-for="cfg-image" :description="$t('config.imageHelp')">
             <div class="d-flex gap-2">
-              <BFormInput id="cfg-image" v-model.trim="cfg.image" placeholder="registry/name:tag" class="font-monospace" data-testid="cfg-image" />
+              <div class="image-combo flex-grow-1">
+                <BFormInput id="cfg-image" v-model.trim="cfg.image" :placeholder="$t('config.imagePlaceholder')" class="font-monospace" data-testid="cfg-image" />
+                <button v-if="cfg.image" type="button" class="image-clear" :aria-label="$t('config.imageClear')" :title="$t('config.imageClear')" data-testid="cfg-image-clear" @click="cfg.image = ''"><i class="fa-solid fa-circle-xmark"></i></button>
+              </div>
+              <BDropdown size="sm" variant="outline-light" class="flex-shrink-0" data-testid="cfg-image-menu" :aria-label="$t('config.imageChoose')" @show="loadLatest(false)">
+                <BDropdownItem data-testid="cfg-image-latest" @click="cfg.image = 'latest'">{{ $t('config.imageLatest') }}<small class="d-block text-body-secondary">{{ latestInfo ? latestInfo.ref : (latestError || $t('config.imageLatestLooking')) }}</small></BDropdownItem>
+                <BDropdownDivider v-if="latestInfo && latestInfo.candidates.length" />
+                <BDropdownItem v-for="c in (latestInfo ? latestInfo.candidates : [])" :key="c.tag + c.digest" data-testid="cfg-image-candidate" @click="cfg.image = `${imageRepo}:${c.tag}`"><span class="font-monospace">{{ c.tag }}</span><small class="d-block text-body-secondary">{{ new Date(c.pushed_at).toLocaleString() }}</small></BDropdownItem>
+                <BDropdownDivider />
+                <BDropdownItem data-testid="cfg-image-refresh" @click.stop="loadLatest(true)">{{ $t('config.imageRefresh') }}</BDropdownItem>
+              </BDropdown>
               <BButton variant="outline-light" size="sm" class="flex-shrink-0 text-nowrap" :title="$t('dockerfile.buttonTitle')" data-testid="cfg-image-dockerfile" @click="showDockerfile = true"><i class="fa-solid fa-file-code me-1"></i>{{ $t('dockerfile.button') }}</BButton>
             </div>
+            <small v-if="cfg.image === 'latest'" class="d-block text-body-secondary mt-1" data-testid="cfg-image-latest-note">{{ latestInfo ? $t('config.imageLatestIs', { ref: latestInfo.ref, when: new Date(latestInfo.pushed_at).toLocaleString() }) : (latestError || $t('config.imageLatestLooking')) }}</small>
             <DockerfileModal v-model="showDockerfile" :image="cfg.image" />
           </BFormGroup>
           <BFormGroup :label="$t('config.registryAuth')" label-for="cfg-registry-auth" :description="$t('config.registryAuthHelp')">
@@ -608,6 +619,17 @@ const pullSetting = computed({
 const label = (f) => (f.custom ? f.key : t(`config.folder.${f.key}`))
 const required = computed(() => folders.value.filter((f) => !f.custom))
 // The API's derived row for a custom folder (exists, declared), matched by name.
+// The newest build of our image (ADR-077): looked up when the menu opens, or on Refresh.
+const latestInfo = ref(null)
+const latestError = ref('')
+const imageRepo = computed(() => (latestInfo.value?.ref || 'ghcr.io/bluecollardev/comfy-app:x').replace(/:[^/:]+$/, ''))
+async function loadLatest(fresh) {
+  if (latestInfo.value && !fresh) return
+  latestError.value = ''
+  try { latestInfo.value = await imagesAPI.latest(fresh) } catch (e) { latestInfo.value = null; latestError.value = e.response?.data?.detail || e.message }
+}
+watch(() => cfg.value?.image, (v) => { if (v === 'latest') loadLatest(false) })
+
 const NODES = 'custom-nodes'
 const nodesEntry = computed(() => cfg.value?.custom?.find((c) => c.name === NODES))
 const nodesRow = computed(() => folders.value.find((f) => f.custom && f.key === NODES) || { local: '', exists: false, container: '/workspace/custom_nodes', what: '' })
@@ -1001,6 +1023,10 @@ function toggleShared(field, d, on) {
 </script>
 
 <style scoped>
+.image-combo { position: relative; }
+.image-combo :deep(input) { padding-right: 2rem; }
+.image-clear { position: absolute; right: 0.55rem; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: var(--bs-secondary-color); padding: 0; line-height: 1; }
+.image-clear:hover { color: var(--bs-body-color); }
 .form-control.is-warning { border-color: var(--bs-warning); box-shadow: 0 0 0 0.15rem rgba(var(--bs-warning-rgb), 0.25); }
 .cfg-shared-row + .cfg-shared-row { border-top: 1px dotted var(--bs-border-color); margin-top: .25rem; padding-top: .35rem !important; }
 </style>

@@ -70,9 +70,15 @@ export interface PodStatus {
 
 /** The image a pod boots. `configured` is ours from the mount configuration; it must be a reference a pod can
  *  pull, i.e. carry a registry or namespace: a bare local name means it has not been pushed yet. */
+import * as imagelatest from './imagelatest.js'
 export function resolveImage(choice: string | undefined, cfg: mounts.MountsConfig): string {
   const image = ({ configured: cfg.image, prebuilt: PREBUILT_IMAGE } as Record<string, string>)[choice || 'configured'] ?? (choice || '')
-  const ref = image.trim()
+  let ref = image.trim()
+  if (ref === 'latest') {   // ADR-077: the newest build of our image; create() resolved it just before (the preview reads what it resolved last)
+    const known = imagelatest.lastKnown()
+    if (!known) throw bad('Image "Latest" has not been looked up yet: open Default Configuration and press Refresh, or create the pod again.')
+    ref = known.ref
+  }
   if (!ref) throw bad('No image: set one in Configuration or pick one in the form')
   if (!ref.includes('/')) throw bad(`${ref} is a local image name; a pod cannot pull it. Push it to the registry Binc names (apps/comfy-app/build.sh, then docker push) and set that reference in Configuration.`)
   return ref
@@ -167,6 +173,7 @@ export async function create(req: CreatePodRequest, client?: rp.RunPodClient, cr
   // ADR-076: on only when the Custom Nodes folder is mapped on this PC (the user's opt-in); a pod without it costs no S3 call. Bounded: a slow volume never holds a create.
   const nodesOn = (req.apply_mounts == null ? cfg.apply_by_default : req.apply_mounts) && !!cfg.network_volume_id && mounts.folderRows(cfg).some((r) => r.key === mounts.NODES_FOLDER.name && r.custom && !!r.local)
   const nodes = nodesOn ? await Promise.race([(await import('./nodespaths.js')).prepare(cfg.network_volume_id), new Promise<{ args: string; note: string }>((r) => setTimeout(() => r({ args: '', note: 'timed out' }), 15_000).unref())]) : { args: '', note: '' }
+  if (((req.image === undefined || req.image === 'configured') ? cfg.image : req.image) === 'latest') await imagelatest.latest()   // ADR-077: a clear error, and no pod, when it cannot be found
   const { input, idleMinutes, ranked } = plan(req, cfg, credentialsEnv, nodes.args)
   if (mounts.dryRun(cfg)) {
     const p = dry.create({ name: req.name, gpu: req.gpu, gpu_count: input.gpuCount, image: input.imageName, idle_stop_minutes: idleMinutes > 0 ? idleMinutes : 0 })

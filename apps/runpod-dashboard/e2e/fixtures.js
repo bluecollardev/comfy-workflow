@@ -476,6 +476,7 @@ export async function mockApi(page, state) {
     }
     if (method === 'GET' && path === '/gpus') return json(state.gpus)
     if (method === 'GET' && path === '/datacenters') return json(state.datacenters)
+    if (method === 'GET' && path === '/images/latest') return json({ ref: 'ghcr.io/bluecollardev/comfy-app:nf-v019', tag: 'nf-v019', digest: 'sha256:aaa', pushed_at: '2026-12-03T15:22:14Z', checked_at: '2026-12-04T00:00:00Z', candidates: [{ tag: 'nf-v019', digest: 'sha256:aaa', pushed_at: '2026-12-03T15:22:14Z' }, { tag: 'contract-v27', digest: 'sha256:ddd', pushed_at: '2026-11-15T16:48:18Z' }] })
     if (method === 'GET' && path === '/images/dockerfile') {
       const image = query.image
       const base = { image, created: '2026-10-20T08:39:42Z', labels: { 'dev.bluecollar.shotpipe': 'contract-v26' }, env: ['COMFY_PORT=8188'], ports: ['8188/tcp'], entrypoint: ['/opt/comfy-app/entrypoint.sh'], cmd: [], workdir: '/opt/ComfyUI', source: 'FROM pytorch/pytorch\n# the repo Dockerfile', source_path: '/repo/apps/comfy-app/Dockerfile', source_kind: 'repo', source_url: null, source_note: null, error: null }
