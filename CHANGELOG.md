@@ -5,6 +5,7 @@ completed items move here. Commit hashes are on `develop`.
 
 ## v1.9.11 (2026-12-04)
 
+- **test: four Configuration browser tests brought up to date** (they predated the tab layout, the built-in Custom Nodes row and `node-packs` among the pushed folders, and had not run since: the release gate before this one was the fast one).
 - **test: the flaky `rounds-root` Select All test is fixed at its cause.** The fixture planned no shots for rounds the test listed, so the modal un-ticked them a moment after Select All ("no shots"); a test that looked in time passed. A listed round now plans with its shots.
 - **feat(image): `comfy-image --name <tag>` names a build by a release version** (`image/<set>__<name>-<time>`; the packs still come from the set). ADR-078 amendment.
 - **feat(image): packs placed on the volume are linked into ComfyUI at pod start.** `round-nodes.sh` also walks `/workspace/comfy-shared/node-packs/<project>/<pack>/` (a folder with an `__init__.py`), with the same skip/hash/requirements rules as a round's packs (ADR-040 amendment). Needs the new image.

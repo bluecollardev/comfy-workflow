@@ -50,6 +50,7 @@ test.describe('configuration', () => {
   test('the folders list has a Custom Nodes row (ADR-076); a path not on this PC is an orange warning and does not stop a save', async ({ page }) => {
     await page.goto('/')
     const dialog = await openConfig(page)
+    await cfgTab(dialog, 'folders')
     const row = folderRow(dialog, 'custom-nodes')
     await expect(row).toContainText(t('config.folder.custom-nodes'))
     await expect(row).toContainText('/workspace/custom_nodes')
@@ -64,6 +65,7 @@ test.describe('configuration', () => {
   test('the image is a dropdown: Latest, the newest builds, and a clear x (ADR-077)', async ({ page }) => {
     await page.goto('/')
     const dialog = await openConfig(page)
+    await cfgTab(dialog, 'volume')   // the image field is on the Volume and Pod tab; a hidden tab has no size, so nothing in it can be clicked
     const input = dialog.getByTestId('cfg-image')
     await expect(dialog.getByTestId('cfg-image-clear')).toBeVisible()   // there is a value (the fixture's image)
     await dialog.getByTestId('cfg-image-clear').click()
@@ -136,7 +138,7 @@ test.describe('configuration', () => {
     const dialog = await openConfig(page)
     await cfgTab(dialog, 'folders')
     await dialog.getByTestId('add-folder').click()
-    const custom = dialog.getByTestId('custom-row-0')
+    const custom = dialog.locator('[data-testid^="custom-row-"]').first()   // the built-in Custom Nodes entry is index 0 of the list but has its own row
     await expect(custom).toBeVisible()
     await custom.getByTestId('custom-name').fill('legacy')
     await custom.getByTestId('custom-local').fill('/Users/lucas/old')
@@ -493,22 +495,22 @@ test.describe('configuration › environment: load defaults from the image or th
 })
 
 test.describe('configuration › folders on this PC: what a sync sends from ComfyUI-Shared', () => {
-  test('four checkboxes, input, models and workflows ticked and output not, saved with the configuration', async ({ page, api }) => {
+  test('five checkboxes, input, models, node-packs and workflows ticked and output not, saved with the configuration', async ({ page, api }) => {
     await page.goto('/')
     const dialog = await openConfig(page)
     await cfgTab(dialog, 'folders')
     const box = (d) => dialog.getByTestId(`cfg-sync-shared-${d}`)
     await expect(dialog.getByTestId('cfg-sync-shared')).toContainText(t('config.syncShared'))
     await expect(dialog.getByTestId('cfg-sync-shared')).toContainText(t('config.syncSharedHint'))
-    for (const d of ['input', 'models', 'output', 'workflows']) await expect(box(d)).toBeVisible()
-    for (const d of ['input', 'models', 'workflows']) await expect(box(d)).toBeChecked()
+    for (const d of ['input', 'models', 'node-packs', 'output', 'workflows']) await expect(box(d)).toBeVisible()
+    for (const d of ['input', 'models', 'node-packs', 'workflows']) await expect(box(d)).toBeChecked()
     await expect(box('output')).not.toBeChecked()                      // what pods write stays home by default
     const pull = (d) => dialog.getByTestId(`cfg-pull-shared-${d}`)
     await expect(pull('output')).toBeChecked(); await expect(pull('models')).not.toBeChecked()   // a separate row for Pull
     await box('models').uncheck(); await box('output').check()
     await dialog.getByTestId('config-save').click()
     const put = api.calls.find((c) => c.method === 'PUT' && c.path === '/mounts')
-    expect(put.body.sync_shared).toEqual(['input', 'output', 'workflows'])   // in the panel's order
+    expect(put.body.sync_shared).toEqual(['input', 'node-packs', 'output', 'workflows'])   // in the panel's order
     expect(put.body.pull_shared).toEqual(['output'])
     await openConfig(page)
     await cfgTab(dialog, 'folders')
