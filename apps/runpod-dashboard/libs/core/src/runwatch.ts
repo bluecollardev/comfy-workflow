@@ -41,6 +41,12 @@ const podMap = new Map<string, PodRow>(), runMap = new Map<string, RunRow>()
 let startedAt: string | null = null, lastRead: string | null = null
 const notes: string[] = []
 const unreadable = new Set<string>()
+/** A session that only looks (the standalone script, scripts/run-watch.mjs): its own match text, an event hook for events.jsonl, and NOTHING written to the History, the saved logs or run-watch.json, so it can run beside the app's watch without recording a run twice. */
+let observer: { match: string; onEvent?: (type: string, data: Record<string, unknown>) => void } | null = null
+const emit = (type: string, data: Record<string, unknown>) => { try { observer?.onEvent?.(type, data) } catch { /* a hook never stops the watch */ } }
+/** Start an observing session (see `observer`); `tick()` and `report()` then work for it. Ended by `setDeps` or `unobserve`. */
+export function observe(o: { match?: string; onEvent?: (type: string, data: Record<string, unknown>) => void } = {}): void { reset(); observer = { match: String(o.match ?? '').trim(), onEvent: o.onEvent }; startedAt = deps.now().toISOString() }
+export function unobserve(): void { reset() }
 
 function load(): Saved {
   if (saved) return saved
@@ -53,7 +59,7 @@ function save(): void {
   const s = load(), keys = Object.keys(s.seen); if (keys.length > 5000) for (const k of keys.slice(0, keys.length - 4000)) delete s.seen[k]
   try { const f = runWatchFile(); mkdirSync(dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; writeFileSync(tmp, JSON.stringify(s, null, 1), { mode: 0o600 }); renameSync(tmp, f) } catch { /* the watch keeps going in memory */ }
 }
-function reset() { saved = null; podMap.clear(); runMap.clear(); notes.length = 0; unreadable.clear(); startedAt = null; lastRead = null; stopTimer() }
+function reset() { observer = null; saved = null; podMap.clear(); runMap.clear(); notes.length = 0; unreadable.clear(); startedAt = null; lastRead = null; stopTimer() }
 const note = (s: string) => { notes.push(`${deps.now().toISOString().slice(11, 19)} ${s}`); if (notes.length > 50) notes.shift() }
 
 const rowOf = (p: { id: string; name: string }, r: comfyruns.ComfyRun, first: string, problems?: string[]): RunRow => {
@@ -75,15 +81,20 @@ const lastLog = new Map<string, number>()
 export async function tick(): Promise<number> {
   const s = load(), now = deps.now().toISOString(); let wrote = 0
   let list
-  try { list = (await deps.listPods()).filter((p) => !s.match || String(p.name).includes(s.match)) } catch (e) { note(`pod list failed: ${String((e as Error).message).slice(0, 120)}`); return 0 }
+  const match = observer ? observer.match : s.match
+  try { list = (await deps.listPods()).filter((p) => !match || String(p.name).includes(match)) } catch (e) { note(`pod list failed: ${String((e as Error).message).slice(0, 120)}`); return 0 }
   lastRead = now
   const seen = new Set(list.map((p) => p.id))
-  for (const p of list) { const was = podMap.get(p.id); if (!was) podMap.set(p.id, { id: p.id, name: p.name, gpu: p.gpu, status: p.status, first_seen: now, last_seen: now }); else Object.assign(was, { status: p.status, gpu: p.gpu, last_seen: now, gone_at: undefined }) }
-  for (const was of podMap.values()) if (!seen.has(was.id) && !was.gone_at) was.gone_at = now
+  for (const p of list) {
+    const was = podMap.get(p.id)
+    if (!was) { podMap.set(p.id, { id: p.id, name: p.name, gpu: p.gpu, status: p.status, first_seen: now, last_seen: now }); emit('pod_new', { pod_id: p.id, name: p.name, gpu: p.gpu, status: p.status }) }
+    else { if (was.status !== p.status) emit('pod_status', { pod_id: p.id, name: p.name, from: was.status, to: p.status, text: (p as { status_text?: string }).status_text }); Object.assign(was, { status: p.status, gpu: p.gpu, last_seen: now, gone_at: undefined }) }
+  }
+  for (const was of podMap.values()) if (!seen.has(was.id) && !was.gone_at && (!match || String(was.name).includes(match))) { was.gone_at = now; emit('pod_gone', { pod_id: was.id, name: was.name }) }
   // every running pod's log is kept: saved every log_every_s (default 3 minutes, 0 = never) so what a pod printed is still there when it is stopped or gone (the Activity window's History reads these)
   for (const p of list.filter((x) => x.status === 'running')) {
     const at = lastLog.get(p.id) || 0
-    if (deps.saveLog && s.log_every_s > 0 && Date.parse(now) - at >= s.log_every_s * 1000) { lastLog.set(p.id, Date.parse(now)); try { await deps.saveLog(p.id) } catch (e) { note(`${p.name}: log not saved (${String((e as Error).message).slice(0, 100)})`) } }
+    if (!observer && deps.saveLog && s.log_every_s > 0 && Date.parse(now) - at >= s.log_every_s * 1000) { lastLog.set(p.id, Date.parse(now)); try { await deps.saveLog(p.id) } catch (e) { note(`${p.name}: log not saved (${String((e as Error).message).slice(0, 100)})`) } }
   }
   for (const p of list.filter((x) => x.status === 'running' && x.web_ui_url && x.comfy_ready !== false)) {
     let rs: comfyruns.ComfyRun[]
@@ -95,10 +106,12 @@ export async function tick(): Promise<number> {
       const finished = r.status === 'success' || r.status === 'error'
       if (r.status === 'error' && !problems) problems = await deps.problems(p.id)
       const row = rowOf(p, r, was?.first_seen || now, problems); runMap.set(key, row)
-      if (finished && !s.seen[key]) { s.seen[key] = r.status; record(row); wrote++ }
+      if (!was) emit('run_new', { pod_id: p.id, prompt_id: r.prompt_id, status: r.status, workflow: r.workflow })
+      else if (was.status !== r.status) emit('run_status', { pod_id: p.id, prompt_id: r.prompt_id, from: was.status, to: r.status, workflow: r.workflow, duration_s: r.duration_s, error: row.message })
+      if (finished && !observer && !s.seen[key]) { s.seen[key] = r.status; record(row); wrote++ }
     }
   }
-  if (wrote) save()
+  if (wrote && !observer) save()
   return wrote
 }
 
@@ -119,7 +132,7 @@ export function stop(): Status { const s = load(); s.enabled = false; save(); st
 export function resume(): void { if (load().enabled && !timer) runTimer() }
 export function status(): Status {
   const s = load(), runs = [...runMap.values()].sort((a, b) => String(b.started_at || b.first_seen).localeCompare(String(a.started_at || a.first_seen)))
-  return { enabled: s.enabled, every_s: s.every_s, log_every_s: s.log_every_s, match: s.match, started_at: startedAt, last_read: lastRead,
+  return { enabled: observer ? false : s.enabled, every_s: s.every_s, log_every_s: s.log_every_s, match: observer ? observer.match : s.match, started_at: startedAt, last_read: lastRead,
     totals: { succeeded: runs.filter((r) => r.status === 'success').length, failed: runs.filter((r) => r.status === 'error').length, running: runs.filter((r) => r.status === 'running' || r.status === 'pending').length }, pods: [...podMap.values()], runs, notes: [...notes] }
 }
 
@@ -127,7 +140,13 @@ export function status(): Status {
 export function report(): string {
   const st = status(), ok = st.runs.filter((r) => r.status === 'success'), bad = st.runs.filter((r) => r.status === 'error')
   const L = ['# Run report', '', `Watching ${st.match ? `pods matching "${st.match}"` : 'every pod'}${st.started_at ? ` since ${st.started_at}` : ''}; last read ${st.last_read || 'never'}.`, '', '## Summary', '', `- **${st.totals.succeeded} succeeded**, **${st.totals.failed} failed**, ${st.totals.running} running or waiting, on ${st.pods.length} pod(s).`,
-    '', '## Runs', '', '| Outcome | Pod | Workflow | Took | Outputs |', '|---|---|---|---|---|']
+    ]
+  const byWf = new Map<string, { ok: number; bad: number; live: number }>()
+  for (const r of st.runs) { const k = r.workflow || '(started in ComfyUI)', e = byWf.get(k) || { ok: 0, bad: 0, live: 0 }; if (r.status === 'success') e.ok++; else if (r.status === 'error') e.bad++; else e.live++; byWf.set(k, e) }
+  if (byWf.size) { L.push('', '| Workflow | Succeeded | Failed | Running |', '|---|---|---|---|'); for (const [k, e] of [...byWf].sort()) L.push(`| ${k} | ${e.ok} | ${e.bad} | ${e.live} |`) }
+  L.push('', '## Pods', '', '| Pod | Name | Card | Now | First seen | Last seen | Runs (ok / failed) |', '|---|---|---|---|---|---|---|')
+  for (const p of st.pods) { const rs = st.runs.filter((r) => r.pod_id === p.id); L.push(`| ${p.id} | ${p.name} | ${p.gpu || ''} | ${p.gone_at ? `gone ${p.gone_at}` : p.status} | ${p.first_seen} | ${p.last_seen} | ${rs.filter((r) => r.status === 'success').length} / ${rs.filter((r) => r.status === 'error').length} |`) }
+  L.push('', '## Runs', '', '| Outcome | Pod | Workflow | Took | Outputs |', '|---|---|---|---|---|')
   for (const r of st.runs) L.push(`| ${r.status === 'success' ? '✅ success' : r.status === 'error' ? '❌ FAILED' : `⏳ ${r.status}`} | ${r.pod_name} | ${r.workflow || r.prompt_id} | ${secs(r.duration_s)} | ${r.outputs.length} |`)
   if (ok.length) { L.push('', '## What the successful runs wrote', ''); for (const r of ok) L.push(`- **${r.workflow || r.prompt_id}** on ${r.pod_name} (${secs(r.duration_s)}): ${r.outputs.map((o) => `${o.subfolder ? `${o.subfolder}/` : ''}${o.filename}`).slice(0, 8).join(', ') || 'no files listed'}`) }
   if (bad.length) {

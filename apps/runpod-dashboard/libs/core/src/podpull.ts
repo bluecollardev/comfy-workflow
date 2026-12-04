@@ -129,7 +129,10 @@ export type AwsRunner = (args: string[], env: Record<string, string>, o?: AwsCal
 export const AWS_STALLED = 124
 /** One S3 listing may stay silent this long (a page of 1000 objects takes seconds), and the whole job may take this long: a volume of 600 GB lists in minutes, not hours. */
 export const S3_STALL_MS = 90_000, S3_DEADLINE_MS = 20 * 60_000
+/** A browse through a pod (a short-lived one, or yours) has the same kind of limit as the S3 route: it ends failed, with the reason, and its pod goes. */
+export const BROWSE_DEADLINE_MS = 15 * 60_000
 export interface Opts {
+  /** a browse through a pod: its time limit in ms (default BROWSE_DEADLINE_MS) */ browseDeadlineMs?: number
   /** Runs the `aws` CLI (RunPod's S3 API for a volume). Tests inject one. */
   aws?: AwsRunner
   /** How long a listing through RunPod's S3 may stay silent, and how long a whole S3 job may take (defaults S3_STALL_MS, S3_DEADLINE_MS). Tests shorten them. */
@@ -284,7 +287,7 @@ export interface PodJob {
   /** From rclone's stats line and its Copied lines, for the same bar and file list as a local download. */
   bytes_done: number; bytes_total: number | null; rate: number | null; recent: string[]
 }
-interface Internal { prog?: { t: number; b: number }; job: PodJob; cancelled: boolean; abort: AbortController; wake: (() => void) | null; seen: Set<string>; bad: string[]; totals: { listed: number; bad: number; extra: number } | null; outcome: Outcome | null; plan: PodPlan
+interface Internal { timedOut?: boolean; prog?: { t: number; b: number }; job: PodJob; cancelled: boolean; abort: AbortController; wake: (() => void) | null; seen: Set<string>; bad: string[]; totals: { listed: number; bad: number; extra: number } | null; outcome: Outcome | null; plan: PodPlan
   /** A detached fetch the app could not reach for the whole retry budget: its pod is left running (the script is still downloading) and listed as interrupted. */ keepPod?: boolean
   /** A fetch followed again after an app restart: the pod that still has its script. */ reattach?: TempPod }
 type Outcome = 'done' | 'check-failed' | 'unverified' | 'copy-failed' | 'removed' | 'refused'
@@ -637,6 +640,8 @@ export const runSsh: SshRunner = ({ host, port, script, onLine, signal }) => new
 
 // ----- running a job -----
 
+/** What the running-jobs list calls a job: a volume job names the volume (its name, not the internal vol-<id> key), a round job the round. */
+export const jobLabel = (kind: PodJob['kind'], round: string, volumeName?: string | null) => (kind === 'browse' || kind === 'erase' || kind === 'delete-models') && volumeName ? `${kind} volume ${volumeName}` : `${kind} ${round}`
 const newJob = (round: string, kind: PodJob['kind'], p: PodPlan, now: Date): Internal => {
   // A pod job always has a route and a pod name from the start (the UI tells it from a local job by `route`, and shows the name at once): the user's pod on the active route,
   // the name the temporary pod will be created with on the other.
@@ -645,7 +650,7 @@ const newJob = (round: string, kind: PodJob['kind'], p: PodPlan, now: Date): Int
   jobs.set(job.id, i)
   { // visible to the other processes while it runs, and cancellable from them (docs/ADR-050, 'MCP actions are shown in the Queue')
     const who = history.currentOrigin(), origin: jobsregistry.Origin = who?.source === 'mcp' ? 'mcp' : 'window'
-    jobsregistry.track({ id: job.id, kind: 'volume', trigger: 'manual', origin, ...(origin === 'mcp' && who?.client ? { client: who.client } : {}), label: `${kind} ${round}`, started_at: job.started_at, view: () => ({ state: job.state, terminal: TERMINAL.includes(job.state), progress: { done: job.bytes_done, total: job.bytes_total ?? 0, unit: 'bytes' } }), cancel: () => { try { cancel(job.id) } catch { /* over */ } } })
+    jobsregistry.track({ id: job.id, kind: 'volume', trigger: 'manual', origin, ...(origin === 'mcp' && who?.client ? { client: who.client } : {}), label: jobLabel(kind, round, p.volume?.name), started_at: job.started_at, view: () => ({ state: job.state, terminal: TERMINAL.includes(job.state), progress: { done: job.bytes_done, total: job.bytes_total ?? 0, unit: 'bytes' } }), cancel: () => { try { cancel(job.id) } catch { /* over */ } } })
   }
   return i
 }
@@ -1050,6 +1055,9 @@ async function runCloneRsync(i: Internal, opts: Opts) {
 }
 
 async function run(i: Internal, opts: Opts) {
+  // A browse through a pod has a time limit (the S3 route has its own): when it runs out the job stops like a cancel (the loops end, the pod is deleted) but is FAILED with the reason.
+  const limit = i.job.kind === 'browse' && i.plan.route !== 's3' ? opts.browseDeadlineMs ?? BROWSE_DEADLINE_MS : 0
+  const limiter = limit ? setTimeout(() => { if (TERMINAL.includes(i.job.state)) return; i.timedOut = true; i.cancelled = true; i.abort.abort(); i.wake?.() }, limit) : null
   try {
     if (mounts.dryRun(mounts.load())) await simulate(i, opts)
     else if (i.reattach) await runReattached(i, opts)
@@ -1060,6 +1068,8 @@ async function run(i: Internal, opts: Opts) {
   } catch (e) {
     if (!(e instanceof CoreError && e.status === 499)) { i.job.error = (e as Error).message; if (!i.cancelled) i.job.lines.push(`Failed: ${(e as Error).message}`) }
   } finally {
+    if (limiter) clearTimeout(limiter)
+    if (i.timedOut) { i.cancelled = false; i.outcome = null; i.job.error = `The browse of ${i.plan.volume?.name ?? i.job.round} did not finish in ${Math.round(limit / 60000)} minutes; its pod was deleted. Try again.`; i.job.lines.push(`Failed: ${i.job.error}`) }
     conclude(i)
     const jb = i.job
     if (jb.state === 'done' || jb.state === 'failed' || jb.state === 'cancelled' || jb.state === 'interrupted') history.record({ kind: 'job', job: jb.kind, state: jb.state, started_at: jb.started_at, what: jb.round, pod_id: jb.pod_id ?? undefined, pod_name: jb.pod_name ?? undefined, files: jb.files, bytes: jb.bytes_done || i.plan.bytes, ...(jb.place ? { detail: placeSummary(jb.place) } : jb.kind === 'delete-models' ? { detail: deleteSummary(jb) } : {}), ...(jb.error ? { error: jb.error } : {}) })

@@ -31,7 +31,22 @@ describe('the newest build of our image (ADR-077)', () => {
     await expect(imagelatest.latest({ fetchFn: ok([]), token: async () => '' })).rejects.toThrow(/read packages/)
     await expect(imagelatest.latest({ fetchFn: ok({}, 403), token: async () => 't', fresh: true })).rejects.toThrow(/read:packages/)
     await expect(imagelatest.latest({ fetchFn: ok({}, 404), token: async () => 't', fresh: true })).rejects.toThrow(/no package/)
+    await expect(imagelatest.latest({ fetchFn: ok({}, 403), token: async () => 't', fresh: true })).rejects.toThrow(/Read access to the package bluecollardev\/comfy-app.*packages\/container\/comfy-app\/settings/)
+    await expect(imagelatest.latest({ fetchFn: ok({}, 404), token: async () => 't', fresh: true })).rejects.toThrow(/\/orgs\/ and \/users\/.*not shared with you/)
     await expect(imagelatest.latest({ fetchFn: ok([VERSIONS[1]]), token: async () => 't', fresh: true })).rejects.toThrow(/no tagged build/)
+  })
+  it('asks /orgs/ first, falls back to /users/ on a 404 (a personal account), and does not fall back on a 403', async () => {
+    const urls: string[] = []
+    const f = (async (u: string) => { urls.push(u); return u.includes('/orgs/') ? new Response('{}', { status: 404 }) : new Response(JSON.stringify(VERSIONS)) }) as unknown as typeof fetch
+    const r = await imagelatest.latest({ fetchFn: f, token: async () => 't', fresh: true })
+    expect(urls.map((u) => u.split('/')[3])).toEqual(['orgs', 'users']); expect(r.tag).toBe('nf-v019')
+    urls.length = 0
+    const g = (async (u: string) => { urls.push(u); return new Response('{}', { status: 403 }) }) as unknown as typeof fetch
+    await expect(imagelatest.latest({ fetchFn: g, token: async () => 't', fresh: true })).rejects.toThrow(/refused the token/)
+    expect(urls.length).toBe(1)   // a refusal is not retried as another lookup
+    urls.length = 0
+    const h = (async (u: string) => { urls.push(u); return new Response(JSON.stringify(VERSIONS)) }) as unknown as typeof fetch
+    await imagelatest.latest({ fetchFn: h, token: async () => 't', fresh: true }); expect(urls.length).toBe(1)   // the org answer is used when it has the package
   })
   it('remembers for a minute, and fresh asks again', async () => {
     let n = 0; const f = (async () => { n++; return new Response(JSON.stringify(VERSIONS)) }) as unknown as typeof fetch

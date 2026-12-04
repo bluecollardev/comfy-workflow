@@ -50,6 +50,8 @@ export interface Task {
   /** GPUs on the pod this task asks for (ADR-056: RAM comes with the GPU count); absent = 1 */ gpu_count?: number
   /** The pod this task ran on before a person retried it: the retry takes it again (restarted if stopped) when it has the card the task wants, instead of paying for a second pod. */
   reuse_pod?: string
+  /** set by Retry on a task held for missing inputs: start it anyway, once */
+  skip_input_guard?: boolean
   /** Generate Outputs / Publish after this run finished (Import Round options): the render on this pod, then the publish. Absent: not asked for or not reached. */
   post?: PostStep
   started_at?: string; finished_at?: string; error?: string; /** for a failed task: the failure in structured words (stage, node, message, missing models, recovery, retryable, text) */ failure?: failures.Explained; detail?: string; held_reason?: string
@@ -440,6 +442,18 @@ const finish = (t: Task, imp: ImportRec, s: 'done' | 'failed' | 'cancelled', err
 
 let ticking = false
 /** One scheduler pass: read the running tasks' jobs, start what can start, stop pods the imports no longer need. Never throws. */
+/** A run that stopped because its INPUT is not on the volume (the plates: "No files match *.dpx in /workspace/…", "No such file or directory: '/workspace/…'"). The same graphs fail the same way on the next pod. */
+export const MISSING_INPUT = /No files match|No such file or directory[^]*\/workspace\//i
+const missingInput = (t: Task) => t.kind === 'run' && t.state === 'failed' && MISSING_INPUT.test(`${t.error ?? ''} ${t.detail ?? ''}`)
+/** Two runs of one import have already failed for a missing input: the waiting runs are held (no pod is started for them) until someone looks, and Retry starts one anyway. Returns the reason, or '' to go on. */
+export function inputGuard(tasks: Task[], t: Task): string {
+  if (t.kind !== 'run' || t.skip_input_guard) return ''
+  const bad = tasks.filter(missingInput)
+  if (bad.length < 2) return ''
+  const why = (bad[0].error || bad[0].detail || '').replace(/\s+/g, ' ').slice(0, 140)
+  return `held: ${bad.length} runs already failed because their input is not on the volume (${why}). No pod is started for this one; put the files on the volume, then Retry.`
+}
+
 export async function tick(): Promise<void> {
   if (ticking) return
   ticking = true
@@ -455,6 +469,8 @@ export async function tick(): Promise<void> {
         const deps_ = t.depends_on.map((id) => q.tasks.find((x) => x.id === id))
         if (deps_.some((d) => d && (d.state === 'failed' || d.state === 'cancelled' || d.state === 'interrupted'))) { const why = deps_.find((d) => d && (d.state === 'failed' || d.state === 'cancelled' || d.state === 'interrupted')); finish(t, imp, 'failed', `${NOT_STARTED}${why?.error ? `: ${why.error}` : ''}`); dirty = true; continue }
         if (!deps_.every((d) => !d || d.state === 'done')) continue
+        const guard = inputGuard(tasks, t)
+        if (guard) { t.state = 'held'; t.held_reason = guard; ev(t, guard); dirty = true; continue }
         if (await begin(t, imp, tasks)) dirty = true
       }
       // 3. nothing left: the import is over. The pods it started are LEFT RUNNING (Lucas, 2026-11-15: stopping a pod the moment its run failed threw away a booted card that RunPod would not give back); the idle stop (30 quiet minutes) ends them.
@@ -733,7 +749,7 @@ export function retryTask(id: string): Task {
   const t = state().tasks.find((x) => x.id === id); if (!t) throw new CoreError(404, `No such task: ${id}`)
   if (live(t) && t.state !== 'held' && t.state !== 'interrupted') throw new CoreError(409, `Task ${id} is ${t.state}: nothing to retry.`)
   const before = t.kind === 'run' && t.pod_id ? t.pod_id : undefined   // the retry asks for this pod first (begin), so a retry does not leave a second pod billing next to the first
-  Object.assign(t, { state: 'waiting', error: undefined, detail: undefined, held_reason: undefined, job_id: undefined, phase: undefined, pod_id: null, pod_name: null, finished_at: undefined, reuse_pod: before })
+  Object.assign(t, { skip_input_guard: t.state === 'held' && /input is not on the volume/.test(t.held_reason ?? '') ? true : undefined, state: 'waiting', error: undefined, detail: undefined, held_reason: undefined, job_id: undefined, phase: undefined, pod_id: null, pod_name: null, finished_at: undefined, reuse_pod: before })
   // retrying a pull also puts back the runs that failed only because it did not finish
   if (t.kind === 'pull') for (const r of state().tasks) if (r.import_id === t.import_id && r.kind === 'run' && r.state === 'failed' && (!!r.error?.startsWith(NOT_STARTED) || r.error === 'Its pull did not finish.')) Object.assign(r, { state: 'waiting', error: undefined, finished_at: undefined, events: [...(r.events ?? []), { at: deps.now().toISOString(), text: 'its pull was retried: waiting for it again' }] })
   const imp = state().imports.find((i) => i.id === t.import_id)!; imp.state = 'active'

@@ -593,3 +593,16 @@ describe('out of memory: the next card up, on its own', () => {
     expect(evs().join(' | ')).toMatch(/could not restart .*: a new pod instead/)
   })
 })
+
+describe('the missing-input guard (no pod for a run whose plates are not on the volume)', () => {
+  const run = (state: string, error?: string, extra: object = {}) => ({ id: Math.random().toString(36), kind: 'run', state, error, ...extra }) as unknown as queue.Task
+  const nf = 'No files match *.dpx in /workspace/canalv2/plates/for_3D_conversion/007'
+  it('holds a waiting run once two runs failed for a missing input; one failure, another cause, or a Retry (skip) go on', () => {
+    const waiting = run('waiting')
+    expect(queue.inputGuard([run('failed', nf), waiting], waiting)).toBe('')   // one failure may be that shot only
+    expect(queue.inputGuard([run('failed', nf), run('failed', "[Errno 2] No such file or directory: '/workspace/canalv2/plates/for_3D_conversion/002'"), waiting], waiting)).toMatch(/2 runs already failed because their input is not on the volume/)
+    expect(queue.inputGuard([run('failed', 'CUDA out of memory'), run('failed', 'CUDA out of memory'), waiting], waiting)).toBe('')   // other failures are not this
+    const forced = run('waiting', undefined, { skip_input_guard: true })
+    expect(queue.inputGuard([run('failed', nf), run('failed', nf), forced], forced)).toBe('')   // Retry starts it once
+  })
+})
