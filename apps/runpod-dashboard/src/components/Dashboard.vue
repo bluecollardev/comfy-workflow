@@ -148,15 +148,18 @@ const endSelecting = () => { selecting.value = false; picked.value = new Set() }
 async function deletePicked() {
   const ids = [...picked.value].filter((id) => stoppedPods.value.some((p) => p.id === id))   // only those still stopped (one resumed meanwhile is left alone)
   if (!ids.length) return
-  const names = ids.map((id) => pods.pods.find((p) => p.id === id)?.name || id)
-  const list = names.slice(0, 8).join(', ') + (names.length > 8 ? `, +${names.length - 8}` : '')
+  const nameOf = (id) => pods.pods.find((p) => p.id === id)?.name || id
   // The log of a stopped pod cannot be read from RunPod, so say which pods already have a saved log (the app saves one just before each delete too, but a stopped pod's is nearly empty).
-  let saved = []
+  let saved = null
   try { saved = (await podlogsAPI.list()).logs || [] } catch { /* the confirmation then says nothing about logs */ }
   const hasLog = (id) => saved.some((l) => l.name.includes(`_${id}_`) && l.bytes > 1024)
-  const without = ids.filter((id) => !hasLog(id)).map((id) => pods.pods.find((p) => p.id === id)?.name || id)
-  const logNote = !saved.length && !without.length ? '' : without.length ? t('dashboard.logsMissing', { n: without.length, names: without.slice(0, 8).join(', ') + (without.length > 8 ? `, +${without.length - 8}` : '') }) : t('dashboard.logsAllSaved')
-  if (!(await confirm.ask(t('dashboard.confirmDeleteMany', { n: ids.length, names: list }) + (logNote ? ` ${logNote}` : ''), { okLabel: t('dashboard.deleteManyOk', { n: ids.length }) }))) return
+  const missing = saved ? ids.filter((id) => !hasLog(id)).length : 0
+  const SHOW = 10   // one pod per line; the rest as a count
+  const lines = ids.slice(0, SHOW).map((id) => `• ${nameOf(id)}${saved && !hasLog(id) ? `  (${t('dashboard.noSavedLog')})` : ''}`)
+  if (ids.length > SHOW) lines.push(t('dashboard.andMore', { n: ids.length - SHOW }))
+  const logNote = !saved ? '' : missing ? t('dashboard.logsMissing', { n: missing, total: ids.length }) : t('dashboard.logsAllSaved')
+  const message = [t('dashboard.confirmDeleteMany', { n: ids.length }), '', ...lines, '', t('dashboard.confirmDeleteManyNote'), ...(logNote ? [logNote] : [])].join('\n')
+  if (!(await confirm.ask(message, { okLabel: t('dashboard.deleteManyOk', { n: ids.length }) }))) return
   const failed = []
   for (const id of ids) { const r = await pods.remove(id); if (!r?.ok) failed.push(id) }
   picked.value = new Set(failed)
