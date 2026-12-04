@@ -70,7 +70,7 @@
     "moveOk": "Move",
     "confirmMove": "Move pod \"{name}\" to round \"{to}\"? Only this app remembers it; the pod is not touched.",
     "confirmMoveOut": "Take pod \"{name}\" out of its round? Only this app remembers it; the pod is not touched.",
-    "showEmpty": "Show empty rounds ({n})",
+    "showEmpty": "Show rounds with no pods ({n})",
     "factLocal": "On this PC: {n} files",
     "factVolume": "On the volume {name}: {n} files",
     "roundEmpty": "No pods in it yet: pick it on a pod's Round choice.",

@@ -181,12 +181,10 @@ const roundNames = computed(() => {
   for (const p of pods.pods) if (p.round) m.set(p.round, p.round_label || p.round)
   return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([round, label]) => ({ round, label }))
 })
-/** Rounds with no pod are out of the way until asked for ("Show empty rounds"); then each says where its files are. */
+/** Rounds with no pod are out of the way until asked for ("Show rounds with no pods"), including the ones whose files are on the PC or the volume; then each says where its files are. */
 const showEmpty = ref(localStorage.getItem('pods.showEmptyRounds') === '1')
 watch(showEmpty, (v) => localStorage.setItem('pods.showEmptyRounds', v ? '1' : '0'))
-/** A round with its files on this PC or on the volume is listed even with no pod: it is something we imported. */
-const hasData = (round) => facts(round).length > 0
-const emptyCount = computed(() => roundNames.value.filter((r) => !pods.pods.some((p) => p.round === r.round) && !hasData(r.round)).length)
+const emptyCount = computed(() => roundNames.value.filter((r) => !pods.pods.some((p) => p.round === r.round)).length)
 const facts = (round) => {
   const out = [], loc = (panama.rounds || []).find((r) => r.name === round), vol = (panama.podView?.rounds || []).find((r) => r.name === round)
   if (loc && loc.state !== 'none') out.push(t('dashboard.factLocal', { n: loc.present }))
@@ -199,7 +197,7 @@ onMounted(() => waits.watch())
 onBeforeUnmount(() => waits.stop())
 const sections = computed(() => {
   if (!byRound.value) return pods.pods.length || waits.cards.length ? [{ key: '*', round: null, label: '', pods: pods.pods, waiting: waits.cards }] : []
-  const out = roundNames.value.map((r) => ({ key: r.round, round: r.round, label: r.label, pods: pods.pods.filter((p) => p.round === r.round), waiting: waits.forRound(r.round) })).filter((s) => s.pods.length || s.waiting.length || hasData(s.round) || showEmpty.value)
+  const out = roundNames.value.map((r) => ({ key: r.round, round: r.round, label: r.label, pods: pods.pods.filter((p) => p.round === r.round), waiting: waits.forRound(r.round) })).filter((s) => s.pods.length || s.waiting.length || showEmpty.value)
   for (const r of new Set(waits.cards.map((c) => c.round))) if (!out.some((s) => s.round === r)) out.push({ key: r, round: r, label: r, pods: [], waiting: waits.forRound(r) })   // a round whose pods are not made yet
   const rest = pods.pods.filter((p) => !p.round)
   if (rest.length || !out.length) out.push({ key: '', round: null, label: t('dashboard.unassigned'), pods: rest, waiting: [] })
