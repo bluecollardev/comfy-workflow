@@ -3,6 +3,12 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.5 (2026-12-04)
+
+- **feat(config): the pod image can be Latest** (ADR-077). Default Configuration's Image field is a dropdown (caret): Latest, the newest builds with their push time, Refresh; a clear x circle empties the field. Latest is the default for a new configuration and is resolved when a pod is created to the newest build of our image on the registry (needs a GitHub token that can read packages: `gh auth login`, `GITHUB_TOKEN`, or the connected account); if it cannot be found no pod is made, and the pool never falls back to the stock image. MCP: `image_latest`. A saved image keeps its value until Latest is chosen.
+- **feat(images): one naming standard** (ADR-078). Channel tag `<set>` (moves; `-cu13` for Blackwell), build tag `<set>-<YYYYMMDD>-<short sha>` (never moves), both pushed by the Actions build step.
+- Fast gate passed (62 browser tests; the Select All round-list test is flaky and passed on retry).
+
 ## v1.9.4 (2026-12-04)
 
 - **feat(nodes): a Custom Nodes folder loads node packs from the volume, no image rebuild** (ADR-076). Default Configuration, Folders tab has a Custom Nodes row (pod path `/workspace/custom_nodes`); Auto Sync Push uploads it with the other mapped folders. At pod create the app lists `custom_nodes/` on the volume, writes and reads back its own yaml (`.runpod-manager/extra_model_paths.nodes.yaml`) and only then adds `--extra-model-paths-config` to `COMFY_ARGS`; any failure leaves the pod as it was. Repeatable: the yaml is rewritten only when it differs. A running pod needs a restart to pick up new packs; a pack's Python dependencies are not installed (next: ADR-077).
