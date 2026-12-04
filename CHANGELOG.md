@@ -3,9 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## v1.9.7 (unreleased)
+## v1.9.7 (2026-12-04)
 
 - **fix(import): an out-of-stock card no longer refuses a volume-round import.** The pool card having none in stock gave it no price, and the import was refused before the queue's waiter could run. The estimate and cap now use the dearest card that has a price (the plan says so), and each shot waits for a free card: one try a minute, for 12 hours (it was 30 minutes).
+- **feat(pods): a shot waiting for a free card is a placeholder pod card** in its round (ADR-079): the Waiting row of a Recreate (spinner, next try, tries) and Cancel, until the pod exists.
 - **feat(import): step 3 of Import Round(s) opens with the Default Configuration's cards chosen** (the ranked list, else the one default card), at the volume's datacenter; Choose Card still changes them.
 
 ## v1.9.6 (2026-12-04)
