@@ -204,6 +204,14 @@
       "stopping": "Stopping"
     }
   },
+  "podWait": {
+    "badge": "Waiting",
+    "card": "Card",
+    "round": "Round",
+    "poolDefault": "the default card",
+    "waiting": "Waiting for a free {gpu} · trying every {n} min · next try {at} · tried {tries}×",
+    "cancelTitle": "Stop waiting for this shot's card. Nothing is made."
+  },
   "podWatch": {
     "title": "Waiting for a free card",
     "tries": "trying every {n} min · {tries} tries · next try {at}",

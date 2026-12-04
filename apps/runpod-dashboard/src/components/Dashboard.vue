@@ -48,7 +48,7 @@
           <BButton size="sm" variant="outline-light" :disabled="!picked.size" data-testid="pods-select-clear" @click="picked = new Set()">{{ $t('dashboard.selectClear') }}</BButton>
           <BButton size="sm" variant="danger" class="ms-auto" :disabled="!picked.size" data-testid="pods-delete-selected" @click="deletePicked"><i class="fa-solid fa-trash me-1"></i>{{ $t('dashboard.deleteSelected', { n: picked.size }) }}</BButton>
         </div>
-        <div v-if="pods.pods.length === 0 && !(byRound && sections.length)" class="text-center text-body-secondary py-4" data-testid="pods-empty">
+        <div v-if="!sections.length" class="text-center text-body-secondary py-4" data-testid="pods-empty">
           {{ $t('dashboard.noPods') }}
         </div>
         <div v-else data-testid="pod-list">
@@ -75,7 +75,10 @@
               <BBadge variant="secondary" pill class="fw-normal" :class="{ 'ms-auto': !sec.round || renamingRound === sec.round }" data-testid="round-count">{{ $t('dashboard.roundPods', { n: sec.pods.length }) }}</BBadge>
             </div>
             <div v-show="!byRound || !isCollapsed(sec)" data-testid="round-body">
-              <div v-if="!sec.pods.length" class="small text-body-secondary py-2" data-testid="round-empty">
+              <BRow v-if="sec.waiting.length" class="g-3 mb-3" data-testid="pod-wait-list">
+                <BCol v-for="w in sec.waiting" :key="w.id" md="6" xl="4"><PodWaitCard :task="w" /></BCol>
+              </BRow>
+              <div v-if="!sec.pods.length && !sec.waiting.length" class="small text-body-secondary py-2" data-testid="round-empty">
                 <template v-if="facts(sec.round).length"><span v-for="f in facts(sec.round)" :key="f" class="badge text-bg-secondary fw-normal me-2" data-testid="round-fact">{{ f }}</span></template>
                 <template v-if="!facts(sec.round).length">{{ $t('dashboard.roundEmpty') }}</template>
               </div>
@@ -110,7 +113,7 @@
  * action live in the pods store; this component only lays them out and collapses the
  * create form when a pod has been created.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PodCard from './PodCard.vue'
 import PodForm from './PodForm.vue'
 import PodWatchList from './PodWatchList.vue'
@@ -118,6 +121,8 @@ import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
 import { usePodsStore } from '../stores/pods'
 import { useConfirmStore } from '../stores/confirm'
+import { useQueueWaitStore } from '../stores/queuewait'
+import PodWaitCard from './PodWaitCard.vue'
 import { usePanamaStore } from '../stores/panama'
 import { t } from '../i18n'
 import { podlogsAPI } from '../api/podlogs'
@@ -189,11 +194,15 @@ const facts = (round) => {
   return out
 }
 /** What the list shows: with rounds on, every round (empty ones too) then the pods in no round; with rounds off, one list. */
+const waits = useQueueWaitStore()
+onMounted(() => waits.watch())
+onBeforeUnmount(() => waits.stop())
 const sections = computed(() => {
-  if (!byRound.value) return pods.pods.length ? [{ key: '*', round: null, label: '', pods: pods.pods }] : []
-  const out = roundNames.value.map((r) => ({ key: r.round, round: r.round, label: r.label, pods: pods.pods.filter((p) => p.round === r.round) })).filter((s) => s.pods.length || hasData(s.round) || showEmpty.value)
+  if (!byRound.value) return pods.pods.length || waits.cards.length ? [{ key: '*', round: null, label: '', pods: pods.pods, waiting: waits.cards }] : []
+  const out = roundNames.value.map((r) => ({ key: r.round, round: r.round, label: r.label, pods: pods.pods.filter((p) => p.round === r.round), waiting: waits.forRound(r.round) })).filter((s) => s.pods.length || s.waiting.length || hasData(s.round) || showEmpty.value)
+  for (const r of new Set(waits.cards.map((c) => c.round))) if (!out.some((s) => s.round === r)) out.push({ key: r, round: r, label: r, pods: [], waiting: waits.forRound(r) })   // a round whose pods are not made yet
   const rest = pods.pods.filter((p) => !p.round)
-  if (rest.length || !out.length) out.push({ key: '', round: null, label: t('dashboard.unassigned'), pods: rest })
+  if (rest.length || !out.length) out.push({ key: '', round: null, label: t('dashboard.unassigned'), pods: rest, waiting: [] })
   return out
 })
 /** Drag a pod card onto another round (or onto "No round") to move it there, after a confirmation (ADR-039). Only while grouped by round. */

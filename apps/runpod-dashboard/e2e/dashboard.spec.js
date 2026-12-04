@@ -2,6 +2,25 @@ import { test, expect, podCard, answerConfirm } from './fixtures'
 import { t } from './i18n'
 
 test.describe('dashboard', () => {
+  test('a shot waiting for a free card is a placeholder pod card in its round, like a waiting Recreate, and Cancel stops the wait (ADR-079)', async ({ page, api }) => {
+    api.state.queue = { active: 2, imports: [{ id: 'imp1', round: 'canalv2/nf-round', state: 'active' }], tasks: [
+      { id: 'tw1', import_id: 'imp1', round: 'canalv2/nf-round', shot: 'nf-shot-1', kind: 'run', state: 'waiting', pod_id: null, gpu: 'rtxpro6000', attempts: 3, retry_at: '2026-12-04T20:15:00Z' },
+      { id: 'tw2', import_id: 'imp1', round: 'canalv2/nf-round', shot: 'nf-shot-2', kind: 'run', state: 'waiting', pod_id: null },   // waits for something else (no card try yet): no placeholder
+    ] }
+    await page.goto('/')
+    await page.getByTestId('pods-round-toggle').check()
+    const card = page.getByTestId('pod-wait-card')
+    await expect(card).toHaveCount(1)
+    await expect(card).toContainText('nf-shot-1')
+    await expect(card.getByTestId('pod-wait-text')).toContainText('Waiting for a free rtxpro6000')
+    await expect(card.getByTestId('pod-wait-text')).toContainText('tried 3×')
+    await expect(page.getByTestId('round-section').filter({ has: card })).toHaveAttribute('data-round', 'canalv2/nf-round')
+    await card.getByTestId('pod-wait-cancel').click()
+    await expect(page.getByTestId('pod-wait-card')).toHaveCount(0)
+    expect(api.state.cancelledTasks).toEqual(['tw1'])
+  })
+
+
   test('Select Stopped picks several stopped pods and deletes them together after one confirmation', async ({ page }) => {
     await page.goto('/')
     const toggle = page.getByTestId('pods-select-toggle')
