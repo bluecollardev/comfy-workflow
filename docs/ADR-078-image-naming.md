@@ -27,3 +27,7 @@ One repository, `ghcr.io/bluecollardev/comfy-app`. Two kinds of tag, always:
 - Both kinds are pushed by the same step, so there is no build without a build tag.
 - Old `<set>-<short sha>` tags stay and are still recognised as build tags.
 - Not done: removing old tags. Nothing is deleted from the registry.
+
+## Amendment 2026-12-04: the channel tag can be a release version
+
+Lucas: bind the image to the release version rather than reuse `contract-v27`. `contract-vNN` is the interface version (an app and an image that work together) and a pack change does not alter it, so a build can now be named by `--name <tag>`: `./start.sh comfy-image --remote --wait --name 1.9.11` pushes the branch `image/<set>__<name>-<time>`; the workflow takes the packs from `<set>` (the `--shotpipe` default, `contract-v27`), the channel tag from `<name>`, and the build tag is still `<name>-<YYYYMMDD>-<sha>` (never moves). Without `--name` nothing changes: the tag is the set name. "Latest" follows the newest push of any channel tag, so a version-named image is picked up the same way.

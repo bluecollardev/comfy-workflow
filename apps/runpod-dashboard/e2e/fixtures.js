@@ -487,7 +487,7 @@ export async function mockApi(page, state) {
     if ((m = path.match(/^\/volumes\/([^/]+)$/)) && method === 'GET' && !['job', 'jobs', 'erasable', 'order'].includes(m[1])) { const v = state.volumes[m[1]]; return v ? json(v) : json({ detail: `no network volume ${m[1]}` }, 404) }
     if (method === 'POST' && path === '/queue/plan' && body.source === 'volume') {   // the core's volume plan: locked shots left out (refused when asked for), 2 graphs a shot, $0.06 a graph, the cap checked
       (state.planCalls ||= []).push(body)
-      const all = { proxy_v005: ['archival-080', 'archival-084', 'cgi-042'], proxy_v004g: ['archival-080'] }[body.round] || []
+      const all = { proxy_v005: ['archival-080', 'archival-084', 'cgi-042'], proxy_v004g: ['archival-080'] }[body.round] || state.volumeLib?.rounds?.find((r) => r.name === body.round)?.shots || []   // a round the test listed with shots plans with them: without this its ticks were taken back ("no shots") a moment after, and a test that looked in time passed
       const lockedAll = all.filter((s) => s === 'cgi-042'), refused = (body.shots || []).filter((s) => lockedAll.includes(s))
       const shots = (body.shots?.length ? body.shots : all).filter((s) => !lockedAll.includes(s)), graphs = shots.length * 2, est = Math.round(graphs * 0.06 * 100) / 100 * (state.volumeLib?.priceFactor || 1)
       const cap = body.cost_cap_usd ?? 50
