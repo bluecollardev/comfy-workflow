@@ -15,6 +15,7 @@ import * as rp from './runpod.js'
 import * as podpull from './podpull.js'
 import * as podmodels from './podmodels.js'
 import * as foreignpaths from './foreignpaths.js'
+import * as nodecheck from './nodecheck.js'
 import * as shots from './shots.js'
 import * as outputruns from './outputruns.js'
 import * as autosync from './autosync.js'
@@ -106,6 +107,7 @@ export interface RunOpts {
   /** the pod's own log lines since a time (RunPod's system log: `triggered memory limits (OOM)`), to tell an out-of-memory kill from a plain 5xx; tests inject one */ oomEvidence?: (podId: string, sinceIso: string) => Promise<string[]>
   /** which try this is (1 = the first; a retry of a failure passes the next) */ attempt?: number
   client?: rp.RunPodClient; fetchFn?: typeof fetch
+  /** false: do not compare the graph with the pod's node list (GET /object_info) before queueing it */ nodeCheck?: boolean
   /** How a UI graph becomes an API graph; default: the pod's own Chromium if the image has it, else Chrome on this PC. Tests inject one. */
   convert?: (graph: unknown, ctx: { base: string; podId: string }) => Promise<Record<string, unknown>>
   /** Project root for the locked-shot rule (client-approved shots are never run by us). */
@@ -281,6 +283,27 @@ async function loadDurations(): Promise<Map<string, number>> { if (durations) re
 const graphSeconds = async (path: string): Promise<number | null> => (await loadDurations()).get(path) ?? null
 async function rememberSeconds(path: string, seconds: number): Promise<void> { try { const m = await loadDurations(); m.set(path, Math.max(0.01, seconds)); const f = durFile(), t = `${f}.${process.pid}.tmp`; await mkdir(dirname(f), { recursive: true }); await writeFile(t, JSON.stringify(Object.fromEntries(m))); await rename(t, f) } catch { /* a missing record only makes the limit 2 hours */ } }
 export const resetDurations = (): void => { durations = null }
+/** What the pod's ComfyUI has (GET /object_info), kept 10 minutes per pod: the next graphs on the pod do not ask again. */
+const infoCache = new Map<string, { at: number; info: nodecheck.ObjectInfo }>()
+export const resetNodeInfo = (): void => infoCache.clear()
+/** The graph against the pod's own nodes, before it is queued: a missing node type or a value that cannot fit its input fails the graph now, with the likely cause, instead of ComfyUI refusing it after the pod has been paid for. A pod that does not answer /object_info is not a reason to stop: the check is skipped. */
+async function checkNodes(i: Internal, r: RunResult, base: string, api: Record<string, unknown>, o: RunOpts, fetchFn: typeof fetch): Promise<void> {
+  if (o.nodeCheck === false) return
+  let info = infoCache.get(base)?.at && Date.now() - infoCache.get(base)!.at < 600_000 ? infoCache.get(base)!.info : null
+  if (!info) {
+    try {
+      const x = await fetchFn(`${base}/object_info`, { signal: AbortSignal.timeout(o.fetchTimeoutMs ?? 60_000) })
+      const j = x.status === 200 ? await x.json() : null
+      if (j && typeof j === 'object' && !Array.isArray(j) && Object.keys(j).length) { info = j as nodecheck.ObjectInfo; infoCache.set(base, { at: Date.now(), info }) }
+    } catch { /* not answered: skipped */ }
+  }
+  if (!info) { note(i, 'Node check skipped: the pod did not give its node list', r.path); return }
+  const issues = nodecheck.check(api, info)
+  for (const w of issues.filter((x) => x.severity === 'warning').slice(0, 5)) note(i, `Note: ${w.text}`, r.path, 'warn')
+  const why = nodecheck.describe(issues)
+  if (why) { r.stage = 'validate'; r.node = issues.find((x) => x.severity === 'error')?.node_id; throw new CoreError(422, why) }
+}
+
 async function runOne(i: Internal, r: RunResult, base: string, o: RunOpts, fetchFn: typeof fetch) {
   const signal = i.abort.signal
   const getJson = async (url: string) => { const x = await fetchFn(url, { signal: AbortSignal.timeout(30_000) }); if (x.status !== 200) throw new CoreError(502, `ComfyUI answered HTTP ${x.status} for ${url.replace(base, '')}`); return x.json() }
@@ -288,6 +311,7 @@ async function runOne(i: Internal, r: RunResult, base: string, o: RunOpts, fetch
   const { api, models, foreign, ui } = await apiGraph(i.job.pod_id, r.path, base, o, fetchFn)
   for (const f of foreign ?? []) note(i, `Model path from another machine rewritten: ${f}`, r.path, 'warn')
   if (models) { r.models = models; note(i, `Pod models applied: ${models.join('; ')}`, r.path) }
+  await checkNodes(i, r, base, api, o, fetchFn)
   if ((o.chunking ?? (settings.chunkedRuns() ? 'on' : 'off')) === 'on') return runChunked(i, r, base, o, fetchFn, api, ui)   // the default path (ADR-056)
   r.stage = 'queue'
   const q = await fetchFn(`${base}/prompt`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: api, client_id: 'pod-manager-runflows', extra_data: { pod_manager: { workflow: r.path } } }), signal: AbortSignal.timeout(60_000) })
