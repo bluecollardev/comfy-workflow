@@ -216,6 +216,7 @@ import { volumesAPI } from '../api/volumes'
 import { errorText } from '../stores/toast'
 import { t } from '../i18n'
 import { useUiStore } from '../stores/ui'
+import { useMountsStore } from '../stores/mounts'
 import RoundFilesModal from './RoundFilesModal.vue'
 import ChooseCardModal from './ChooseCardModal.vue'
 import StepperNav from './StepperNav.vue'
@@ -283,7 +284,7 @@ const stepDone = (n) => (n === 1 ? chosen.value.size > 0 : n === 2 ? stepDone(1)
 const canGoTo = (n) => n === 1 || (n === 2 ? chosen.value.size > 0 : chosen.value.size > 0 && !loadingPlan.value && totalShots.value > 0)
 const stepWhy = (n) => (n === 2 ? t('importRound.hintPick') : !chosen.value.size ? t('importRound.hintPick') : t('importRound.hintShots'))
 const goTo = async (n) => { if (!canGoTo(n)) { error.value = stepWhy(n); return } error.value = ''; step.value = n; if (n === 3) { loadVolumes(); await replan() } }
-const next = async () => { if (!canNext.value) { error.value = step.value === 2 && loadingPlan.value ? t('importRound.loadingPlan') : step.value === 1 ? t('importRound.hintPick') : t('importRound.hintShots'); return } error.value = ''; step.value++; if (step.value === 3) { loadVolumes(); await replan() } }
+const next = async () => { if (!canNext.value) { error.value = step.value === 2 && loadingPlan.value ? t('importRound.loadingPlan') : step.value === 1 ? t('importRound.hintPick') : t('importRound.hintShots'); return } error.value = ''; step.value++; if (step.value === 3) { await loadVolumes(); if (!dcList.value.length) await loadDcs(); presetDefaultCards(); await replan() } }
 const hint = computed(() => (!chosen.value.size ? t('importRound.hintPick') : step.value < 3 ? t('importRound.hintSteps') : !isVolume.value && !volumeId.value ? t('importRound.volumeNone') : !totalShots.value ? t('importRound.hintShots') : t('importRound.hintApprove')))
 const volumes = ref([]), volumeId = ref(''), defaultVolume = ref('')
 // Choose Card (as in Create Pod): a card at a datacenter. The card goes to every shot; the datacenter picks the volume that lives there.
@@ -304,6 +305,19 @@ function onPickCard({ dc, card }) {
   const vs = volumesIn(dc)
   if (dc && (card ? !volumes.value.some((v) => v.id === volumeId.value && v.datacenter === dc) : true)) volumeId.value = vs.length ? (vs.find((v) => v.is_default) || vs[0]).id : ''   // none there: no volume is chosen (a pod cannot leave its volume's datacenter), so Import waits for one
 }
+/** Step 3 opens with the Default Configuration's cards already chosen (the ranked list, else the one default card), at the datacenter the volume lives in: the person changes them with Choose Card, not fills them in. "Cheapest in Stock" (auto) chooses nothing. */
+const mountsStore = useMountsStore()
+function presetDefaultCards() {
+  if (allCards.value.length || !(runWorkflows.value || isVolume.value)) return
+  const c = mountsStore.config; if (!c) return
+  const keys = c.default_cards?.length ? c.default_cards : c.default_gpu && c.default_gpu !== 'auto' ? [c.default_gpu] : []
+  if (!keys.length) return
+  const dc = isVolume.value ? (sourceVolume.value?.datacenter || '') : (volumes.value.find((v) => v.id === volumeId.value)?.datacenter || '')
+  const listed = (key) => { for (const d of [...dcList.value].sort((a, b) => (b.value === dc) - (a.value === dc))) { const k = (d.cards || []).find((x) => x.key === key); if (k) return { key, name: k.name, vram: k.vram || 0 } } return { key, name: key, vram: 0 } }
+  allCards.value = keys.map(listed); cardsDc.value = dc; if (dc) dcChoice.value = dc
+  syncCards()
+}
+watch(runWorkflows, (on) => { if (on && step.value === 3) presetDefaultCards() })   // Run each shot's workflows is ticked on step 3: the default cards come with it
 /** The label and every shot's list follow the ranked cards. */
 function syncCards() {
   allCardLabel.value = allCards.value.map(cardName).join(', ')

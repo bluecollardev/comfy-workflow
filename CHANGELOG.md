@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.7 (unreleased)
+
+- **fix(import): an out-of-stock card no longer refuses a volume-round import.** The pool card having none in stock gave it no price, and the import was refused before the queue's waiter could run. The estimate and cap now use the dearest card that has a price (the plan says so), and each shot waits for a free card: one try a minute, for 12 hours (it was 30 minutes).
+- **feat(import): step 3 of Import Round(s) opens with the Default Configuration's cards chosen** (the ranked list, else the one default card), at the volume's datacenter; Choose Card still changes them.
+
 ## v1.9.6 (2026-12-04)
 
 - **feat(pods): Select Stopped, a bulk delete for old runs.** A button beside Import Round(s) turns on a select mode: a checkbox left of the name on each stopped card, Select All Stopped, Clear, and Delete Selected (n). One confirmation names the pods and says which have no saved log (RunPod does not serve a stopped pod's log; the app still saves one just before each delete). Deletes run one after another; a failed one stays selected.
