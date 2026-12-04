@@ -1,6 +1,7 @@
 <template>
   <BCard class="h-100" body-class="d-flex flex-column" data-testid="pod-card" :data-name="pod.name">
     <div class="d-flex align-items-center gap-2 mb-3">
+      <input v-if="selectable" type="checkbox" class="form-check-input pod-pick flex-shrink-0 m-0" :checked="picked" :title="$t('dashboard.pickTitle')" :aria-label="$t('dashboard.pickTitle')" data-testid="pod-pick" @change="emit('pick')" />
       <span v-if="handle" class="pod-handle text-body-secondary" draggable="true" role="button" :title="$t('pod.dragHandle')" :aria-label="$t('pod.dragHandle')" data-testid="pod-drag-handle" @dragstart="onHandleDragStart" @dragend="emit('dragend')"><i class="fa-solid fa-grip-vertical"></i></span>
       <template v-if="!renaming">
         <span class="fw-semibold fs-6 text-truncate flex-grow-1" style="min-width: 0" :title="pod.runpod_name ? $t('pod.runpodName', { name: pod.runpod_name }) : pod.name" data-testid="pod-name">{{ pod.name }}</span>
@@ -260,9 +261,11 @@ const props = defineProps({
   pod: { type: Object, required: true },
   busy: { type: Boolean, default: false },
   handle: { type: Boolean, default: false },   // show the grip a card is dragged by, to move it to another round (ADR-039)
+  selectable: { type: Boolean, default: false },   // Select Stopped mode: a checkbox left of the name (bulk delete)
+  picked: { type: Boolean, default: false },
   rounds: { type: Array, default: () => [] },   // the rounds a pod can be dropped into (ADR-039)
 })
-const emit = defineEmits(['stop', 'resume', 'delete', 'rename', 'round', 'shot', 'dragstart', 'dragend'])
+const emit = defineEmits(['stop', 'resume', 'delete', 'rename', 'round', 'shot', 'dragstart', 'dragend', 'pick'])
 const gpuText = computed(() => gpuLine(props.pod))
 const ramText = computed(() => (props.pod.status === 'running' ? ramLine(props.pod) : null))
 /** The grip starts the drag; the whole card is the picture that follows the pointer. */
@@ -432,6 +435,7 @@ async function confirmDelete() {
 </script>
 
 <style scoped>
+.pod-pick { width: 1.2rem; height: 1.2rem; cursor: pointer; }
 /* A run in progress: the Run button keeps the success button's hue, mixed toward black (and reads Running) */
 .run-running {
   --bs-btn-bg: color-mix(in srgb, var(--bs-success) 50%, #000);

@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.6 (unreleased)
+
+- **feat(pods): Select Stopped, a bulk delete for old runs.** A button beside Import Round(s) turns on a select mode: a checkbox left of the name on each stopped card, Select All Stopped, Clear, and Delete Selected (n). One confirmation names the pods and says which have no saved log (RunPod does not serve a stopped pod's log; the app still saves one just before each delete). Deletes run one after another; a failed one stays selected.
+
 ## v1.9.5 (2026-12-04)
 
 - **feat(config): the pod image can be Latest** (ADR-077). Default Configuration's Image field is a dropdown (caret): Latest, the newest builds with their push time, Refresh; a clear x circle empties the field. Latest is the default for a new configuration and is resolved when a pod is created to the newest build of our image on the registry (needs a GitHub token that can read packages: `gh auth login`, `GITHUB_TOKEN`, or the connected account); if it cannot be found no pod is made, and the pool never falls back to the stock image. MCP: `image_latest`. A saved image keeps its value until Latest is chosen.
