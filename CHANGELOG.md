@@ -5,6 +5,7 @@ completed items move here. Commit hashes are on `develop`.
 
 ## v1.9.8 (unreleased)
 
+- **feat(activity): the History window is one view of pods, runs, logs and spend (ADR-080).** Two tabs: Pods and Logs, and Jobs & Changes. Pick several pods; one stream of their container and ComfyUI logs plus the History's lines for them (pod events with price, runs that succeeded or failed); Live tail or History with Since, level, search, a grouped warnings-and-errors Summary, Export and a spinner; a spend strip (total, today, per pod, by day). **Watch Runs** records every finished run on any running pod into the History (core `runwatch`, MCP `run_watch`; `pod_logs merged`). The Pods, Spend and Runs tabs are removed.
 - **feat(queue): select several tasks and cancel them together.** Each cancellable task in the Queue's Imports tab has a checkbox; the header checkbox of an import selects all of its cancellable tasks; Cancel Selected (n) asks once (it says how many are running) and cancels them one after another.
 
 ## v1.9.7 (2026-12-04)

@@ -33,6 +33,7 @@ async function loadCore() {
   core.reattach?.adoptAll().then((rs) => { for (const r of rs) if (r.outcome !== 'skipped') console.log(`re-attach: ${r.outcome}: ${r.path || r.id}: ${r.reason}`) }).catch((e) => console.error(`re-attach failed: ${e.message}`))
   core.autopublish.start().catch(() => undefined)   // ADR-050: Auto-publish (off unless a person turned it on): its scheduler and the 60 s look for approved review videos
   core.autosync.start()   // ADR-046: Auto sync's timer (pulls for pods with it on) and the volume reconciler run while the app is open
+  core.runwatch?.resume()   // ADR-080: the run watch, when it was left on
   core.pods.startWatches()   // ADR-042 section 19: a pod waiting for a free card is tried again while the app is open
   // Events written by another process (the MCP server of another session, the CLI) arrive through the file.
   try { const hf = core.paths.historyFile(); require('node:fs').mkdirSync(path.dirname(hf), { recursive: true }); require('node:fs').watch(path.dirname(hf), (_ev, name) => { if (name === path.basename(hf)) push() }) } catch { /* in-process changes still push */ }
@@ -261,7 +262,8 @@ const TABLE = {
     backfill: (c, op, o) => { const p = c.publish, x = o || {}; if (op === 'scan') return p.scan(x); if (op === 'inventory') return p.inventory(x.job_id || undefined); if (op === 'plan') return p.backfillPlan(x); if (op === 'run') return p.backfillRun(x); throw Object.assign(new Error('op is scan, inventory, plan or run'), { status: 400 }) },   // ADR-050 Backfill: what the outputs hold, then upload them as they are
   },
   applogs: { list: (c) => c.applogs.list(), read: (c, name, o) => c.applogs.read(String(name || ''), o || {}), purge: (c, o) => c.applogs.purge(o || {}) },   // the application's own log in the config folder
-  podlogs: { save: (c, podId, o) => c.podlogs.save(String(podId || ''), o || {}), list: (c, o) => c.podlogs.list(o || {}), read: (c, name, o) => c.podlogs.read(String(name || ''), o || {}), purge: (c, o) => c.podlogs.purge(o || {}) },   // pod logs kept in the config folder, never deleted
+  podlogs: { save: (c, podId, o) => c.podlogs.save(String(podId || ''), o || {}), list: (c, o) => c.podlogs.list(o || {}), read: (c, name, o) => c.podlogs.read(String(name || ''), o || {}), purge: (c, o) => c.podlogs.purge(o || {}), merged: (c, o) => c.podlogs.merged(o || {}) },   // pod logs kept in the config folder, never deleted
+  runwatch: { status: (c) => c.runwatch.status(), start: (c, o) => c.runwatch.start(o || {}), stop: (c) => c.runwatch.stop(), report: (c) => c.runwatch.report() },   // ADR-080: finished runs on any running pod go into the History
   dpxfix: { run: (c, o) => c.dpxfix.run(o || {}), plan: (c, o) => c.dpxfix.plan(o || {}) },   // corrected copies of DPX frames for delivery (Tunnel V11 plan, section 9)
   manifestcheck: { check: (c, o) => c.manifestcheck.check(o || {}), plan: (c, o) => c.manifestcheck.plan(o || {}), run: (c, o) => c.manifestcheck.run(o || {}) },   // RETURN-MANIFEST.json checked and rebuilt from the element manifests (ADR-055 section 14)
   dpxmake: { run: (c, o) => c.dpxmake.run(o || {}), plan: (c, o) => c.dpxmake.plan(o || {}) },   // unpack a master video into a 16-bit DPX sequence on the pod (Tunnel V11 plan, section 12 step 2)

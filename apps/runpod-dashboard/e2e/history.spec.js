@@ -9,27 +9,6 @@ const openHistory = async (page) => {
 }
 
 test.describe('history', () => {
-  test('Pods tab lists pod events', async ({ page }) => {
-    await page.goto('/')
-    const d = await openHistory(page)
-    await expect(d.getByTestId('history-pod-row')).toHaveCount(2)
-    await expect(d.getByTestId('history-action').first()).toBeVisible()
-    await expect(d.getByTestId('history-pods')).toContainText('ComfyUI-Dev')
-    await expect(d.getByTestId('history-pods')).toContainText('RTX 4090')
-    await expect(d.getByTestId('history-pods')).toContainText('EU-RO-1')
-  })
-
-  test('Spend tab shows total, sessions, days, note and running badge', async ({ page }) => {
-    await page.goto('/')
-    const d = await openHistory(page)
-    await d.getByRole('tab', { name: t('history.tabSpend') }).click()
-    await expect(d.getByTestId('history-total')).toHaveText('$1.73')
-    await expect(d.getByTestId('history-session')).toContainText('2.50')
-    await expect(d.getByTestId('history-day')).toContainText('2026-11-03')
-    await expect(d.getByTestId('history-note')).toContainText('RunPod bills the truth')
-    await expect(d.getByTestId('history-running-now')).toHaveText(t('history.runningNow', { n: 1 }))
-  })
-
   test('Jobs tab shows jobs with state, size and error', async ({ page }) => {
     await page.goto('/')
     const d = await openHistory(page)
@@ -57,140 +36,12 @@ test.describe('history', () => {
     await expect(d.getByTestId('history-job-row').first().getByTestId('history-via-app')).toHaveText(t('history.viaApp'))
   })
 
-  test('Pods rows say whether the app or an MCP client did it', async ({ page }) => {
-    await page.goto('/')
-    const d = await openHistory(page)
-    const pods = d.getByTestId('history-pods')
-    await expect(pods.getByTestId('history-via-mcp')).toHaveCount(1)
-    await expect(pods.getByTestId('history-via-mcp')).toHaveText(t('history.viaMcp'))
-    await expect(pods.getByTestId('history-via-mcp')).toHaveAttribute('title', t('history.viaMcpTitle', { tool: 'create_pod', who: 'Lucas' }))
-    await expect(pods.getByTestId('history-via-app')).toHaveCount(1)
-  })
-
-  test('a ComfyUI run expands to its messages, error detail and outputs', async ({ page, context }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-    await page.goto('/')
-    const d = await openHistory(page)
-    await d.getByRole('tab', { name: t('history.tabRuns') }).click()
-    await expect(d.getByTestId('history-run-detail')).toHaveCount(0)
-    await d.getByTestId('history-run').nth(1).click()
-    const det = d.getByTestId('history-run-detail')
-    await expect(det.getByTestId('history-run-error-message')).toHaveText('CUDA out of memory')
-    await expect(det.getByTestId('history-run-node')).toContainText('KSampler')
-    await expect(det.getByTestId('history-run-node')).toContainText('12')
-    await expect(det.getByTestId('history-run-exception')).toContainText('torch.OutOfMemoryError')
-    await expect(det.getByTestId('history-run-traceback')).toContainText('Traceback (most recent call last)')
-    await expect(det.getByTestId('history-run-message')).toHaveCount(2)
-    await expect(det.getByTestId('history-run-message').nth(1)).toContainText('execution_error')
-    await det.getByTestId('history-run-copy').click()
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('torch.OutOfMemoryError: CUDA out of memory')
-    await d.getByTestId('history-run').nth(1).click()
-    await expect(d.getByTestId('history-run-detail')).toHaveCount(0)
-    await d.getByTestId('history-run').first().click()
-    await expect(d.getByTestId('history-run-detail')).toContainText('shots/plate_0001.png')
-    await expect(d.getByTestId('history-run-error-detail')).toHaveCount(0)
-  })
-
-  test('the ComfyUI log: levels, text filter, errors badge, copy', async ({ page, api, context }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-    await page.goto('/')
-    const d = await openHistory(page)
-    await d.getByRole('tab', { name: t('history.tabRuns') }).click()
-    const log = d.getByTestId('history-comfy-log')
-    await expect(log.getByTestId('history-log-line')).toHaveCount(3)
-    await expect(log.getByTestId('history-log-errors')).toHaveText(t('history.logErrorCount', { n: 1 }))
-    await expect(log.getByTestId('history-log-line').nth(2).getByTestId('history-log-badge')).toHaveText('error')
-    await log.getByTestId('history-log-level').selectOption('warning')
-    await expect(log.getByTestId('history-log-line')).toHaveCount(2)
-    await expect.poll(() => api.calls.some((c) => c.path === '/history/logs' && c.query?.level === 'warnings')).toBe(true)
-    await log.getByTestId('history-log-level').selectOption('error')
-    await expect(log.getByTestId('history-log-line')).toHaveCount(1)
-    await expect(log).toContainText('CUDA out of memory')
-    await log.getByTestId('history-log-level').selectOption('all')
-    await expect(log.getByTestId('history-log-line')).toHaveCount(3)
-    await log.getByTestId('history-log-text').fill('xformers')
-    await expect(log.getByTestId('history-log-line')).toHaveCount(1)
-    await expect(log).toContainText('falling back')
-    await log.getByTestId('history-log-text').fill('nothing like this')
-    await expect(log.getByTestId('history-log-empty')).toBeVisible()
-    await log.getByTestId('history-log-text').fill('')
-    await log.getByTestId('history-log-copy').click()
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('ERROR Failed to validate prompt')
-  })
-
-  test('the ComfyUI log refreshes by itself while Auto-refresh is on', async ({ page, api }) => {
-    await page.goto('/')
-    const d = await openHistory(page)
-    await d.getByRole('tab', { name: t('history.tabRuns') }).click()
-    const log = d.getByTestId('history-comfy-log')
-    await expect(log.getByTestId('history-log-line')).toHaveCount(3)
-    api.state.history.logs['pod-aaaaaaaa'].entries.push({ ts: '2026-11-03T11:11:00Z', level: 'error', text: 'later failure' })
-    await expect(log.getByTestId('history-log-line')).toHaveCount(4, { timeout: 12000 })
-    await expect(log.getByTestId('history-log-errors')).toHaveText(t('history.logErrorCount', { n: 2 }))
-    await log.getByTestId('history-log-auto').uncheck()
-    const n = api.calls.filter((c) => c.path === '/history/logs').length
-    await page.waitForTimeout(6000)
-    expect(api.calls.filter((c) => c.path === '/history/logs').length).toBe(n)
-    await log.getByTestId('history-log-refresh').click()
-    await expect.poll(() => api.calls.filter((c) => c.path === '/history/logs').length).toBeGreaterThan(n)
-  })
-
-  test('a log error is shown, not thrown', async ({ page, api }) => {
-    api.state.history.logs = {}
-    await page.goto('/')
-    const d = await openHistory(page)
-    await d.getByRole('tab', { name: t('history.tabRuns') }).click()
-    await expect(d.getByTestId('history-log-error')).toContainText('is not running')
-    await expect(d.getByTestId('history-log-errors')).toHaveCount(0)
-  })
-
-  test('an empty log says so', async ({ page, api }) => {
-    api.state.history.logs['pod-aaaaaaaa'].entries = []
-    await page.goto('/')
-    const d = await openHistory(page)
-    await d.getByRole('tab', { name: t('history.tabRuns') }).click()
-    await expect(d.getByTestId('history-log-empty')).toHaveText(t('history.logEmpty'))
-  })
-
-  test('ComfyUI runs tab reads the running pod, with Refresh', async ({ page, api }) => {
-    await page.goto('/')
-    const d = await openHistory(page)
-    await d.getByRole('tab', { name: t('history.tabRuns') }).click()
-    await expect(d.getByTestId('history-run')).toHaveCount(2)
-    await expect(d.getByTestId('history-run').first()).toContainText('abcdef12')
-    await expect(d.getByTestId('history-run').first()).toContainText('shots/plate_0001.png')
-    await expect(d.getByTestId('history-run').first()).toContainText('42.5 s')
-    await expect(d.getByTestId('history-run').nth(1)).toContainText('CUDA out of memory')
-    await expect(d.getByTestId('history-run-cost').first()).toHaveText('$0.0081')
-    await expect(d.getByTestId('history-run-cost').first()).toHaveAttribute('title', t('history.costTitle'))
-    await expect(d.getByTestId('history-run-cost').nth(1)).toHaveText('—')
-    await expect(d.getByTestId('history-runs-total')).toHaveText(t('history.runsTotal', { n: 2, min: 0.7, cost: '$0.0081' }))
-    await d.getByTestId('history-run').first().click()
-    await expect(d.getByTestId('history-run-detail-cost')).toContainText('$0.0081')
-    const before = api.calls.filter((c) => c.path === '/history/runs').length
-    await d.getByTestId('history-runs-refresh').click()
-    await expect.poll(() => api.calls.filter((c) => c.path === '/history/runs').length).toBeGreaterThan(before)
-  })
-
   test('empty states', async ({ page, api }) => {
     api.state.history = { events: [], spend: { total: 0, running_now: 0, sessions: [], by_day: [], note: '' }, runs: { 'pod-aaaaaaaa': [] }, logs: { 'pod-aaaaaaaa': { entries: [], truncated: false } } }
     await page.goto('/')
     const d = await openHistory(page)
-    await expect(d.getByTestId('history-pods-empty')).toBeVisible()
-    await d.getByRole('tab', { name: t('history.tabSpend') }).click()
-    await expect(d.getByTestId('history-spend-empty')).toBeVisible()
     await d.getByRole('tab', { name: t('history.tabJobs') }).click()
     await expect(d.getByTestId('history-jobs-empty')).toBeVisible()
-    await d.getByRole('tab', { name: t('history.tabRuns') }).click()
-    await expect(d.getByTestId('history-runs-empty')).toBeVisible()
-  })
-
-  test('a runs error is shown, not thrown', async ({ page, api }) => {
-    api.state.history.runs = {}
-    await page.goto('/')
-    const d = await openHistory(page)
-    await d.getByRole('tab', { name: t('history.tabRuns') }).click()
-    await expect(d.getByTestId('history-runs-error')).toContainText('is not running')
   })
 
   test('Export saves JSON and CSV files', async ({ page }) => {
@@ -209,10 +60,11 @@ test.describe('history', () => {
   test('the open window updates by itself (a poll in a browser, a push in the app)', async ({ page, api }) => {
     await page.goto('/')
     const d = await openHistory(page)
-    await expect(d.getByTestId('history-pod-row')).toHaveCount(2)
-    api.state.history.events.unshift({ ts: '2026-11-04T10:00:00Z', kind: 'pod', action: 'stopped', pod_id: 'pod-x', name: 'Stopped-elsewhere', gpu: 'A40', datacenter: 'EU-SE-1' })
-    await expect(d.getByTestId('history-pod-row')).toHaveCount(3, { timeout: 12000 })
-    await expect(d.getByTestId('history-pods')).toContainText('Stopped-elsewhere')
+    await d.getByRole('tab', { name: t('history.tabJobs') }).click()
+    const before = await d.getByTestId('history-job-row').count()
+    api.state.history.events.unshift({ ts: '2026-11-04T10:00:00Z', kind: 'job', job: 'sync', state: 'done', what: 'Appeared-elsewhere', pod_name: 'x' })
+    await expect(d.getByTestId('history-job-row')).toHaveCount(before + 1, { timeout: 12000 })
+    await expect(d.getByTestId('history-jobs')).toContainText('Appeared-elsewhere')
   })
 
   test('Jobs & Changes filters: kind, state, where it came from and a search, with a count and a way back', async ({ page }) => {

@@ -15,15 +15,15 @@ import { configDir } from './paths.js'
 
 export const logsDir = () => process.env.POD_LOGS_DIR || join(configDir(), 'pod-logs')
 export interface SavedLog { name: string; path: string; bytes: number; modified: string }
-export interface Deps { now(): Date; container(podId: string, signal: AbortSignal): Promise<{ ts: string; source: string; line: string }[]>; comfy(podId: string): Promise<string[]>; name(podId: string): string }
+export interface Deps { now(): Date; container(podId: string, signal: AbortSignal, o?: { quiet_ms?: number; total_ms?: number }): Promise<{ ts: string; source: string; line: string }[]>; comfy(podId: string): Promise<string[]>; name(podId: string): string }
 const defaults = (): Deps => ({
   now: () => new Date(),
   name: (id) => podnames.get(id) || id,
-  container: async (podId, signal) => {
+  container: async (podId, signal, o) => {
     const out: { ts: string; source: string; line: string }[] = []
     let quiet: NodeJS.Timeout | null = null
-    const ac = new AbortController(), stop = () => ac.abort(), kick = () => { if (quiet) clearTimeout(quiet); quiet = setTimeout(stop, 6000) }
-    const total = setTimeout(stop, 25_000); signal.addEventListener('abort', stop, { once: true }); kick()
+    const ac = new AbortController(), stop = () => ac.abort(), kick = () => { if (quiet) clearTimeout(quiet); quiet = setTimeout(stop, o?.quiet_ms ?? 6000) }
+    const total = setTimeout(stop, o?.total_ms ?? 25_000); signal.addEventListener('abort', stop, { once: true }); kick()
     try { await pods.logs(podId, { tail: 3000 }, (e) => { out.push({ ts: e.ts, source: e.source, line: e.line }); kick() }, ac.signal) } catch { /* what arrived is kept */ } finally { clearTimeout(total); if (quiet) clearTimeout(quiet) }
     return out
   },
@@ -75,4 +75,93 @@ export async function purge(o: { pod_id?: string; confirmed?: boolean } = {}): P
   for (const day of await readdir(logsDir()).catch(() => [] as string[])) await rmdir(join(logsDir(), day)).catch(() => undefined)   // an empty day folder goes; a full one stays
   history.record({ kind: 'change', area: 'outputs', action: 'pod logs deleted', what: o.pod_id ? `pod ${o.pod_id}` : 'all pods', detail: `${logs.length} saved log(s), ${bytes} bytes, by the person's request` })
   return { deleted: logs.length, bytes }
+}
+
+// ----- one viewer for several pods (docs/ADR-080) -----
+
+export type Level = 'error' | 'warning' | 'info'
+/** `event` entries are the History's lines for the pod (created, started, stopped, a run that succeeded or failed, a pull, a sync...): `what` names it, `state` is its outcome. */
+export interface MergedEntry { ts: string | null; pod_id: string; pod_name: string; source: 'container' | 'comfy' | 'saved' | 'event'; level: Level; text: string; what?: string; state?: string }
+export interface MergedPod { id: string; name: string; live: number; saved: number; note?: string }
+export interface Merged { entries: MergedEntry[]; pods: MergedPod[]; truncated: boolean; total: number }
+const levelOf = (text: string): Level => (/\b(error|exception|traceback|failed|fatal|cuda out of memory|oom)\b/i.test(text) ? 'error' : /\b(warn|warning)\b/i.test(text) ? 'warning' : 'info')
+const TS = /^(\d{4}-\d\d-\d\dT[\d:.]+Z?)\s/
+/** A saved log's lines back into entries: the container section (`ts source line`) and the ComfyUI section (`ts [level] text`); the header and the section titles are skipped. */
+export function parseSaved(text: string, pod: { id: string; name: string }): MergedEntry[] {
+  const out: MergedEntry[] = []
+  let section: 'container' | 'comfy' | null = null
+  for (const raw of text.split('\n')) {
+    if (raw.startsWith('--- RunPod container')) { section = 'container'; continue }
+    if (raw.startsWith('--- ComfyUI server log')) { section = 'comfy'; continue }
+    if (!section || !raw.trim()) continue
+    const base = { pod_id: pod.id, pod_name: pod.name, source: 'saved' as const }
+    if (section === 'comfy') { const m = /^(\S*)\s*\[(error|warning|info)\]\s?(.*)$/.exec(raw); out.push(m ? { ...base, ts: m[1] || null, level: m[2] as Level, text: m[3] } : { ...base, ts: null, level: levelOf(raw), text: raw }); continue }
+    const m = TS.exec(raw), rest = m ? raw.slice(m[0].length) : raw
+    out.push({ ...base, ts: m ? m[1] : null, level: levelOf(rest), text: rest.replace(/^(stdout|stderr|system|container)\s/, (s) => `[${s.trim()}] `) })
+  }
+  return out
+}
+/**
+ * The logs of several pods in one list, oldest first, each line tagged with its pod. mode live (default, the tail): a running pod's live RunPod container and ComfyUI logs; a pod that
+ * is stopped (or whose live read gave nothing) shows the newest log the app saved for it. mode history: only the saved logs, every file of each pod (newest 30; `since` an ISO day or
+ * time keeps the files modified after it), the lines repeated between snapshots shown once. level: all | warnings (warnings and
+ * errors) | errors; text: only lines containing it; lines: the newest N (default 1000, at most 5000). Read-only; a pod that cannot be read is a note on that pod.
+ */
+export async function merged(o: { pod_ids?: string[]; level?: string; text?: string; lines?: number; mode?: 'live' | 'history'; since?: string; events?: boolean; changes?: boolean } = {}): Promise<Merged> {
+  const ids = [...new Set((o.pod_ids || []).map(String))]
+  if (!ids.length && o.changes !== true) throw bad('Choose at least one pod (pod_ids)')
+  if (ids.some((id) => !/^[A-Za-z0-9]+$/.test(id))) throw bad('pod_ids holds something that is not a pod id')
+  if (ids.length > 20) throw bad('At most 20 pods at once')
+  const level = o.level || 'all'; if (!['all', 'warnings', 'errors'].includes(level)) throw bad('level is all, warnings or errors')
+  const cap = Math.min(5000, Math.max(1, Math.floor(Number(o.lines)) || 1000)), needle = String(o.text ?? '').trim().toLowerCase(), history_ = o.mode === 'history'
+  if (o.mode && !['live', 'history'].includes(o.mode)) throw bad('mode is live or history')
+  const since = o.since ? Date.parse(o.since) : NaN; if (o.since && Number.isNaN(since)) throw bad('since is a date or an ISO time')
+  const perPod = await Promise.all(ids.map(async (id) => {
+    const name = deps.name(id), pod: MergedPod = { id, name, live: 0, saved: 0 }, entries: MergedEntry[] = []
+    if (!history_) {
+      try {
+        const [container, comfy] = await Promise.all([deps.container(id, new AbortController().signal, { quiet_ms: 1500, total_ms: 8000 }), deps.comfy(id)])   // the tail is read fast: a log that has stopped for 1.5 s is all there is
+        for (const e of container) entries.push({ ts: e.ts || null, pod_id: id, pod_name: name, source: 'container', level: levelOf(e.line), text: e.line })
+        for (const raw of comfy) {
+          const m = /^(\S*)\s*\[(error|warning|info)\]\s?(.*)$/.exec(raw)
+          if (raw.startsWith("(ComfyUI's own log could not be read")) { pod.note = raw.slice(1, -1); continue }
+          entries.push(m ? { ts: m[1] || null, pod_id: id, pod_name: name, source: 'comfy', level: m[2] as Level, text: m[3] } : { ts: null, pod_id: id, pod_name: name, source: 'comfy', level: levelOf(raw), text: raw })
+        }
+        pod.live = entries.length
+      } catch (e) { pod.note = String((e as Error).message).slice(0, 160) }
+    }
+    if (history_ || !pod.live) {
+      const { logs } = await list({ pod_id: id })
+      const files = (history_ ? logs.filter((l) => Number.isNaN(since) || Date.parse(l.modified) >= since).slice(0, 30) : logs.slice(0, 1))   // list is newest first
+      const seen = new Set<string>()
+      for (const f of files.reverse()) {
+        try {
+          for (const e of parseSaved((await read(f.name)).text, { id, name })) { const k = `${e.ts}|${e.text}`; if (history_ && seen.has(k)) continue; seen.add(k); entries.push(e); pod.saved++ }
+        } catch { /* an unreadable file is skipped */ }
+      }
+      if (!files.length) pod.note = pod.note ? `${pod.note}; no saved log either` : history_ ? 'no saved log for this pod' : 'no live log and no saved log'
+      else if (!history_) pod.note = `${pod.note ? `${pod.note}; ` : ''}showing the log saved ${files[0].modified.slice(0, 16).replace('T', ' ')}`
+    }
+    return { pod, entries }
+  }))
+  // the History's own lines for these pods (lifecycle, runs, pulls, syncs), in the same list: pods and runs together
+  const evs: MergedEntry[] = []
+  const price = (n?: number | null) => (n ? ` · $${n}/h` : '')
+  if (o.events !== false) for (const e of history.list({ limit: 5000 })) {
+    const id = (e as { pod_id?: string }).pod_id || ''
+    if (id ? !ids.includes(id) : (o.changes !== true || e.kind === 'pod')) continue   // a line with no pod (a volume made, the configuration saved) comes only with changes: true
+    if (!Number.isNaN(since) && Date.parse(e.ts) < since) continue
+    const name = id ? perPod.find((p) => p.pod.id === id)?.pod.name || id : '(app)'
+    if (e.kind === 'pod') evs.push({ ts: e.ts, pod_id: id, pod_name: name, source: 'event', level: 'info', what: `pod ${e.action}`, state: e.action, text: `pod ${e.action}${e.gpu ? ` · ${e.gpu}` : ''}${price(e.cost_per_hr)}${e.datacenter ? ` · ${e.datacenter}` : ''}${e.detail ? ` · ${e.detail}` : ''}` })
+    else if (e.kind === 'change') evs.push({ ts: e.ts, pod_id: '', pod_name: '(app)', source: 'event', level: 'info', what: e.area, state: 'change', text: `${e.action} ${e.what}${e.detail ? ` · ${e.detail}` : ''}` })
+    else evs.push({ ts: e.ts, pod_id: id, pod_name: name, source: 'event', level: e.state === 'failed' ? 'error' : e.state === 'done' ? 'info' : 'warning', what: e.job, state: e.state, text: `${e.job} ${e.state}: ${e.what}${e.error ? ` — ${e.error}` : ''}${e.detail ? ` · ${e.detail}` : ''}` })
+  }
+  perPod.push({ pod: { id: '', name: '', live: 0, saved: 0 }, entries: evs })
+  let all = perPod.flatMap((p, pi) => p.entries.map((e, i) => ({ e, k: [e.ts || '', pi, i] as [string, number, number] })))
+  all.sort((a, b) => (a.k[0] && b.k[0] ? a.k[0].localeCompare(b.k[0]) : 0) || a.k[1] - b.k[1] || a.k[2] - b.k[2])   // by time; a line without one stays where its pod put it
+  let entries = all.map((x) => x.e)
+  if (level !== 'all') entries = entries.filter((e) => (level === 'errors' ? e.level === 'error' : e.level !== 'info'))
+  if (needle) entries = entries.filter((e) => e.text.toLowerCase().includes(needle) || e.pod_name.toLowerCase().includes(needle))
+  const total = entries.length
+  return { entries: entries.slice(-cap), pods: perPod.slice(0, ids.length).map((p) => p.pod), truncated: total > cap, total }
 }
