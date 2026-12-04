@@ -13,7 +13,8 @@ test.describe('dashboard', () => {
     await page.getByTestId('pods-select-all').click()
     await expect(page.getByTestId('pods-select-count')).toContainText('1 of 1')
     await page.getByTestId('pods-delete-selected').click()
-    await expect(page.locator('.modal.show')).toContainText(t('dashboard.logsMissing', { n: 1, names: 'ComfyUI-Batch' }))   // no saved log for it in the fixture
+    await expect(page.getByTestId('confirm-message')).toContainText('• ComfyUI-Batch')
+    await expect(page.getByTestId('confirm-message')).toContainText(t('dashboard.noSavedLog'))   // no saved log for it in the fixture
     await answerConfirm(page, false)   // No: nothing is deleted, the selection stays
     await expect(page.getByTestId('pods-select-count')).toContainText('1 of 1')
     await page.getByTestId('pods-delete-selected').click()
