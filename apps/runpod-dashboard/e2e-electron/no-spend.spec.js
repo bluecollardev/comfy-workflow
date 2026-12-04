@@ -57,7 +57,7 @@ test.describe('the app in no-spend mode', () => {
     await expect(toast(page).last()).toContainText(t('toast.configSaved'))
     await expect(dialog).toBeHidden()
     await openCreatePod(page)
-    await expect(page.getByTestId('pod-mounts-group')).toContainText(t('form.summaryMapped', { mapped: 1, total: 3, links: 0 }))
+    await expect(page.getByTestId('pod-mounts-group')).toContainText(t('form.summaryMapped', { mapped: 1, total: 4, links: 0 }))
   })
 })
 
