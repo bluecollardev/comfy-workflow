@@ -33,6 +33,7 @@
       </aside>
       <section class="activity-main flex-grow-1 p-3 min-w-0">
         <div class="d-flex flex-wrap align-items-center gap-2 mb-2" data-testid="activity-toolbar">
+          <BFormCheckbox v-if="mode === 'history'" :model-value="watch.enabled" switch class="mb-0 me-2" :title="$t('activity.watchRunsTitle')" data-testid="activity-watch-runs" @update:model-value="setWatch">{{ $t('activity.watchRuns') }}</BFormCheckbox>
           <BFormSelect v-model="level" size="sm" class="w-auto" :aria-label="$t('activity.levelAll')" data-testid="activity-level" :options="[{ value: 'all', text: $t('activity.levelAll') }, { value: 'warnings', text: $t('activity.levelWarnings') }, { value: 'errors', text: $t('activity.levelErrors') }]" />
           <BFormSelect v-if="mode === 'history'" v-model="since" size="sm" class="w-auto" :aria-label="$t('activity.since')" data-testid="activity-since" :options="[{ value: '', text: $t('activity.sinceAny') }, { value: '1h', text: $t('activity.since1h') }, { value: '24h', text: $t('activity.since24h') }, { value: '7d', text: $t('activity.since7d') }]" />
           <div class="input-group input-group-sm w-auto flex-grow-1" style="max-width: 24rem">
@@ -43,14 +44,14 @@
           <label class="d-inline-flex align-items-center gap-1 text-body-secondary mb-0 small" :title="$t('activity.keepLogsTitle')">
             <BFormSelect :model-value="watch.log_every_s ?? 180" size="sm" class="w-auto" data-testid="activity-keep-logs" :options="keepOptions" @update:model-value="setKeep" />
           </label>
-          <BButton v-if="mode === 'history'" size="sm" variant="outline-light" data-testid="activity-refresh" @click="load"><i class="fa-solid fa-rotate me-1"></i>{{ $t('activity.refresh') }}</BButton>
-          <BButton size="sm" variant="outline-light" class="ms-auto" :disabled="!entries.length" data-testid="activity-export" @click="exportText"><i class="fa-solid fa-file-export me-1"></i>{{ $t('activity.export') }}</BButton>
+          <BButton v-if="mode === 'history'" size="sm" variant="outline-light" class="ms-auto" data-testid="activity-refresh" @click="load"><i class="fa-solid fa-rotate me-1"></i>{{ $t('activity.refresh') }}</BButton>
+          <BButton size="sm" variant="outline-light" :class="{ 'ms-auto': mode === 'live' }" :disabled="!entries.length" data-testid="activity-export" @click="exportText"><i class="fa-solid fa-file-export me-1"></i>{{ $t('activity.export') }}</BButton>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-3 mb-2 small" data-testid="activity-watch">
           <template v-if="mode === 'live'">
             <BFormCheckbox v-model="follow" switch class="small mb-0" data-testid="activity-follow">{{ $t('activity.follow') }}</BFormCheckbox>
           </template>
-          <BFormCheckbox :model-value="watch.enabled" switch class="mb-0" :title="$t('activity.watchRunsTitle')" data-testid="activity-watch-runs" @update:model-value="setWatch">{{ $t('activity.watchRuns') }}</BFormCheckbox>
+          <BFormCheckbox v-if="mode === 'live'" :model-value="watch.enabled" switch class="mb-0" :title="$t('activity.watchRunsTitle')" data-testid="activity-watch-runs" @update:model-value="setWatch">{{ $t('activity.watchRuns') }}</BFormCheckbox>
           <BButton v-if="mode === 'live'" size="sm" :variant="paused ? 'warning' : 'outline-light'" class="ms-auto" data-testid="activity-pause" @click="paused = !paused"><i class="fa-solid me-1" :class="paused ? 'fa-play' : 'fa-pause'"></i>{{ paused ? $t('activity.resume') : $t('activity.pause') }}</BButton>
         </div>
         <div data-testid="activity-totals" class="d-flex flex-wrap align-items-baseline gap-2 mb-2 small">
