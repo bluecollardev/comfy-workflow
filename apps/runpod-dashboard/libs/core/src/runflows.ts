@@ -14,6 +14,7 @@ import * as pods from './pods.js'
 import * as rp from './runpod.js'
 import * as podpull from './podpull.js'
 import * as podmodels from './podmodels.js'
+import * as foreignpaths from './foreignpaths.js'
 import * as shots from './shots.js'
 import * as outputruns from './outputruns.js'
 import * as autosync from './autosync.js'
@@ -238,7 +239,7 @@ export function outcomeOf(entry: { status?: { status_str?: string; completed?: b
 }
 
 /** A panel graph as an API graph ready to queue: fetched from the pod, converted, the pod's model choice applied, the locked-shot rule checked. */
-export async function apiGraph(podId: string, path: string, base: string, o: RunOpts, fetchFn: typeof fetch): Promise<{ api: Record<string, unknown>; models?: string[]; ui: unknown }> {
+export async function apiGraph(podId: string, path: string, base: string, o: RunOpts, fetchFn: typeof fetch): Promise<{ api: Record<string, unknown>; models?: string[]; foreign?: string[]; ui: unknown }> {
   // a ComfyUI that is busy or still loading can take longer than 30 s to hand over a 40 KB graph: ask again (up to 3 times, the wait growing) before the graph is failed with "The operation was aborted due to timeout"
   const getJson = async (url: string) => {
     for (let k = 1; ; k++) {
@@ -260,9 +261,10 @@ export async function apiGraph(podId: string, path: string, base: string, o: Run
   }
   const chosen = podmodels.apply(api, podmodels.effective(podId))   // the pod's own VAE / diffusion model (ADR-042)
   const models = chosen.applied.length || chosen.skipped.length ? [...chosen.applied.map((a) => `${a.slot}: ${a.to} (was ${a.from || 'unset'})`), ...chosen.skipped] : undefined
+  const foreign = foreignpaths.rewriteForeignModelPaths(api).map(foreignpaths.describe)   // a model path saved on another machine becomes the pod's own
   const gate = shots.lockedIn(api, o.projectRoot)
   if (gate.locked.length) throw new CoreError(403, `Refused: the graph names locked shot${gate.locked.length === 1 ? '' : 's'} ${gate.locked.join(', ')}; client-approved shots are never run by us.`)
-  return { api, models, ui }
+  return { api, models, ...(foreign.length ? { foreign } : {}), ui }
 }
 
 /** The pod's own log lines (RunPod's system log and the container's) since `sinceIso`, read for a few seconds: where "triggered memory limits (OOM)" and "exit code 137" show up when the container is killed. Never throws. */
@@ -283,7 +285,8 @@ async function runOne(i: Internal, r: RunResult, base: string, o: RunOpts, fetch
   const signal = i.abort.signal
   const getJson = async (url: string) => { const x = await fetchFn(url, { signal: AbortSignal.timeout(30_000) }); if (x.status !== 200) throw new CoreError(502, `ComfyUI answered HTTP ${x.status} for ${url.replace(base, '')}`); return x.json() }
   note(i, 'Converting the graph to an API graph', r.path); r.stage = 'load'
-  const { api, models, ui } = await apiGraph(i.job.pod_id, r.path, base, o, fetchFn)
+  const { api, models, foreign, ui } = await apiGraph(i.job.pod_id, r.path, base, o, fetchFn)
+  for (const f of foreign ?? []) note(i, `Model path from another machine rewritten: ${f}`, r.path, 'warn')
   if (models) { r.models = models; note(i, `Pod models applied: ${models.join('; ')}`, r.path) }
   if ((o.chunking ?? (settings.chunkedRuns() ? 'on' : 'off')) === 'on') return runChunked(i, r, base, o, fetchFn, api, ui)   // the default path (ADR-056)
   r.stage = 'queue'
