@@ -5,6 +5,7 @@ completed items move here. Commit hashes are on `develop`.
 
 ## v1.9.8 (unreleased)
 
+- **fix(run-watch): it does not ask RunPod while RunPod is limiting requests**, and says so once instead of a note a minute.
 - **fix(pods): a pod the queue made on another machine shows in its round.** The round map lives on the machine that made the pod, so Binc's `queue-<round>-<n>` pods sat under No round here; the round is now read from the name (shown only, nothing written, a round chosen here wins).
 - **fix(config): `BDropdownDivider` is registered** (the Latest image dropdown's divider was logging a Vue warning 180 times a day).
 - **fix(images): Latest asks GitHub `/orgs/` first, then `/users/`,** and a 403 or 404 says what to grant (read:packages, Read on the package) instead of a bare error.
