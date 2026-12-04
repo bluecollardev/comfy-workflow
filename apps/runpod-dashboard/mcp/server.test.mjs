@@ -262,7 +262,7 @@ test('datacenters and volumes: list, create with a named yes, default, refused d
   assert.equal(def.volume.is_default, true); assert.deepEqual(def.configuration, { network_volume_id: vol.id, data_center_id: 'EU-RO-1' })
   const cfg = jsonOf(ok(await call('get_configuration')))
   assert.equal(cfg.volume, vol.id); assert.equal(cfg.datacenter, 'EU-RO-1'); assert.equal(cfg.dry_run, true); assert.equal(cfg.mode, 'dev'); assert.equal(cfg.mount_path, '/workspace')
-  assert.deepEqual(cfg.folders.map((f) => f.key), ['project', 'plates', 'comfy-shared']); assert.equal(cfg.folders[0].local, join(dir, 'project')); assert.equal(cfg.folders[0].exists, true); assert.equal(cfg.folders[1].local, null); assert.equal(cfg.folders[0].on_pod, '/workspace/project')
+  assert.deepEqual(cfg.folders.map((f) => f.key), ['project', 'plates', 'comfy-shared', 'custom-nodes']); assert.equal(cfg.folders[0].local, join(dir, 'project')); assert.equal(cfg.folders[0].exists, true); assert.equal(cfg.folders[1].local, null); assert.equal(cfg.folders[0].on_pod, '/workspace/project')
   assert.equal(typeof cfg.idle_stop_minutes, 'number'); assert.ok(cfg.image)
 
   // the simulated pod now sits on the default volume, so the volume cannot go

@@ -47,6 +47,20 @@ test.describe('configuration', () => {
     await expect(row.getByTestId('folder-required-text')).toHaveText(t('config.required'))
   })
 
+  test('the folders list has a Custom Nodes row (ADR-076); a path not on this PC is an orange warning and does not stop a save', async ({ page }) => {
+    await page.goto('/')
+    const dialog = await openConfig(page)
+    const row = folderRow(dialog, 'custom-nodes')
+    await expect(row).toContainText(t('config.folder.custom-nodes'))
+    await expect(row).toContainText('/workspace/custom_nodes')
+    await expect(row.getByTestId('folder-local-custom-nodes')).toHaveValue('')
+    await expect(row.getByTestId('folder-missing-custom-nodes')).toHaveCount(0)
+    await row.getByTestId('folder-local-custom-nodes').fill('relative/path')
+    await expect(row.getByTestId('folder-local-custom-nodes')).toHaveClass(/is-invalid/)   // not a path at all: still red
+    await row.getByTestId('folder-local-custom-nodes').fill('/Volumes/NAS/not-mounted/nodes')
+    await expect(row.getByTestId('folder-local-custom-nodes')).not.toHaveClass(/is-invalid/)   // an absolute path is never red
+  })
+
   test('the folder picker browses this PC and fills the row', async ({ page, api }) => {
     await page.goto('/')
     const dialog = await openConfig(page)

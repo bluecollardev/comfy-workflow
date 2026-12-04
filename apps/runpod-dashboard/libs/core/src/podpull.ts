@@ -1307,6 +1307,34 @@ export async function readVolumeText(volumeId: string, key: string, opts: Opts =
   return r.stdout
 }
 
+/** One small text file written to a volume over RunPod's S3 API (no pod, no cost): the app's own files (ADR-076), never a user's. False when the S3 API cannot be used for this volume. */
+export async function writeVolumeText(volumeId: string, key: string, text: string, opts: Opts = {}): Promise<boolean> {
+  volLabel(volumeId)
+  if (!/^[\w .+@=,()/-]{1,300}$/.test(key) || key.split('/').includes('..')) throw bad(`Not a path inside the volume: ${key}`)
+  if (mounts.dryRun(mounts.load())) return false
+  const vol = await volumeOf({ ...opts, volumeId })
+  const a = s3Access(vol); if (!a.ok) return false
+  const tmp = join(configDir(), `volume-put-${process.pid}-${Date.now()}.tmp`)
+  mkdirSync(dirname(tmp), { recursive: true }); writeFileSync(tmp, text)
+  try {
+    const r = await (opts.aws ?? defaultAws)(['s3', 'cp', tmp, `s3://${a.bucket}/${key}`, '--endpoint-url', a.endpoint, '--region', a.region], { AWS_ACCESS_KEY_ID: a.id, AWS_SECRET_ACCESS_KEY: a.secret })
+    if (r.code !== 0) throw s3Error(r)
+    return true
+  } finally { try { (await import('node:fs')).rmSync(tmp, { force: true }) } catch { /* a temp file */ } }
+}
+
+/** Whether a folder on a volume holds at least one file (one listing, no pod, no cost); null when the S3 API cannot be used for this volume. */
+export async function volumeHasFiles(volumeId: string, prefix: string, opts: Opts = {}): Promise<boolean | null> {
+  volLabel(volumeId)
+  if (!/^[\w .+@=,()/-]{1,300}$/.test(prefix) || prefix.split('/').includes('..')) throw bad(`Not a path inside the volume: ${prefix}`)
+  if (mounts.dryRun(mounts.load())) return null
+  const vol = await volumeOf({ ...opts, volumeId })
+  const a = s3Access(vol); if (!a.ok) return null
+  const r = await (opts.aws ?? defaultAws)(['s3api', 'list-objects-v2', '--bucket', a.bucket, '--prefix', prefix.replace(/\/?$/, '/'), '--max-keys', '1', '--endpoint-url', a.endpoint, '--region', a.region, '--output', 'json'], { AWS_ACCESS_KEY_ID: a.id, AWS_SECRET_ACCESS_KEY: a.secret })
+  if (r.code !== 0) throw s3Error(r)
+  try { return (JSON.parse(r.stdout || '{}').Contents?.length ?? 0) > 0 } catch { return (r.stdout || '').includes('"Key"') }
+}
+
 /** Put model files from Hugging Face onto a volume (ADR-042): a short pod (or yours running on it) downloads them straight into `comfy-shared/models/<folder>/`. Spends the pod's minutes. From the window the click is the yes (`approved_by` is optional and, when absent, the History says it was clicked in the app); the MCP tool still requires a name, as an agent's spend does (shared/governance/policy/agent-permissions.md). The files are looked up on Hugging Face again here; see hf.resolve. */
 export async function fetchModels(volumeId: string, items: hf.FetchItem[], o: { approved_by?: string }, opts: Opts & { fetchFn?: typeof fetch } = {}): Promise<PodJob> {
   const label = volLabel(volumeId)

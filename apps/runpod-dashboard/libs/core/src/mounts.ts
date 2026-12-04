@@ -594,6 +594,9 @@ export function declared(cfg: MountsConfig): Record<string, Declared | null> {
 
 // ----- what a runtime receives -----
 
+/** The Custom Nodes folder (ADR-076): a built-in row of the folders list (a custom folder with this name, kept in `custom` once a path is set), the pod path ComfyUI scans for node packs. */
+export const NODES_FOLDER = { name: 'custom-nodes', container: '/workspace/custom_nodes', what: 'ComfyUI custom node packs (Python code): ComfyUI on a pod scans it for packs at start, beside the ones in the image' } as const
+
 /** One row per folder for the panel: what it is, where it is on this PC, where a pod has it, what the project calls it. */
 export function folderRows(cfg: MountsConfig): FolderRow[] {
   const dec = declared(cfg)
@@ -616,6 +619,9 @@ export function folderRows(cfg: MountsConfig): FolderRow[] {
       declared: c.link ? { path: c.link, source: 'the path typed here', count: 1 } : null,
     })
   }
+  const nodes = rows.find((r) => r.custom && r.key === NODES_FOLDER.name)
+  if (nodes) nodes.what ||= NODES_FOLDER.what
+  else rows.push({ key: NODES_FOLDER.name, what: NODES_FOLDER.what, mode: 'rw', required: false, custom: true, local: '', exists: false, mirror: false, container: NODES_FOLDER.container, env_key: '', env_keys: [], declared: null })
   return rows
 }
 
