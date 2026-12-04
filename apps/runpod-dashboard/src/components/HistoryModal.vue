@@ -14,7 +14,10 @@
     <BAlert v-if="error" :model-value="true" variant="danger" class="mb-3" data-testid="history-error">{{ $t('history.loadError', { error }) }}</BAlert>
     <BTabs v-model:index="tabIndex" content-class="pt-3">
       <BTab :title="$t('history.tabActivity')" active data-testid="history-tab-activity">
-        <ActivityPanel :active="tabIndex === 0" />
+        <ActivityPanel :active="tabIndex === 0" mode="live" />
+      </BTab>
+      <BTab :title="$t('history.tabHistory')" data-testid="history-tab-history">
+        <ActivityPanel :active="tabIndex === 1" mode="history" />
       </BTab>
 
       <BTab :title="$t('history.tabJobs')" data-testid="history-tab-jobs">

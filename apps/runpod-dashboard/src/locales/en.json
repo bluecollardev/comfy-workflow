@@ -2277,6 +2277,7 @@
   },
   "history": {
     "tabActivity": "Pods and Logs",
+    "tabHistory": "History",
     "exportLogCsv": "Log as CSV (All Events)",
     "exportLogPdf": "Log as PDF (All Events)",
     "autoBadge": "auto",
