@@ -55,6 +55,9 @@
         <div class="d-flex flex-wrap align-items-center gap-3 mb-2 small" data-testid="activity-watch">
           <BFormCheckbox :model-value="watch.enabled" switch class="mb-0" :title="$t('activity.watchRunsTitle')" data-testid="activity-watch-runs" @update:model-value="setWatch">{{ $t('activity.watchRuns') }}</BFormCheckbox>
           <span v-if="watch.enabled" class="text-body-secondary" data-testid="activity-watch-state">{{ $t('activity.watchRunsOn', { n: watch.every_s }) }}</span>
+          <label class="d-inline-flex align-items-center gap-1 text-body-secondary mb-0" :title="$t('activity.keepLogsTitle')">{{ $t('activity.keepLogs') }}
+            <BFormSelect :model-value="watch.log_every_s ?? 180" size="sm" class="w-auto" data-testid="activity-keep-logs" :options="keepOptions" @update:model-value="setKeep" />
+          </label>
           <span class="text-success" data-testid="activity-total-ok">{{ $t('activity.succeeded', { n: watch.totals.succeeded }) }}</span>
           <span :class="watch.totals.failed ? 'text-danger fw-semibold' : 'text-body-secondary'" data-testid="activity-total-failed">{{ $t('activity.failedN', { n: watch.totals.failed }) }}</span>
           <span class="ms-auto text-body-secondary" data-testid="activity-count">{{ $t('activity.count', { n: entries.length, total }) }}<template v-if="truncated"> · {{ $t('activity.truncated', { n: entries.length }) }}</template></span>
@@ -158,6 +161,8 @@ async function load() {
   } catch (e) { error.value = t('activity.readFailed', { why: errorText(e) }) } finally { busy = false; loading.value = false }
 }
 async function loadWatch() { watch.value = await runwatchAPI.status(); try { spend.value = await historyAPI.spend() } catch { /* the lines still show */ } }
+const keepOptions = computed(() => [{ value: 60, text: t('activity.every', { n: 1 }) }, { value: 180, text: t('activity.every', { n: 3 }) }, { value: 600, text: t('activity.every', { n: 10 }) }, { value: 1800, text: t('activity.every', { n: 30 }) }, { value: 0, text: t('activity.never') }])
+async function setKeep(v) { try { watch.value = await runwatchAPI.start({ log_every_s: Number(v) }) } catch (e) { error.value = errorText(e) } }
 async function setWatch(on) { try { watch.value = on ? await runwatchAPI.start({}) : await runwatchAPI.stop() } catch (e) { error.value = errorText(e) } }
 async function exportText() {
   const lines = entries.value.map((e) => `${e.ts || ''}\t${e.pod_name}\t${e.source === 'event' ? e.what : e.source}\t${e.level}\t${e.text}`)

@@ -12,28 +12,30 @@ import { dirname } from 'node:path'
 import * as comfyruns from './comfyruns.js'
 import * as history from './history.js'
 import * as pods from './pods.js'
+import * as podlogs from './podlogs.js'
 import { runWatchFile } from './paths.js'
 import { timedTick } from './ticks.js'
 
 export interface RunRow { pod_id: string; pod_name: string; prompt_id: string; status: 'success' | 'error' | 'running' | 'pending'; workflow?: string; started_at: string | null; duration_s: number | null; outputs: { filename: string; subfolder: string; type: string }[]; message?: string; node?: string; exception?: string; missing_models?: string[]; recovery?: string; retryable?: boolean; problems?: string[]; traceback?: string[]; first_seen: string }
 export interface PodRow { id: string; name: string; gpu?: string; status: string; first_seen: string; last_seen: string; gone_at?: string }
 export interface Status {
-  enabled: boolean; every_s: number; match: string; started_at: string | null; last_read: string | null
+  enabled: boolean; every_s: number; log_every_s: number; match: string; started_at: string | null; last_read: string | null
   totals: { succeeded: number; failed: number; running: number }; pods: PodRow[]; runs: RunRow[]; notes: string[]
 }
-interface Saved { enabled: boolean; every_s: number; match: string; seen: Record<string, string> }
-export interface Deps { listPods(): Promise<{ id: string; name: string; gpu?: string; status: string; web_ui_url?: string | null; comfy_ready?: boolean | null; status_text?: string }[]>; runs(podId: string): Promise<comfyruns.ComfyRun[]>; problems(podId: string): Promise<string[]>; now(): Date }
+interface Saved { enabled: boolean; every_s: number; log_every_s: number; match: string; seen: Record<string, string> }
+export interface Deps { saveLog?(podId: string): Promise<unknown>; listPods(): Promise<{ id: string; name: string; gpu?: string; status: string; web_ui_url?: string | null; comfy_ready?: boolean | null; status_text?: string }[]>; runs(podId: string): Promise<comfyruns.ComfyRun[]>; problems(podId: string): Promise<string[]>; now(): Date }
 export const problemText = (x: unknown): string => typeof x === 'string' ? x : (x as { line?: string })?.line ? `${(x as { kind?: string }).kind ? `${(x as { kind?: string }).kind}: ` : ''}${(x as { line: string }).line}${(x as { missing_models?: string[] }).missing_models?.length ? ` (missing: ${(x as { missing_models: string[] }).missing_models.join(', ')})` : ''}`.slice(0, 300) : JSON.stringify(x)
 const defaults = (): Deps => ({
   listPods: async () => { const l = (await pods.list()) as unknown; return (Array.isArray(l) ? l : (l as { pods?: unknown[] })?.pods || []) as Awaited<ReturnType<Deps['listPods']>> },
   runs: (id) => comfyruns.runs(id),
   problems: async (id) => { try { const lg = await comfyruns.logs(id, { level: 'errors', lines: 400 }); return [...new Set(((lg.problems || []) as unknown[]).map(problemText))].slice(0, 8) } catch { return [] } },
+  saveLog: (id) => podlogs.save(id, { reason: 'saved by the run watch' }),
   now: () => new Date(),
 })
 let deps = defaults()
 export const setDeps = (d: Partial<Deps> | null) => { deps = d ? { ...deps, ...d } : defaults(); reset() }
 
-export const MIN_EVERY_S = 15, DEFAULT_EVERY_S = 60
+export const MIN_EVERY_S = 15, DEFAULT_EVERY_S = 60, MIN_LOG_EVERY_S = 30, DEFAULT_LOG_EVERY_S = 180   // log_every_s 0 = do not keep the pods' logs
 let saved: Saved | null = null
 const podMap = new Map<string, PodRow>(), runMap = new Map<string, RunRow>()
 let startedAt: string | null = null, lastRead: string | null = null
@@ -44,7 +46,7 @@ function load(): Saved {
   if (saved) return saved
   let raw: Partial<Saved> = {}
   try { if (existsSync(runWatchFile())) raw = JSON.parse(readFileSync(runWatchFile(), 'utf8')) } catch { /* a bad file starts clean */ }
-  saved = { enabled: !!raw.enabled, every_s: Math.max(MIN_EVERY_S, Number(raw.every_s) || DEFAULT_EVERY_S), match: typeof raw.match === 'string' ? raw.match : '', seen: raw.seen && typeof raw.seen === 'object' ? raw.seen : {} }
+  saved = { enabled: !!raw.enabled, every_s: Math.max(MIN_EVERY_S, Number(raw.every_s) || DEFAULT_EVERY_S), log_every_s: raw.log_every_s === 0 ? 0 : Math.max(MIN_LOG_EVERY_S, Number(raw.log_every_s) || DEFAULT_LOG_EVERY_S), match: typeof raw.match === 'string' ? raw.match : '', seen: raw.seen && typeof raw.seen === 'object' ? raw.seen : {} }
   return saved
 }
 function save(): void {
@@ -68,6 +70,7 @@ function record(r: RunRow) {
     detail: [`seen on the pod by the run watch`, secs(r.duration_s), r.status === 'success' ? `${out.length} output(s)${out.length ? `: ${out.slice(0, 4).join(', ')}${out.length > 4 ? `, +${out.length - 4}` : ''}` : ''}` : r.recovery || '', r.missing_models?.length ? `missing: ${r.missing_models.join(', ')}` : ''].filter(Boolean).join(' · ') } as never)
 }
 
+const lastLog = new Map<string, number>()
 /** One read of every pod (idempotent; a failure is a note). Returns how many runs were written to the History. */
 export async function tick(): Promise<number> {
   const s = load(), now = deps.now().toISOString(); let wrote = 0
@@ -77,6 +80,11 @@ export async function tick(): Promise<number> {
   const seen = new Set(list.map((p) => p.id))
   for (const p of list) { const was = podMap.get(p.id); if (!was) podMap.set(p.id, { id: p.id, name: p.name, gpu: p.gpu, status: p.status, first_seen: now, last_seen: now }); else Object.assign(was, { status: p.status, gpu: p.gpu, last_seen: now, gone_at: undefined }) }
   for (const was of podMap.values()) if (!seen.has(was.id) && !was.gone_at) was.gone_at = now
+  // every running pod's log is kept: saved every log_every_s (default 3 minutes, 0 = never) so what a pod printed is still there when it is stopped or gone (the Activity window's History reads these)
+  for (const p of list.filter((x) => x.status === 'running')) {
+    const at = lastLog.get(p.id) || 0
+    if (deps.saveLog && s.log_every_s > 0 && Date.parse(now) - at >= s.log_every_s * 1000) { lastLog.set(p.id, Date.parse(now)); try { await deps.saveLog(p.id) } catch (e) { note(`${p.name}: log not saved (${String((e as Error).message).slice(0, 100)})`) } }
+  }
   for (const p of list.filter((x) => x.status === 'running' && x.web_ui_url && x.comfy_ready !== false)) {
     let rs: comfyruns.ComfyRun[]
     try { rs = await deps.runs(p.id) } catch (e) { if (!unreadable.has(p.id)) { unreadable.add(p.id); note(`${p.name}: ComfyUI history not readable yet (${String((e as Error).message).slice(0, 100)})`) } continue }
@@ -99,8 +107,9 @@ let timer: ReturnType<typeof setInterval> | null = null
 function stopTimer() { if (timer) { clearInterval(timer); timer = null } }
 function runTimer() { stopTimer(); timer = setInterval(() => { void timedTick('runwatch.tick', () => tick()) }, load().every_s * 1000); if (typeof timer === 'object' && 'unref' in timer) timer.unref(); startedAt ||= deps.now().toISOString(); void timedTick('runwatch.tick', () => tick()) }
 /** Turn the watch on (every_s at least 15, default 60; match: only pods whose name contains it). Remembered: the app resumes it at start (`resume`). */
-export function start(o: { every_s?: number; match?: string } = {}): Status {
+export function start(o: { every_s?: number; log_every_s?: number; match?: string } = {}): Status {
   const s = load()
+  if (o.log_every_s != null) { const n = Number(o.log_every_s); if (!Number.isFinite(n) || (n !== 0 && n < MIN_LOG_EVERY_S)) throw new Error(`Save the pods' logs no more often than every ${MIN_LOG_EVERY_S} seconds, or 0 for never (log_every_s is ${o.log_every_s})`); s.log_every_s = Math.round(n) }
   if (o.every_s != null) { const n = Number(o.every_s); if (!Number.isFinite(n) || n < MIN_EVERY_S) throw new Error(`Read no more often than every ${MIN_EVERY_S} seconds (every_s is ${o.every_s})`); s.every_s = Math.round(n) }
   if (typeof o.match === 'string') s.match = o.match.trim()
   s.enabled = true; save(); runTimer(); return status()
@@ -110,7 +119,7 @@ export function stop(): Status { const s = load(); s.enabled = false; save(); st
 export function resume(): void { if (load().enabled && !timer) runTimer() }
 export function status(): Status {
   const s = load(), runs = [...runMap.values()].sort((a, b) => String(b.started_at || b.first_seen).localeCompare(String(a.started_at || a.first_seen)))
-  return { enabled: s.enabled, every_s: s.every_s, match: s.match, started_at: startedAt, last_read: lastRead,
+  return { enabled: s.enabled, every_s: s.every_s, log_every_s: s.log_every_s, match: s.match, started_at: startedAt, last_read: lastRead,
     totals: { succeeded: runs.filter((r) => r.status === 'success').length, failed: runs.filter((r) => r.status === 'error').length, running: runs.filter((r) => r.status === 'running' || r.status === 'pending').length }, pods: [...podMap.values()], runs, notes: [...notes] }
 }
 
