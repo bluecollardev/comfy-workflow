@@ -2,6 +2,27 @@ import { test, expect, podCard, answerConfirm } from './fixtures'
 import { t } from './i18n'
 
 test.describe('dashboard', () => {
+  test('Select Stopped picks several stopped pods and deletes them together after one confirmation', async ({ page }) => {
+    await page.goto('/')
+    const toggle = page.getByTestId('pods-select-toggle')
+    await expect(toggle).toHaveText(t('dashboard.selectStopped'))
+    await toggle.click()
+    await expect(page.getByTestId('pods-select-bar')).toBeVisible()
+    await expect(page.getByTestId('pod-pick')).toHaveCount(1)   // only the stopped pod has a checkbox (the fixture has one)
+    await expect(page.getByTestId('pods-delete-selected')).toBeDisabled()
+    await page.getByTestId('pods-select-all').click()
+    await expect(page.getByTestId('pods-select-count')).toContainText('1 of 1')
+    await page.getByTestId('pods-delete-selected').click()
+    await expect(page.locator('.modal.show')).toContainText(t('dashboard.logsMissing', { n: 1, names: 'ComfyUI-Batch' }))   // no saved log for it in the fixture
+    await answerConfirm(page, false)   // No: nothing is deleted, the selection stays
+    await expect(page.getByTestId('pods-select-count')).toContainText('1 of 1')
+    await page.getByTestId('pods-delete-selected').click()
+    await answerConfirm(page, true)
+    await expect(page.locator('.toast, [data-testid="toast"]').last()).toContainText(t('toast.podDeleted'))
+    await expect(page.getByTestId('pods-select-bar')).toHaveCount(0)   // all done: selection mode ends
+  })
+
+
   test('shows stats and a card per pod', async ({ page }) => {
     await page.goto('/')
 

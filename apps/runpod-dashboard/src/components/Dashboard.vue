@@ -33,12 +33,21 @@
         <BButton variant="success" size="sm" class="ms-3" :disabled="!settings.ready" :title="$t('app.importRoundTitle')" data-testid="open-import-round" @click="ui.importRoundOpen = true">
           <i class="fa-solid fa-cloud-arrow-down me-1"></i>{{ $t('app.importRound') }}
         </BButton>
+        <BButton :variant="selecting ? 'secondary' : 'outline-danger'" size="sm" class="ms-2" :disabled="!selecting && !stoppedPods.length" :title="$t('dashboard.selectStoppedTitle')" data-testid="pods-select-toggle" @click="selecting ? endSelecting() : (selecting = true)">
+          <i class="fa-regular fa-square-check me-1"></i>{{ selecting ? $t('dashboard.selectDone') : $t('dashboard.selectStopped') }}
+        </BButton>
         <BFormCheckbox v-model="byRound" switch class="ms-auto me-3 mb-0 small" data-testid="pods-round-toggle">{{ $t('dashboard.groupByRound') }}</BFormCheckbox>
         <BFormCheckbox v-if="byRound && emptyCount" v-model="showEmpty" switch class="me-3 mb-0 small" data-testid="pods-empty-toggle">{{ $t('dashboard.showEmpty', { n: emptyCount }) }}</BFormCheckbox>
         <BFormCheckbox v-model="grouped" switch class="me-3 mb-0 small" data-testid="pods-group-toggle">{{ $t('dashboard.groupByDatacenter') }}</BFormCheckbox>
         <BBadge variant="secondary" pill>{{ pods.pods.length }}</BBadge>
       </BCardHeader>
       <BCardBody>
+        <div v-if="selecting" class="d-flex align-items-center flex-wrap gap-2 mb-3" data-testid="pods-select-bar">
+          <span class="small" data-testid="pods-select-count">{{ $t('dashboard.selectedCount', { n: picked.size, total: stoppedPods.length }) }}</span>
+          <BButton size="sm" variant="outline-light" :disabled="!stoppedPods.length" data-testid="pods-select-all" @click="pickAllStopped">{{ $t('dashboard.selectAllStopped') }}</BButton>
+          <BButton size="sm" variant="outline-light" :disabled="!picked.size" data-testid="pods-select-clear" @click="picked = new Set()">{{ $t('dashboard.selectClear') }}</BButton>
+          <BButton size="sm" variant="danger" class="ms-auto" :disabled="!picked.size" data-testid="pods-delete-selected" @click="deletePicked"><i class="fa-solid fa-trash me-1"></i>{{ $t('dashboard.deleteSelected', { n: picked.size }) }}</BButton>
+        </div>
         <div v-if="pods.pods.length === 0 && !(byRound && sections.length)" class="text-center text-body-secondary py-4" data-testid="pods-empty">
           {{ $t('dashboard.noPods') }}
         </div>
@@ -72,7 +81,7 @@
               </div>
               <BRow v-else-if="!grouped" class="g-3" data-testid="round-pod-list">
                 <BCol v-for="pod in sec.pods" :key="pod.id" md="6" xl="4">
-                  <div class="pod-drag" :class="{ dragging: dragId === pod.id }" data-testid="pod-drag" :data-pod="pod.id"><PodCard :pod="pod" :busy="pods.busyPodId === pod.id" :rounds="roundNames" :handle="byRound" @dragstart="(e) => onDragStart(e, pod)" @dragend="dragId = ''; overKey = null" @stop="pods.stop(pod.id)" @resume="pods.resume(pod.id)" @delete="pods.remove(pod.id)" @rename="(name) => pods.rename(pod.id, name)" @round="(rd) => pods.setRound(pod.id, rd)" @shot="(sh) => pods.setShot(pod.id, sh)" /></div>
+                  <div class="pod-drag" :class="{ dragging: dragId === pod.id, picked: selecting && picked.has(pod.id) }" data-testid="pod-drag" :data-pod="pod.id"><PodCard :pod="pod" :selectable="selecting && pod.status === 'stopped'" :picked="picked.has(pod.id)" @pick="togglePick(pod.id)" :busy="pods.busyPodId === pod.id" :rounds="roundNames" :handle="byRound" @dragstart="(e) => onDragStart(e, pod)" @dragend="dragId = ''; overKey = null" @stop="pods.stop(pod.id)" @resume="pods.resume(pod.id)" @delete="pods.remove(pod.id)" @rename="(name) => pods.rename(pod.id, name)" @round="(rd) => pods.setRound(pod.id, rd)" @shot="(sh) => pods.setShot(pod.id, sh)" /></div>
                 </BCol>
               </BRow>
               <template v-else>
@@ -80,7 +89,7 @@
                   <h6 class="d-flex align-items-center gap-2 text-body-secondary mb-2" data-testid="pod-group-title"><i class="fa-solid fa-location-dot"></i><span class="font-monospace">{{ g.dc || $t('dashboard.noDatacenter') }}</span><BBadge variant="secondary" pill class="fw-normal">{{ g.pods.length }}</BBadge></h6>
                   <BRow class="g-3">
                     <BCol v-for="pod in g.pods" :key="pod.id" md="6" xl="4">
-                      <div class="pod-drag" :class="{ dragging: dragId === pod.id }" data-testid="pod-drag" :data-pod="pod.id"><PodCard :pod="pod" :busy="pods.busyPodId === pod.id" :rounds="roundNames" :handle="byRound" @dragstart="(e) => onDragStart(e, pod)" @dragend="dragId = ''; overKey = null" @stop="pods.stop(pod.id)" @resume="pods.resume(pod.id)" @delete="pods.remove(pod.id)" @rename="(name) => pods.rename(pod.id, name)" @round="(rd) => pods.setRound(pod.id, rd)" @shot="(sh) => pods.setShot(pod.id, sh)" /></div>
+                      <div class="pod-drag" :class="{ dragging: dragId === pod.id, picked: selecting && picked.has(pod.id) }" data-testid="pod-drag" :data-pod="pod.id"><PodCard :pod="pod" :selectable="selecting && pod.status === 'stopped'" :picked="picked.has(pod.id)" @pick="togglePick(pod.id)" :busy="pods.busyPodId === pod.id" :rounds="roundNames" :handle="byRound" @dragstart="(e) => onDragStart(e, pod)" @dragend="dragId = ''; overKey = null" @stop="pods.stop(pod.id)" @resume="pods.resume(pod.id)" @delete="pods.remove(pod.id)" @rename="(name) => pods.rename(pod.id, name)" @round="(rd) => pods.setRound(pod.id, rd)" @shot="(sh) => pods.setShot(pod.id, sh)" /></div>
                     </BCol>
                   </BRow>
                 </section>
@@ -111,6 +120,7 @@ import { usePodsStore } from '../stores/pods'
 import { useConfirmStore } from '../stores/confirm'
 import { usePanamaStore } from '../stores/panama'
 import { t } from '../i18n'
+import { podlogsAPI } from '../api/podlogs'
 import RunWorkflowsModal from './RunWorkflowsModal.vue'
 
 const pods = usePodsStore()
@@ -127,6 +137,31 @@ const byRound = ref(localStorage.getItem('pods.groupByRound') !== '0')
 watch(byRound, (v) => localStorage.setItem('pods.groupByRound', v ? '1' : '0'))
 const collapsed = ref(new Set(JSON.parse(localStorage.getItem('pods.collapsedRounds') || '[]')))
 const isCollapsed = (sec) => collapsed.value.has(sec.key)
+// Bulk delete of stopped pods (old runs): a Select mode, a checkbox on each stopped card, one confirmation that names them, then one delete after another
+// (each its own toast and History line); a failed one stays selected.
+const selecting = ref(false)
+const picked = ref(new Set())
+const stoppedPods = computed(() => pods.pods.filter((p) => p.status === 'stopped'))
+const togglePick = (id) => { const n = new Set(picked.value); n.has(id) ? n.delete(id) : n.add(id); picked.value = n }
+const pickAllStopped = () => { picked.value = new Set(stoppedPods.value.map((p) => p.id)) }
+const endSelecting = () => { selecting.value = false; picked.value = new Set() }
+async function deletePicked() {
+  const ids = [...picked.value].filter((id) => stoppedPods.value.some((p) => p.id === id))   // only those still stopped (one resumed meanwhile is left alone)
+  if (!ids.length) return
+  const names = ids.map((id) => pods.pods.find((p) => p.id === id)?.name || id)
+  const list = names.slice(0, 8).join(', ') + (names.length > 8 ? `, +${names.length - 8}` : '')
+  // The log of a stopped pod cannot be read from RunPod, so say which pods already have a saved log (the app saves one just before each delete too, but a stopped pod's is nearly empty).
+  let saved = []
+  try { saved = (await podlogsAPI.list()).logs || [] } catch { /* the confirmation then says nothing about logs */ }
+  const hasLog = (id) => saved.some((l) => l.name.includes(`_${id}_`) && l.bytes > 1024)
+  const without = ids.filter((id) => !hasLog(id)).map((id) => pods.pods.find((p) => p.id === id)?.name || id)
+  const logNote = !saved.length && !without.length ? '' : without.length ? t('dashboard.logsMissing', { n: without.length, names: without.slice(0, 8).join(', ') + (without.length > 8 ? `, +${without.length - 8}` : '') }) : t('dashboard.logsAllSaved')
+  if (!(await confirm.ask(t('dashboard.confirmDeleteMany', { n: ids.length, names: list }) + (logNote ? ` ${logNote}` : ''), { okLabel: t('dashboard.deleteManyOk', { n: ids.length }) }))) return
+  const failed = []
+  for (const id of ids) { const r = await pods.remove(id); if (!r?.ok) failed.push(id) }
+  picked.value = new Set(failed)
+  if (!failed.length) endSelecting()
+}
 const toggleRound = (sec) => { const n = new Set(collapsed.value); n.has(sec.key) ? n.delete(sec.key) : n.add(sec.key); collapsed.value = n; localStorage.setItem('pods.collapsedRounds', JSON.stringify([...n])) }
 /** The rounds a pod can be dropped into: the bucket's rounds, as far as the exchange is set up, and any round that already has pods. Each with the name this app shows. */
 /** A deleted round that is still in the bucket stays out of the list on this PC until it is imported again. */
@@ -205,6 +240,8 @@ function handlePodCreated() {
 </script>
 
 <style scoped>
+.pod-drag { position: relative; }
+.pod-drag.picked :deep(.card) { outline: 2px solid var(--bs-danger); outline-offset: -2px; }
 .pod-drag.dragging { opacity: 0.45; }
 .round-section.drop-over { outline: 2px dashed #508cff; outline-offset: 4px; border-radius: 6px; background: rgba(80, 140, 255, 0.08); }
 .round-head { padding: 6px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); }
