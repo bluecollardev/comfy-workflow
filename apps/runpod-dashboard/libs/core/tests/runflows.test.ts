@@ -193,6 +193,22 @@ describe('running', () => {
     const j = await finish((await runflows.run('pod1', ['a/g.json'], opts(c as never, { fetchFn, backoffMs: [10, 10], fetchWaitMs: 5 }))).id)
     expect(asked).toBe(3); expect(j.results[0].state).toBe('done')
   })
+  it('the graph is checked against the pod\'s node list first: a node type the pod lacks (or text in an INT) fails the graph before it is queued, not retried; a pod that gives no list is not a reason to stop', async () => {
+    runflows.resetNodeInfo()
+    const withInfo = (c: { fetchFn: unknown }, info: unknown) => (async (url: string, init?: unknown) => (String(url).endsWith('/object_info') ? ({ status: 200, ok: true, json: async () => info }) : (c.fetchFn as (u: string, i?: unknown) => Promise<unknown>)(url, init))) as unknown as typeof fetch
+    const c = scripted([{ status: 200 }])
+    const j = await finish((await runflows.run('pod1', ['a/g.json'], opts(c as never, { fetchFn: withInfo(c, { KSampler: { input: { required: {} } } }), backoffMs: [10, 10] }))).id)
+    expect(j.results[0]).toMatchObject({ state: 'failed', retryable: false, node: '1' }); expect(j.results[0].error).toMatch(/does not fit this pod's nodes \(node 1, LoadImage\)/); expect(c.calls.prompts).toBe(0)
+    runflows.resetNodeInfo()
+    const bad = (a: { fetchFn: unknown }) => (async (url: string, init?: unknown) => (String(url).endsWith('/object_info') ? ({ status: 200, ok: true, json: async () => ({ LoadImage: { input: { required: { image: ['INT'] } } } }) }) : (a.fetchFn as (u: string, i?: unknown) => Promise<unknown>)(url, init))) as unknown as typeof fetch
+    const c2 = scripted([{ status: 200 }])
+    const j2 = await finish((await runflows.run('pod1', ['a/g.json'], opts(c2 as never, { fetchFn: bad(c2), backoffMs: [10, 10] }))).id)
+    expect(j2.results[0].error).toContain("input image is 'a.png', but it must be a whole number"); expect(c2.calls.prompts).toBe(0)
+    runflows.resetNodeInfo()
+    const c3 = scripted([{ status: 200 }], { p1: { status: OK, outputs: { '9': {} } } })   // the fake pod has no /object_info: the check is skipped and the run goes on
+    const j3 = await finish((await runflows.run('pod1', ['a/g.json'], opts(c3 as never, { fetchFn: c3.fetchFn, backoffMs: [10, 10] }))).id)
+    expect(j3.results[0].state).toBe('done'); expect(j3.log.some((l) => /Node check skipped/.test(l.text))).toBe(true)
+  })
   it('fail fast: a validation error fails at once, no polling, and is never retried', async () => {
     const c = scripted([{ status: 400, body: { error: { message: 'Prompt outputs failed validation' }, node_errors: { '7': { class_type: 'KSampler', errors: [{ message: 'Required input is missing' }] } } } }])
     const j = await finish((await runflows.run('pod1', ['a/g.json'], opts(c as never, { fetchFn: c.fetchFn, backoffMs: [10, 10] }))).id); expect(j.results[0]).toMatchObject({ state: 'failed', retryable: false }); expect(c.calls.prompts).toBe(1); expect(c.calls.polls).toBe(0)
