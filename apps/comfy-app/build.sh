@@ -8,6 +8,7 @@
 #   ./build.sh                       # comfy-app:contract-v27 with the ShotPipe set the corrosion graphs need
 #   ./build.sh --push ghcr.io/<org>/comfy-app:contract-v27   # build, tag, push; prints the reference to configure
 #   ./build.sh --remote [--wait]     # build and push on GitHub Actions to ghcr.io: nothing big leaves this Mac
+#   ./build.sh --remote --name 1.9.11   # tag the channel by a release version instead of the set name (the packs still come from --shotpipe)
 #   ./build.sh --shotpipe v26,v14,v7 # explicit versions instead of a set from shared/nodes/sets.json
 #   ./build.sh --tag comfy-app:test
 #   ./build.sh --no-shotpipe         # BincStereo only
@@ -29,6 +30,7 @@ source "$HERE/pins.env"
 
 SHOTPIPE="contract-v27"
 TAG=""
+NAME=""   # the channel tag when it is not the set name (a release version, ADR-078 amendment)
 BASE=""
 CUDA=""
 SUFFIX=""
@@ -43,6 +45,7 @@ while [ $# -gt 0 ]; do
     --shotpipe) SHOTPIPE="$2"; shift 2 ;;
     --no-shotpipe) SHOTPIPE=""; shift ;;
     --tag) TAG="$2"; shift 2 ;;
+    --name) NAME="$2"; shift 2 ;;
     --base) BASE="$2"; shift 2 ;;
     --cuda) CUDA="$2"; shift 2 ;;
     --platform) PLATFORM="$2"; shift 2 ;;
@@ -69,7 +72,7 @@ if [ -n "$REMOTE" ]; then
   # ----- build on GitHub Actions (.github/workflows/comfy-image.yml, ADR-020): push a branch, the runner builds and pushes to ghcr.io -----
   command -v gh >/dev/null || { echo "--remote needs the GitHub CLI (gh), logged in" >&2; exit 1; }
   SLUG="${COMFY_CI_REPO:-bluecollardev/comfy-workflow}"
-  IMAGE_TAG="${SHOTPIPE:-base}${SUFFIX}"; BRANCH="image/$IMAGE_TAG-$(date +%Y%m%d-%H%M%S)"
+  IMAGE_TAG="${NAME:-${SHOTPIPE:-base}}${SUFFIX}"; BRANCH="image/${SHOTPIPE:-base}${NAME:+__$NAME}${SUFFIX}-$(date +%Y%m%d-%H%M%S)"   # image/<set>[__<name>][-cu13]-<time>: the workflow reads the set and the tag from it
   REF="ghcr.io/${SLUG%%/*}/comfy-app:$IMAGE_TAG"
   git -C "$REPO" diff --quiet HEAD -- apps/comfy-app shared .github 2>/dev/null || echo "note: uncommitted changes under apps/comfy-app are not in the build; commit them first" >&2
   git -C "$REPO" push -q origin "HEAD:refs/heads/$BRANCH"
