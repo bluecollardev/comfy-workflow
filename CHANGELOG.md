@@ -3,7 +3,7 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## v1.9.9 (unreleased)
+## v1.9.9 (2026-12-04)
 
 - **fix(activity): on the History tab Watch Runs leads the first row and Refresh sits with Export on the right.**
 - **fix(activity): the same error from the container log and ComfyUI's own log is one row in the Summary** (the `[container]` and `[ERROR]` tags are ignored when grouping).
