@@ -134,17 +134,20 @@ const PALETTE = ['#4dabf7', '#ffa94d', '#69db7c', '#f783ac', '#b197fc', '#ffd43b
 const colorOf = (id) => PALETTE[Math.max(0, allIds.value.indexOf(id)) % PALETTE.length]
 /** Warnings and errors grouped: the same message (numbers and ids ignored) on any number of pods is one row, most frequent first. A click searches for it. */
 const clean = (x) => String(x).replace(/\x1b\[[0-9;]*m/g, '')
+/** A traceback's frames, its caret lines and its linking sentences belong to the error above them: they are not rows of their own (the line that names the exception stays). */
+const TRACE = /^(\[(ERROR|WARNING|INFO)\]\s*)?(Traceback \(most recent call last\)|\s*File ".*", line \d+|The above exception was|During handling of the above|\s*\^+\s*$|\s{2,}\S)/
 const summary = computed(() => {
   const g = new Map()
   for (const e of entries.value) {
     if (e.source === 'event' || (e.level !== 'error' && e.level !== 'warning')) continue
+    if (TRACE.test(clean(e.text))) continue
     const text = clean(e.text).trim(), key = `${e.level}|${text.replace(/[0-9a-f]{8,}|\d+/g, '#')}`
     const r = g.get(key) || { key, level: e.level, text, find: text.slice(0, 60), n: 0, ids: new Set() }
     r.n++; r.ids.add(e.pod_id); g.set(key, r)
   }
   return [...g.values()].map((r) => ({ ...r, pods: r.ids.size })).sort((a, b) => (a.level === b.level ? b.n - a.n : a.level === 'error' ? -1 : 1)).slice(0, 12)
 })
-const summaryTotals = computed(() => entries.value.reduce((a, e) => { if (e.source !== 'event' && (e.level === 'error' || e.level === 'warning')) a[e.level]++; return a }, { error: 0, warning: 0 }))
+const summaryTotals = computed(() => entries.value.reduce((a, e) => { if (e.source !== 'event' && (e.level === 'error' || e.level === 'warning') && !TRACE.test(clean(e.text))) a[e.level]++; return a }, { error: 0, warning: 0 }))
 const runsOf = (id) => { const rs = watch.value.runs.filter((r) => r.pod_id === id); return { ok: rs.filter((r) => r.status === 'success').length, bad: rs.filter((r) => r.status === 'error').length } }
 let stored = localStorage.getItem(KEY) !== null
 const reread = () => { try { const v = localStorage.getItem(KEY); if (v !== null) selected.value = new Set(JSON.parse(v)) } catch { /* keep what is picked */ } }   // the Live and History tabs share the pick
