@@ -5,7 +5,8 @@ completed items move here. Commit hashes are on `develop`.
 
 ## Unreleased (image)
 
-- **feat(image): packs placed on the volume are linked into ComfyUI at pod start.** `round-nodes.sh` also walks `/workspace/comfy-shared/node-packs/<project>/<pack>/` (a folder with an `__init__.py`), with the same skip/hash/requirements rules as a round's packs (ADR-040 amendment). Needs the new image; the app is unchanged.
+- **feat(image): packs placed on the volume are linked into ComfyUI at pod start.** `round-nodes.sh` also walks `/workspace/comfy-shared/node-packs/<project>/<pack>/` (a folder with an `__init__.py`), with the same skip/hash/requirements rules as a round's packs (ADR-040 amendment). Needs the new image.
+- **feat(sync): a push carries `node-packs`** (ComfyUI-Shared `node-packs/<project>/<pack>/`) by default, with Input, Models and Workflows; a saved Default Configuration needs "Node Packs" ticked once.
 
 ## v1.9.10 (2026-12-04)
 

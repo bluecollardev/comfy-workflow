@@ -196,7 +196,7 @@ describe('sync from the app', () => {
     expect(push(['input', 'models', 'node-packs', 'output', 'workflows'])).toEqual(['/temp/'])
     expect(push(['input', 'models', 'output', 'workflows'])).toEqual(['/temp/', '/node-packs/'])
     expect(push([])).toEqual(['/temp/', '/input/', '/models/', '/node-packs/', '/output/', '/workflows/'])
-    expect(push(undefined)).toEqual(['/temp/', '/output/'])   // the request says nothing: the run decides from the configuration (effectiveShared)
+    expect(push(undefined)).toEqual(['/temp/'])   // the request says nothing: the run decides from the configuration (effectiveShared)
     expect(syncrun.excludesFor({ pod_id: 'p1', direction: 'pull', shared: [] }, step)).toEqual([])
     expect(syncrun.excludesFor({ pod_id: 'p1', direction: 'push', shared: [] }, { ...step, key: 'project' })).toEqual([])   // only ComfyUI-Shared has these subfolders
   })
