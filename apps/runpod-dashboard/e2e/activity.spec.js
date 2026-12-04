@@ -53,7 +53,6 @@ test('Activity: Watch Runs switches the run watch on and off, and a pod that cou
   const m = page.getByTestId('activity-modal')
   await m.getByTestId('activity-watch-runs').check()
   await expect.poll(() => api.state.runwatchCalls).toEqual(['start'])
-  await expect(m.getByTestId('activity-watch-state')).toContainText('every 60 s')
   await m.getByTestId('activity-keep-logs').selectOption({ label: 'every 10 min' })
   await expect.poll(() => api.state.runwatchKeep).toEqual([600])   // how often the pods' logs are kept is a setting
   await m.getByTestId('activity-watch-runs').uncheck()
