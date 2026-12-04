@@ -118,7 +118,8 @@ export async function merged(o: { pod_ids?: string[]; level?: string; text?: str
   const since = o.since ? Date.parse(o.since) : NaN; if (o.since && Number.isNaN(since)) throw bad('since is a date or an ISO time')
   const perPod = await Promise.all(ids.map(async (id) => {
     const name = deps.name(id), pod: MergedPod = { id, name, live: 0, saved: 0 }, entries: MergedEntry[] = []
-    if (!history_) {
+    const seen = new Set<string>()
+    {   // live: the pod's own logs now; History mode adds them too (a running pod's lines are history as soon as they are printed), minus what a saved log repeats
       try {
         const [container, comfy] = await Promise.all([deps.container(id, new AbortController().signal, { quiet_ms: 1500, total_ms: 8000 }), deps.comfy(id)])   // the tail is read fast: a log that has stopped for 1.5 s is all there is
         for (const e of container) entries.push({ ts: e.ts || null, pod_id: id, pod_name: name, source: 'container', level: levelOf(e.line), text: e.line })
@@ -128,15 +129,15 @@ export async function merged(o: { pod_ids?: string[]; level?: string; text?: str
           entries.push(m ? { ts: m[1] || null, pod_id: id, pod_name: name, source: 'comfy', level: m[2] as Level, text: m[3] } : { ts: null, pod_id: id, pod_name: name, source: 'comfy', level: levelOf(raw), text: raw })
         }
         pod.live = entries.length
-      } catch (e) { pod.note = String((e as Error).message).slice(0, 160) }
+        for (const e of entries) seen.add(`${e.ts}|${e.text}`)   // (a saved line is compared without its [stdout] / [stderr] tag)
+      } catch (e) { if (!history_) pod.note = String((e as Error).message).slice(0, 160) }
     }
     if (history_ || !pod.live) {
       const { logs } = await list({ pod_id: id })
-      const files = (history_ ? logs.filter((l) => Number.isNaN(since) || Date.parse(l.modified) >= since).slice(0, 30) : logs.slice(0, 1))   // list is newest first
-      const seen = new Set<string>()
+      const files = (history_ ? logs.filter((l) => Number.isNaN(since) || Date.parse(l.modified) >= since).slice(0, 60) : logs.slice(0, 1))   // list is newest first
       for (const f of files.reverse()) {
         try {
-          for (const e of parseSaved((await read(f.name)).text, { id, name })) { const k = `${e.ts}|${e.text}`; if (history_ && seen.has(k)) continue; seen.add(k); entries.push(e); pod.saved++ }
+          for (const e of parseSaved((await read(f.name)).text, { id, name })) { const k = `${e.ts}|${e.text.replace(/^\[(stdout|stderr|system|container)\] /, '')}`; if (seen.has(k)) continue; seen.add(k); entries.push(e); pod.saved++ }
         } catch { /* an unreadable file is skipped */ }
       }
       if (!files.length) pod.note = pod.note ? `${pod.note}; no saved log either` : history_ ? 'no saved log for this pod' : 'no live log and no saved log'

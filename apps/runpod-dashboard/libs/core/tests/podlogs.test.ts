@@ -60,6 +60,17 @@ describe('podlogs.merged: several pods in one list, live or from history (ADR-08
     expect((await podlogs.merged({ pod_ids: ['aaa1'] })).entries.map((e) => e.text).join('\n')).toContain('$0.89/h')   // the price listed at the start
     await expect(podlogs.merged({ pod_ids: [] })).rejects.toMatchObject({ status: 400 })
   })
+  it('History mode shows everything: a running pod\'s live lines too, and a line a saved log repeats comes once', async () => {
+    await podlogs.save('aaa1')   // the live lines are now also in a saved log
+    const r = await podlogs.merged({ pod_ids: ['aaa1'], mode: 'history', events: false })
+    const live = await podlogs.merged({ pod_ids: ['aaa1'], mode: 'live', events: false })
+    expect(r.entries.length).toBe(live.entries.length)   // nothing doubled, nothing missing
+    expect(r.entries.some((e) => e.text.includes('Failed to validate prompt'))).toBe(true)
+    expect(r.pods[0].live).toBeGreaterThan(0); expect(r.pods[0].saved).toBe(0)
+    // a pod that is not running still answers from its saved logs, with no error note for the failed live read
+    const gone = await podlogs.merged({ pod_ids: ['ccc3'], mode: 'history', events: false })
+    expect(gone.pods[0].note).toBe('no saved log for this pod')
+  })
   it('live: the lines of the chosen pods, oldest first, each with its pod; level and text narrow it', async () => {
     const r = await podlogs.merged({ pod_ids: ['aaa1', 'bbb2'] })
     expect(r.entries.map((e) => `${e.pod_name}:${e.text}`)).toEqual(['nf-1:ComfyUI listening', 'nf-2:warning: slow disk', 'nf-1:Failed to validate prompt', 'nf-1:CUDA out of memory'])

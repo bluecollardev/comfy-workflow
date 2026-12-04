@@ -2229,6 +2229,10 @@
   "activity": {
     "title": "Activity",
     "today": "Today",
+    "keepLogs": "Keep pod logs",
+    "keepLogsTitle": "While the watch is on, save every running pod's log this often, so its errors are still in History after the pod is stopped or gone.",
+    "every": "every {n} min",
+    "never": "never",
     "summary": "Summary: {errors} errors, {warnings} warnings",
     "summaryFind": "Search the lines for this message",
     "onPods": "{n} pod | {n} pods",
