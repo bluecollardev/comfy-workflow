@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.10 (2026-12-04)
+
+- **fix(pods): the switch hides every round with no pods.** A round with files on the PC or the volume showed even with "Show empty rounds" off; the switch is now "Show rounds with no pods (N)" and covers those too (each says where its files are when shown).
+
 ## v1.9.9 (2026-12-04)
 
 - **fix(activity): on the History tab Watch Runs leads the first row and Refresh sits with Export on the right.**
