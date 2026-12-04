@@ -961,6 +961,18 @@ export async function mockApi(page, state) {
     if (path === '/podlogs') return json({ dir: '/home/me/.config/runpod-pod-manager/pod-logs', logs: state.podlogs.filter((l) => !query.pod_id || l.pod_id === query.pod_id).map(({ text, ...l }) => l) })
     if (path === '/podlogs/read') { const l = state.podlogs.find((x) => x.name === query.name); return l ? json({ name: l.name, text: l.text }) : json({ detail: 'No such saved log' }, 404) }
     if (path === '/podlogs/purge') { const n = state.podlogs.filter((l) => !body.pod_id || l.pod_id === body.pod_id).length; state.podlogs = state.podlogs.filter((l) => body.pod_id && l.pod_id !== body.pod_id); state.podlogPurges = [...(state.podlogPurges || []), body.pod_id || '*']; return json({ deleted: n, bytes: 0 }) }
+  if (path === '/podlogs/merged' && method === 'POST') {
+    (state.mergedAsked ||= []).push(body)
+    if (state.mergedDelayMs) await new Promise((r) => setTimeout(r, state.mergedDelayMs))
+    const ids = body.pod_ids || [], q = String(body.text || '').toLowerCase()
+    const all = (state.merged || []).filter((e) => ids.includes(e.pod_id))
+      .filter((e) => body.level === 'errors' ? e.level === 'error' : body.level === 'warnings' ? e.level !== 'info' : true)
+      .filter((e) => !q || e.text.toLowerCase().includes(q))
+    return json({ entries: all, pods: ids.map((id) => ({ id, name: (state.pods || []).find((p) => p.id === id)?.name || id, live: all.filter((e) => e.pod_id === id).length, saved: 0, ...(state.mergedNotes?.[id] ? { note: state.mergedNotes[id] } : {}) })), truncated: false, total: all.length })
+  }
+  if (path === '/runwatch' && method === 'GET') return json(state.runwatch || { enabled: false, every_s: 60, match: '', started_at: null, last_read: null, totals: { succeeded: 0, failed: 0, running: 0 }, pods: [], runs: [], notes: [] })
+  if (path === '/runwatch/start' && method === 'POST') { state.runwatch = { ...(state.runwatch || { every_s: 60, match: '', totals: { succeeded: 0, failed: 0, running: 0 }, pods: [], runs: [], notes: [] }), enabled: true }; (state.runwatchCalls ||= []).push('start'); return json(state.runwatch) }
+  if (path === '/runwatch/stop' && method === 'POST') { state.runwatch = { ...(state.runwatch || { every_s: 60, match: '', totals: { succeeded: 0, failed: 0, running: 0 }, pods: [], runs: [], notes: [] }), enabled: false }; (state.runwatchCalls ||= []).push('stop'); return json(state.runwatch) }
   if (path === '/podlogs/save') { state.podlogSaves.push(body.pod_id); const l = { name: `2026-11-20/saved_${body.pod_id}_${state.podlogSaves.length}.log`, pod_id: body.pod_id, bytes: 2048, modified: '2026-11-20T15:48:12.000Z', text: 'pod saved now' }; state.podlogs.unshift(l); return json({ ...l, path: `/home/me/.config/runpod-pod-manager/pod-logs/${l.name}`, lines: 3 }) }
     if (path.startsWith('/renders/')) {
       if (state.rendersOld) return json({ detail: `no core call renders.${path.slice(9)}` }, 500)

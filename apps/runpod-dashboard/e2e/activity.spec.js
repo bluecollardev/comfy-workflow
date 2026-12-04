@@ -1,0 +1,74 @@
+import { test, expect } from './fixtures'
+
+// The Activity window (docs/ADR-080): pods and their runs and logs in one view.
+const line = (pod_id, pod_name, ts, level, text, extra = {}) => ({ ts, pod_id, pod_name, source: 'container', level, text, ...extra })
+
+test('Activity: pick pods, one stream with their lines and runs, filter by level, search with the match marked, and Live or History', async ({ page, api }) => {
+  api.state.merged = [
+    line('pod-aaaaaaaa', 'ComfyUI-Dev', '2026-12-04T13:00:01Z', 'info', 'ComfyUI listening on 8188'),
+    line('pod-bbbbbbbb', 'ComfyUI-Batch', '2026-12-04T13:00:02Z', 'warning', 'warning: slow disk'),
+    line('pod-aaaaaaaa', 'ComfyUI-Dev', '2026-12-04T13:00:04Z', 'error', 'CUDA out of memory', { source: 'comfy' }),
+    { ts: '2026-12-04T13:00:05Z', pod_id: 'pod-aaaaaaaa', pod_name: 'ComfyUI-Dev', source: 'event', level: 'error', what: 'run', state: 'failed', text: 'run failed: rounds/x/a.json — No files match *.dpx' },
+    { ts: '2026-12-04T13:00:06Z', pod_id: 'pod-bbbbbbbb', pod_name: 'ComfyUI-Batch', source: 'event', level: 'info', what: 'run', state: 'done', text: 'run done: rounds/x/b.json' },
+  ]
+  api.state.runwatch = { enabled: true, every_s: 60, match: '', started_at: 'x', last_read: 'y', totals: { succeeded: 1, failed: 1, running: 0 }, pods: [], notes: [],
+    runs: [{ pod_id: 'pod-aaaaaaaa', status: 'error' }, { pod_id: 'pod-bbbbbbbb', status: 'success' }] }
+  await page.goto('/')
+  await page.getByTestId('open-history').click()
+  const m = page.getByTestId('activity-modal')
+  await m.getByTestId('activity-pick-none').click()
+  await expect(m.getByTestId('activity-pick')).toBeVisible()   // nothing picked: it says so
+  await m.locator('[data-testid="activity-pod"][data-pod="pod-aaaaaaaa"] input').check()
+  await m.locator('[data-testid="activity-pod"][data-pod="pod-bbbbbbbb"] input').check()
+  await expect(m.getByTestId('activity-line')).toHaveCount(5)   // both pods, one list, oldest first
+  // the summary groups the warnings and errors: the same message on several pods is one row with a count
+  await expect(m.getByTestId('activity-summary-row')).toHaveCount(2)
+  await expect(m.getByTestId('activity-summary')).toContainText('CUDA out of memory')
+  await expect(m.getByTestId('activity-line').first()).toContainText('ComfyUI listening')
+  await expect(m.getByTestId('activity-event')).toHaveCount(2)   // the runs are in the same list
+  await expect(m.locator('[data-testid="activity-line"][data-state="failed"]')).toContainText('No files match *.dpx')
+  await expect(m.getByTestId('activity-total-ok')).toContainText('1 succeeded'); await expect(m.getByTestId('activity-total-failed')).toContainText('1 failed')
+  await expect(m.locator('[data-testid="activity-pod"][data-pod="pod-aaaaaaaa"] [data-testid="activity-pod-runs"]')).toContainText('✗ 1')
+  await m.getByTestId('activity-level').selectOption('errors')
+  await expect(m.getByTestId('activity-line')).toHaveCount(2)
+  await m.getByTestId('activity-level').selectOption('all')
+  await m.getByTestId('activity-search').fill('memory')
+  await expect(m.getByTestId('activity-line')).toHaveCount(1)
+  await expect(m.locator('mark')).toHaveText('memory')   // the match is marked
+  await m.getByTestId('activity-search-clear').click()
+  await expect(m.getByTestId('activity-line')).toHaveCount(5)
+  await m.getByTestId('activity-mode-history').click()
+  await expect.poll(() => api.state.mergedAsked.at(-1)?.mode).toBe('history')   // History asks for the saved lines
+  await expect(m.getByTestId('activity-since')).toBeVisible()
+  await m.getByTestId('activity-mode-live').click()
+  await expect.poll(() => api.state.mergedAsked.at(-1)?.mode).toBe('live')
+  await m.getByTestId('activity-pick-none').click()
+  await expect(m.getByTestId('activity-pick')).toBeVisible()
+})
+
+test('Activity: Watch Runs switches the run watch on and off, and a pod that could not be read says why', async ({ page, api }) => {
+  api.state.merged = []; api.state.mergedNotes = { 'pod-bbbbbbbb': 'no saved log for this pod' }
+  await page.goto('/')
+  await page.getByTestId('open-history').click()
+  const m = page.getByTestId('activity-modal')
+  await m.getByTestId('activity-watch-runs').check()
+  await expect.poll(() => api.state.runwatchCalls).toEqual(['start'])
+  await expect(m.getByTestId('activity-watch-state')).toContainText('every 60 s')
+  await m.getByTestId('activity-watch-runs').uncheck()
+  await expect.poll(() => api.state.runwatchCalls).toEqual(['start', 'stop'])
+  await m.locator('[data-testid="activity-pod"][data-pod="pod-bbbbbbbb"] input').check()
+  await expect(m.getByTestId('activity-pod-note')).toContainText('no saved log for this pod')
+})
+
+test('Activity: a slow read shows a spinner, not an empty list', async ({ page, api }) => {
+  api.state.mergedDelayMs = 1500
+  api.state.merged = [line('pod-aaaaaaaa', 'ComfyUI-Dev', '2026-12-04T13:00:01Z', 'info', 'ComfyUI listening')]
+  await page.goto('/')
+  await page.getByTestId('open-history').click()
+  const m = page.getByTestId('activity-modal')
+  await m.locator('[data-testid="activity-pod"][data-pod="pod-aaaaaaaa"] input').check()
+  await expect(m.getByTestId('activity-loading')).toBeVisible()   // while it reads: the spinner, never "no lines"
+  await expect(m.getByTestId('activity-empty')).toHaveCount(0)
+  await expect(m.getByTestId('activity-line')).toHaveCount(1)
+  await expect(m.getByTestId('activity-loading')).toHaveCount(0)
+})

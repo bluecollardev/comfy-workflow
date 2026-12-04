@@ -1,0 +1,188 @@
+<template>
+  <!-- One view of pods and their runs (docs/ADR-080): pick pods, one stream of their logs and the History's lines (pod events, runs that succeeded or failed), live or from what was saved, with a search. -->
+  <div data-testid="activity-modal">
+    <div v-if="spend" class="d-flex flex-wrap align-items-baseline gap-3 mb-3" data-testid="activity-spend">
+      <span class="text-body-secondary">{{ $t('history.total') }}</span>
+      <span class="fs-4 fw-semibold" data-testid="activity-spend-total">{{ money(spend.total) }}</span>
+      <span class="text-body-secondary small">{{ $t('activity.today') }} <strong data-testid="activity-spend-today">{{ money(todayCost) }}</strong></span>
+      <BBadge :variant="spend.running_now ? 'success' : 'secondary'" data-testid="activity-spend-running">{{ spend.running_now ? $t('history.runningNow', { n: spend.running_now }) : $t('history.noneRunning') }}</BBadge>
+      <details class="ms-auto small" data-testid="activity-spend-days"><summary class="text-body-secondary">{{ $t('history.byDay') }}</summary>
+        <table class="table table-sm mb-1"><tbody><tr v-for="d in spend.by_day.slice(0, 14)" :key="d.day" data-testid="activity-spend-day"><td>{{ d.day }}</td><td class="text-end">{{ money(d.cost) }}</td></tr></tbody></table>
+        <span class="text-body-secondary">{{ spend.note }}</span>
+      </details>
+    </div>
+    <div class="d-flex flex-column flex-md-row activity-body">
+      <aside class="activity-pods border-end p-3" data-testid="activity-pods">
+        <div class="d-flex align-items-center gap-1 mb-2 flex-wrap">
+          <strong class="me-auto">{{ $t('activity.pods') }}</strong>
+          <BButton size="sm" variant="outline-light" class="py-0" data-testid="activity-pick-all" @click="pick(allIds)">{{ $t('activity.all') }}</BButton>
+          <BButton size="sm" variant="outline-light" class="py-0" data-testid="activity-pick-running" @click="pick(runningIds)">{{ $t('activity.running') }}</BButton>
+          <BButton size="sm" variant="outline-light" class="py-0" data-testid="activity-pick-none" @click="pick([])">{{ $t('activity.none') }}</BButton>
+        </div>
+        <label v-for="p in pods.pods" :key="p.id" class="activity-pod d-flex align-items-start gap-2 py-1" :data-testid="`activity-pod`" :data-pod="p.id">
+          <input type="checkbox" class="form-check-input mt-1 flex-shrink-0" :checked="selected.has(p.id)" data-testid="activity-pod-check" @change="toggle(p.id)" />
+          <span class="chip-dot flex-shrink-0 mt-1" :style="{ background: colorOf(p.id) }"></span>
+          <span class="min-w-0">
+            <span class="d-block text-truncate" :title="p.name">{{ p.name }}</span>
+            <span class="small text-body-secondary"><span class="status-dot-sm" :class="`bg-${p.status === 'running' ? 'success' : p.status === 'stopped' ? 'danger' : 'warning'}`"></span> {{ p.status }}<template v-if="p.gpu"> · {{ p.gpu }}</template></span>
+            <span v-if="costOf(p.id)" class="d-block small text-body-secondary" data-testid="activity-pod-cost">{{ money(costOf(p.id)) }}</span>
+            <span v-if="runsOf(p.id).ok || runsOf(p.id).bad" class="d-block small" data-testid="activity-pod-runs"><span class="text-success">✓ {{ runsOf(p.id).ok }}</span> <span :class="runsOf(p.id).bad ? 'text-danger fw-semibold' : 'text-body-secondary'">✗ {{ runsOf(p.id).bad }}</span></span>
+          </span>
+        </label>
+        <div v-if="!pods.pods.length" class="small text-body-secondary">{{ $t('dashboard.noPods') }}</div>
+      </aside>
+      <section class="activity-main flex-grow-1 p-3 min-w-0">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2" data-testid="activity-toolbar">
+          <div class="btn-group btn-group-sm" role="group">
+            <BButton :variant="mode === 'live' ? 'primary' : 'outline-light'" data-testid="activity-mode-live" @click="mode = 'live'"><i class="fa-solid fa-satellite-dish me-1"></i>{{ $t('activity.live') }}</BButton>
+            <BButton :variant="mode === 'history' ? 'primary' : 'outline-light'" data-testid="activity-mode-history" @click="mode = 'history'"><i class="fa-solid fa-clock-rotate-left me-1"></i>{{ $t('activity.history') }}</BButton>
+          </div>
+          <BFormSelect v-model="level" size="sm" class="w-auto" :aria-label="$t('activity.levelAll')" data-testid="activity-level" :options="[{ value: 'all', text: $t('activity.levelAll') }, { value: 'warnings', text: $t('activity.levelWarnings') }, { value: 'errors', text: $t('activity.levelErrors') }]" />
+          <BFormSelect v-if="mode === 'history'" v-model="since" size="sm" class="w-auto" :aria-label="$t('activity.since')" data-testid="activity-since" :options="[{ value: '', text: $t('activity.sinceAny') }, { value: '1h', text: $t('activity.since1h') }, { value: '24h', text: $t('activity.since24h') }, { value: '7d', text: $t('activity.since7d') }]" />
+          <div class="input-group input-group-sm w-auto flex-grow-1" style="max-width: 24rem">
+            <span class="input-group-text"><i class="fa-solid fa-magnifying-glass"></i></span>
+            <input v-model="text" type="text" class="form-control" :placeholder="$t('activity.search')" :aria-label="$t('activity.search')" data-testid="activity-search" @keydown.esc="text = ''" />
+            <button v-if="text" type="button" class="btn btn-outline-secondary" :title="$t('activity.searchClear')" :aria-label="$t('activity.searchClear')" data-testid="activity-search-clear" @click="text = ''"><i class="fa-solid fa-xmark"></i></button>
+          </div>
+          <template v-if="mode === 'live'">
+            <BButton size="sm" :variant="paused ? 'warning' : 'outline-light'" data-testid="activity-pause" @click="paused = !paused"><i class="fa-solid me-1" :class="paused ? 'fa-play' : 'fa-pause'"></i>{{ paused ? $t('activity.resume') : $t('activity.pause') }}</BButton>
+            <BFormCheckbox v-model="follow" switch class="small mb-0" data-testid="activity-follow">{{ $t('activity.follow') }}</BFormCheckbox>
+          </template>
+          <BButton v-else size="sm" variant="outline-light" data-testid="activity-refresh" @click="load"><i class="fa-solid fa-rotate me-1"></i>{{ $t('activity.refresh') }}</BButton>
+          <BSpinner v-if="loading" small class="text-body-secondary" data-testid="activity-spinner" :aria-label="$t('activity.loading')" />
+          <BButton size="sm" variant="outline-light" :disabled="!entries.length" data-testid="activity-export" @click="exportText"><i class="fa-solid fa-file-export me-1"></i>{{ $t('activity.export') }}</BButton>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-3 mb-2 small" data-testid="activity-watch">
+          <BFormCheckbox :model-value="watch.enabled" switch class="mb-0" :title="$t('activity.watchRunsTitle')" data-testid="activity-watch-runs" @update:model-value="setWatch">{{ $t('activity.watchRuns') }}</BFormCheckbox>
+          <span v-if="watch.enabled" class="text-body-secondary" data-testid="activity-watch-state">{{ $t('activity.watchRunsOn', { n: watch.every_s }) }}</span>
+          <span class="text-success" data-testid="activity-total-ok">{{ $t('activity.succeeded', { n: watch.totals.succeeded }) }}</span>
+          <span :class="watch.totals.failed ? 'text-danger fw-semibold' : 'text-body-secondary'" data-testid="activity-total-failed">{{ $t('activity.failedN', { n: watch.totals.failed }) }}</span>
+          <span class="ms-auto text-body-secondary" data-testid="activity-count">{{ $t('activity.count', { n: entries.length, total }) }}<template v-if="truncated"> · {{ $t('activity.truncated', { n: entries.length }) }}</template></span>
+        </div>
+        <div v-if="error" class="alert alert-danger small py-2" data-testid="activity-error">{{ error }}</div>
+        <div v-for="p in notedPods" :key="p.id" class="small text-body-secondary" :title="$t('activity.noteTitle')" data-testid="activity-pod-note"><span class="chip-dot me-1" :style="{ background: colorOf(p.id) }"></span>{{ p.name }}: {{ p.note }}</div>
+        <details v-if="summary.length" class="mb-2 small" open data-testid="activity-summary">
+          <summary class="fw-semibold">{{ $t('activity.summary', { errors: summaryTotals.error, warnings: summaryTotals.warning }) }}</summary>
+          <table class="table table-sm mb-1 align-middle"><tbody>
+            <tr v-for="r in summary" :key="r.key" data-testid="activity-summary-row" :data-level="r.level" role="button" :title="$t('activity.summaryFind')" @click="text = r.find">
+              <td class="text-nowrap"><span class="badge" :class="r.level === 'error' ? 'text-bg-danger' : 'text-bg-warning'">{{ r.n }}×</span></td>
+              <td class="text-nowrap text-body-secondary">{{ $t('activity.onPods', { n: r.pods }, r.pods) }}</td>
+              <td class="font-monospace activity-text">{{ r.text }}</td>
+            </tr>
+          </tbody></table>
+        </details>
+        <div v-if="loading && !entries.length && selected.size" class="text-body-secondary py-5 text-center" data-testid="activity-loading"><BSpinner class="me-2" />{{ $t('activity.loading') }}</div>
+        <div v-else-if="!selected.size" class="text-body-secondary py-4 text-center" data-testid="activity-pick">{{ $t('activity.pickPods') }}</div>
+        <div v-else-if="!entries.length" class="text-body-secondary py-4 text-center" data-testid="activity-empty">{{ text || level !== 'all' ? $t('activity.noMatch') : $t('activity.empty') }}</div>
+        <div v-else ref="scroller" class="activity-stream font-monospace small" data-testid="activity-stream">
+          <div v-for="(e, i) in entries" :key="i" class="activity-line d-flex gap-2" :class="`lv-${e.level}`" data-testid="activity-line" :data-level="e.level" :data-source="e.source" :data-state="e.state || ''">
+            <span class="text-body-secondary text-nowrap">{{ when(e.ts) }}</span>
+            <span class="chip text-nowrap" :style="{ borderColor: colorOf(e.pod_id), color: colorOf(e.pod_id) }" :title="e.pod_id">{{ e.pod_name }}</span>
+            <span v-if="e.source === 'event'" class="badge text-nowrap" :class="e.state === 'failed' ? 'text-bg-danger' : e.state === 'done' ? 'text-bg-success' : 'text-bg-secondary'" data-testid="activity-event">{{ e.state === 'done' ? '✓' : e.state === 'failed' ? '✗' : '•' }} {{ e.what }}</span>
+            <span v-else class="text-body-secondary text-nowrap">{{ e.source }}</span>
+            <span class="activity-text"><template v-for="(part, k) in highlight(e.text)" :key="k"><mark v-if="part.hit">{{ part.t }}</mark><template v-else>{{ part.t }}</template></template></span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>
+
+<script setup>
+/** The Activity window: pods and runs in one view. Left: every pod with a checkbox (and its run counts while the run watch is on). Right: one stream, oldest first, of the chosen pods' lines
+ *  (RunPod container and ComfyUI logs) and the History's lines for them (pod started or stopped, a run that succeeded or failed); Live follows the newest, History reads what was saved, both
+ *  with a level filter and a search that marks what it finds. */
+import { computed, nextTick, onBeforeUnmount, ref, watch as vwatch } from 'vue'
+import { podlogsAPI } from '../api/podlogs'
+import { runwatchAPI } from '../api/runwatch'
+import { saveTextFile } from '../api/configio'
+import { errorText } from '../stores/toast'
+import { useUiStore } from '../stores/ui'
+import { usePodsStore } from '../stores/pods'
+import { t } from '../i18n'
+import { historyAPI } from '../api/history'
+
+const props = defineProps({ active: { type: Boolean, default: true } })
+
+const ui = useUiStore(), pods = usePodsStore()
+const open = computed(() => ui.historyOpen && props.active)
+const KEY = 'runpod-manager.activity-pods'
+const selected = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(KEY) || '[]') } catch { return [] } })()))
+const mode = ref('live'), level = ref('all'), text = ref(''), since = ref(''), paused = ref(false), follow = ref(true)
+const loading = ref(false)
+const spend = ref(null)
+const money = (n) => `$${Number(n || 0).toFixed(2)}`
+const costOf = (id) => Math.round((spend.value?.sessions || []).filter((x) => x.pod_id === id).reduce((a, x) => a + x.cost, 0) * 100) / 100
+const todayCost = computed(() => (spend.value?.by_day || []).find((d) => d.day === new Date().toISOString().slice(0, 10))?.cost || 0)
+const entries = ref([]), podNotes = ref([]), total = ref(0), truncated = ref(false), error = ref('')
+const scroller = ref(null)
+const watch = ref({ enabled: false, every_s: 60, totals: { succeeded: 0, failed: 0, running: 0 }, runs: [] })
+const allIds = computed(() => pods.pods.map((p) => p.id)), runningIds = computed(() => pods.pods.filter((p) => p.status === 'running').map((p) => p.id))
+const notedPods = computed(() => podNotes.value.filter((p) => p.note && selected.value.has(p.id)))
+const PALETTE = ['#4dabf7', '#ffa94d', '#69db7c', '#f783ac', '#b197fc', '#ffd43b', '#3bc9db', '#ff8787']
+const colorOf = (id) => PALETTE[Math.max(0, allIds.value.indexOf(id)) % PALETTE.length]
+/** Warnings and errors grouped: the same message (numbers and ids ignored) on any number of pods is one row, most frequent first. A click searches for it. */
+const clean = (x) => String(x).replace(/\x1b\[[0-9;]*m/g, '')
+const summary = computed(() => {
+  const g = new Map()
+  for (const e of entries.value) {
+    if (e.source === 'event' || (e.level !== 'error' && e.level !== 'warning')) continue
+    const text = clean(e.text).trim(), key = `${e.level}|${text.replace(/[0-9a-f]{8,}|\d+/g, '#')}`
+    const r = g.get(key) || { key, level: e.level, text, find: text.slice(0, 60), n: 0, ids: new Set() }
+    r.n++; r.ids.add(e.pod_id); g.set(key, r)
+  }
+  return [...g.values()].map((r) => ({ ...r, pods: r.ids.size })).sort((a, b) => (a.level === b.level ? b.n - a.n : a.level === 'error' ? -1 : 1)).slice(0, 12)
+})
+const summaryTotals = computed(() => entries.value.reduce((a, e) => { if (e.source !== 'event' && (e.level === 'error' || e.level === 'warning')) a[e.level]++; return a }, { error: 0, warning: 0 }))
+const runsOf = (id) => { const rs = watch.value.runs.filter((r) => r.pod_id === id); return { ok: rs.filter((r) => r.status === 'success').length, bad: rs.filter((r) => r.status === 'error').length } }
+let stored = localStorage.getItem(KEY) !== null
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify([...selected.value])) } catch { /* storage blocked */ } }
+const pick = (ids) => { selected.value = new Set(ids); stored = true; keep() }
+vwatch(() => pods.pods.length, () => { if (!stored && runningIds.value.length) { selected.value = new Set(runningIds.value); stored = true } }, { immediate: true })
+const toggle = (id) => { const n = new Set(selected.value); n.has(id) ? n.delete(id) : n.add(id); selected.value = n; stored = true; keep() }
+const when = (ts) => { if (!ts) return ''; const d = new Date(ts); return Number.isNaN(+d) ? ts : mode.value === 'history' ? `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${d.toTimeString().slice(0, 8)}` : d.toTimeString().slice(0, 8) }
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function highlight(s) { const q = text.value.trim(); if (!q) return [{ t: s, hit: false }]; return s.split(new RegExp(`(${esc(q)})`, 'i')).filter((x) => x !== '').map((x) => ({ t: x, hit: x.toLowerCase() === q.toLowerCase() })) }
+const sinceIso = () => (since.value ? new Date(Date.now() - { '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3 }[since.value]).toISOString() : undefined)
+
+let busy = false
+async function load() {
+  const ids = [...selected.value].filter((id) => allIds.value.includes(id))
+  if (!ids.length) { entries.value = []; total.value = 0; podNotes.value = []; return }
+  if (busy) return
+  busy = true; loading.value = true
+  try {
+    const r = await podlogsAPI.merged({ pod_ids: ids, level: level.value, text: text.value.trim() || undefined, mode: mode.value, ...(mode.value === 'history' ? { since: sinceIso() } : {}), lines: 1000 })
+    entries.value = r.entries || []; podNotes.value = r.pods || []; total.value = r.total ?? entries.value.length; truncated.value = !!r.truncated; error.value = ''
+    if (mode.value === 'live' && follow.value) { await nextTick(); if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight }
+  } catch (e) { error.value = t('activity.readFailed', { why: errorText(e) }) } finally { busy = false; loading.value = false }
+}
+async function loadWatch() { watch.value = await runwatchAPI.status(); try { spend.value = await historyAPI.spend() } catch { /* the lines still show */ } }
+async function setWatch(on) { try { watch.value = on ? await runwatchAPI.start({}) : await runwatchAPI.stop() } catch (e) { error.value = errorText(e) } }
+async function exportText() {
+  const lines = entries.value.map((e) => `${e.ts || ''}\t${e.pod_name}\t${e.source === 'event' ? e.what : e.source}\t${e.level}\t${e.text}`)
+  try { await saveTextFile(`activity-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.log`, lines.join('\n') + '\n') } catch (e) { error.value = errorText(e) }
+}
+let timer = null, debounce = null
+// the next read is asked 4 s after the last one ENDED (a slow read never piles up behind itself)
+const tickLive = async () => { if (open.value && mode.value === 'live' && !paused.value) await load(); if (open.value) { loadWatch(); timer = setTimeout(tickLive, 4000) } }
+vwatch(open, (o) => { clearTimeout(timer); if (o) { loadWatch(); timer = setTimeout(tickLive, 0) } }, { immediate: true })
+vwatch([selected, mode, level, since], () => { if (open.value) load() })
+vwatch(text, () => { clearTimeout(debounce); debounce = setTimeout(() => { if (open.value) load() }, 300) })
+onBeforeUnmount(() => { clearTimeout(timer); clearTimeout(debounce) })
+</script>
+
+<style scoped>
+.activity-body { min-height: 60vh; }
+.activity-pods { flex: 0 0 18rem; max-height: 75vh; overflow-y: auto; }
+.activity-pod { cursor: pointer; margin: 0; }
+.chip-dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; display: inline-block; }
+.status-dot-sm { width: 0.5rem; height: 0.5rem; border-radius: 50%; display: inline-block; }
+.activity-stream { max-height: 62vh; overflow: auto; background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); border-radius: 0.4rem; padding: 0.4rem 0.6rem; }
+.activity-line { padding: 0.05rem 0; align-items: baseline; }
+.activity-text { white-space: pre-wrap; word-break: break-word; min-width: 0; }
+.lv-error .activity-text { color: var(--bs-danger-text-emphasis, #ea868f); }
+.lv-warning .activity-text { color: var(--bs-warning-text-emphasis, #ffda6a); }
+.chip { border: 1px solid; border-radius: 0.6rem; padding: 0 0.4rem; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; }
+mark { background: #ffd43b; color: #000; padding: 0 0.1rem; border-radius: 0.15rem; }
+</style>

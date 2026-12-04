@@ -138,6 +138,9 @@ case "${1:-help}" in
   pod-snapshot)
     # write apps/comfy-app/pod.env and models-volume.tsv (what a pod is; read-only); run-docker.sh reproduces it
     shift; load_env; ensure_app; cd "$APP"; exec npm run --silent pod:snapshot -- "$@" ;;
+  run-watch)
+    # watch the pods of a run (any pod with workflows on it) and write a report of every run's success or failure (read-only; spends nothing): --every 60 --match <text> --out DIR --hours 12 --once
+    shift; load_env; ensure_app; cd "$APP"; npm run core:build --silent >/dev/null 2>&1 || true; exec node scripts/run-watch.mjs "$@" ;;
   comfy-image)
     # build the ComfyUI server image (apps/comfy-app/build.sh): --remote --wait on GitHub Actions, --push <ref> from here
     shift; cd apps/comfy-app; exec ./build.sh "$@" ;;

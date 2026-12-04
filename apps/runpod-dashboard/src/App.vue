@@ -21,7 +21,7 @@
           <small v-if="chip.activity" class="fw-normal" data-testid="autopublish-chip-activity">· {{ chip.activity }}</small>
         </span>
         <BButton variant="outline-light" size="sm" :title="$t('app.historyTitle')" data-testid="open-history" @click="ui.historyOpen = true">
-          <i class="fa-solid fa-clock-rotate-left me-1"></i>{{ $t('app.history') }}
+          <i class="fa-solid fa-timeline me-1"></i>{{ $t('app.history') }}
         </BButton>
         <span v-tip="$t('app.configuration')" class="tipwrap"><BButton variant="outline-light" size="sm" data-testid="open-config" :aria-label="$t('app.configuration')" @click="ui.configOpen = true">
           <i class="fa-solid fa-gear"></i>
