@@ -125,7 +125,7 @@ export async function merged(o: { pod_ids?: string[]; level?: string; text?: str
         for (const e of container) entries.push({ ts: e.ts || null, pod_id: id, pod_name: name, source: 'container', level: levelOf(e.line), text: e.line })
         for (const raw of comfy) {
           const m = /^(\S*)\s*\[(error|warning|info)\]\s?(.*)$/.exec(raw)
-          if (raw.startsWith("(ComfyUI's own log could not be read")) { pod.note = raw.slice(1, -1); continue }
+          if (raw.startsWith("(ComfyUI's own log could not be read")) { if (!history_ && !/is not running/.test(raw)) pod.note = raw.slice(1, -1); continue }   // a stopped pod has no live ComfyUI log: that is not news, the saved log is shown below
           entries.push(m ? { ts: m[1] || null, pod_id: id, pod_name: name, source: 'comfy', level: m[2] as Level, text: m[3] } : { ts: null, pod_id: id, pod_name: name, source: 'comfy', level: levelOf(raw), text: raw })
         }
         pod.live = entries.length

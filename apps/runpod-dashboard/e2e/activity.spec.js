@@ -37,10 +37,10 @@ test('Activity: pick pods, one stream with their lines and runs, filter by level
   await expect(m.locator('mark')).toHaveText('memory')   // the match is marked
   await m.getByTestId('activity-search-clear').click()
   await expect(m.getByTestId('activity-line')).toHaveCount(5)
-  await m.getByTestId('activity-mode-history').click()
+  await page.getByRole('tab', { name: 'History', exact: true }).click()
   await expect.poll(() => api.state.mergedAsked.at(-1)?.mode).toBe('history')   // History asks for the saved lines
-  await expect(m.getByTestId('activity-since')).toBeVisible()
-  await m.getByTestId('activity-mode-live').click()
+  await expect(page.getByTestId('activity-history').getByTestId('activity-since')).toBeVisible()   // the History tab has its own pod list and a Since filter
+  await page.getByRole('tab', { name: 'Pods and Logs' }).click()
   await expect.poll(() => api.state.mergedAsked.at(-1)?.mode).toBe('live')
   await m.getByTestId('activity-pick-none').click()
   await expect(m.getByTestId('activity-pick')).toBeVisible()

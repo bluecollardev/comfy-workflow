@@ -1,6 +1,6 @@
 <template>
   <!-- One view of pods and their runs (docs/ADR-080): pick pods, one stream of their logs and the History's lines (pod events, runs that succeeded or failed), live or from what was saved, with a search. -->
-  <div data-testid="activity-modal">
+  <div :data-testid="mode === 'live' ? 'activity-modal' : 'activity-history'">
     <div v-if="spend" class="d-flex flex-wrap align-items-baseline gap-3 mb-3" data-testid="activity-spend">
       <span class="text-body-secondary">{{ $t('history.total') }}</span>
       <span class="fs-4 fw-semibold" data-testid="activity-spend-total">{{ money(spend.total) }}</span>
@@ -33,10 +33,6 @@
       </aside>
       <section class="activity-main flex-grow-1 p-3 min-w-0">
         <div class="d-flex flex-wrap align-items-center gap-2 mb-2" data-testid="activity-toolbar">
-          <div class="btn-group btn-group-sm" role="group">
-            <BButton :variant="mode === 'live' ? 'primary' : 'outline-light'" data-testid="activity-mode-live" @click="mode = 'live'"><i class="fa-solid fa-satellite-dish me-1"></i>{{ $t('activity.live') }}</BButton>
-            <BButton :variant="mode === 'history' ? 'primary' : 'outline-light'" data-testid="activity-mode-history" @click="mode = 'history'"><i class="fa-solid fa-clock-rotate-left me-1"></i>{{ $t('activity.history') }}</BButton>
-          </div>
           <BFormSelect v-model="level" size="sm" class="w-auto" :aria-label="$t('activity.levelAll')" data-testid="activity-level" :options="[{ value: 'all', text: $t('activity.levelAll') }, { value: 'warnings', text: $t('activity.levelWarnings') }, { value: 'errors', text: $t('activity.levelErrors') }]" />
           <BFormSelect v-if="mode === 'history'" v-model="since" size="sm" class="w-auto" :aria-label="$t('activity.since')" data-testid="activity-since" :options="[{ value: '', text: $t('activity.sinceAny') }, { value: '1h', text: $t('activity.since1h') }, { value: '24h', text: $t('activity.since24h') }, { value: '7d', text: $t('activity.since7d') }]" />
           <div class="input-group input-group-sm w-auto flex-grow-1" style="max-width: 24rem">
@@ -44,23 +40,24 @@
             <input v-model="text" type="text" class="form-control" :placeholder="$t('activity.search')" :aria-label="$t('activity.search')" data-testid="activity-search" @keydown.esc="text = ''" />
             <button v-if="text" type="button" class="btn btn-outline-secondary" :title="$t('activity.searchClear')" :aria-label="$t('activity.searchClear')" data-testid="activity-search-clear" @click="text = ''"><i class="fa-solid fa-xmark"></i></button>
           </div>
+          <BButton v-if="mode === 'history'" size="sm" variant="outline-light" data-testid="activity-refresh" @click="load"><i class="fa-solid fa-rotate me-1"></i>{{ $t('activity.refresh') }}</BButton>
+          <BButton size="sm" variant="outline-light" class="ms-auto" :disabled="!entries.length" data-testid="activity-export" @click="exportText"><i class="fa-solid fa-file-export me-1"></i>{{ $t('activity.export') }}</BButton>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-3 mb-2 small" data-testid="activity-watch">
           <template v-if="mode === 'live'">
             <BButton size="sm" :variant="paused ? 'warning' : 'outline-light'" data-testid="activity-pause" @click="paused = !paused"><i class="fa-solid me-1" :class="paused ? 'fa-play' : 'fa-pause'"></i>{{ paused ? $t('activity.resume') : $t('activity.pause') }}</BButton>
             <BFormCheckbox v-model="follow" switch class="small mb-0" data-testid="activity-follow">{{ $t('activity.follow') }}</BFormCheckbox>
           </template>
-          <BButton v-else size="sm" variant="outline-light" data-testid="activity-refresh" @click="load"><i class="fa-solid fa-rotate me-1"></i>{{ $t('activity.refresh') }}</BButton>
-          <BSpinner v-if="loading" small class="text-body-secondary" data-testid="activity-spinner" :aria-label="$t('activity.loading')" />
-          <BButton size="sm" variant="outline-light" :disabled="!entries.length" data-testid="activity-export" @click="exportText"><i class="fa-solid fa-file-export me-1"></i>{{ $t('activity.export') }}</BButton>
-        </div>
-        <div class="d-flex flex-wrap align-items-center gap-3 mb-2 small" data-testid="activity-watch">
           <BFormCheckbox :model-value="watch.enabled" switch class="mb-0" :title="$t('activity.watchRunsTitle')" data-testid="activity-watch-runs" @update:model-value="setWatch">{{ $t('activity.watchRuns') }}</BFormCheckbox>
           <span v-if="watch.enabled" class="text-body-secondary" data-testid="activity-watch-state">{{ $t('activity.watchRunsOn', { n: watch.every_s }) }}</span>
           <label class="d-inline-flex align-items-center gap-1 text-body-secondary mb-0" :title="$t('activity.keepLogsTitle')">{{ $t('activity.keepLogs') }}
             <BFormSelect :model-value="watch.log_every_s ?? 180" size="sm" class="w-auto" data-testid="activity-keep-logs" :options="keepOptions" @update:model-value="setKeep" />
           </label>
-          <span class="text-success" data-testid="activity-total-ok">{{ $t('activity.succeeded', { n: watch.totals.succeeded }) }}</span>
-          <span :class="watch.totals.failed ? 'text-danger fw-semibold' : 'text-body-secondary'" data-testid="activity-total-failed">{{ $t('activity.failedN', { n: watch.totals.failed }) }}</span>
-          <span class="ms-auto text-body-secondary" data-testid="activity-count">{{ $t('activity.count', { n: entries.length, total }) }}<template v-if="truncated"> · {{ $t('activity.truncated', { n: entries.length }) }}</template></span>
+          <span class="ms-auto d-inline-flex flex-wrap align-items-baseline gap-2 text-nowrap">
+            <span class="text-success" data-testid="activity-total-ok">{{ $t('activity.succeeded', { n: watch.totals.succeeded }) }}</span>
+            <span :class="watch.totals.failed ? 'text-danger fw-semibold' : 'text-body-secondary'" data-testid="activity-total-failed">{{ $t('activity.failedN', { n: watch.totals.failed }) }}</span>
+            <span class="text-body-secondary" data-testid="activity-count">· {{ $t('activity.count', { n: entries.length, total }) }}<template v-if="truncated"> · {{ $t('activity.truncated', { n: entries.length }) }}</template></span>
+          </span>
         </div>
         <div v-if="error" class="alert alert-danger small py-2" data-testid="activity-error">{{ error }}</div>
         <div v-for="p in notedPods" :key="p.id" class="small text-body-secondary" :title="$t('activity.noteTitle')" data-testid="activity-pod-note"><span class="chip-dot me-1" :style="{ background: colorOf(p.id) }"></span>{{ p.name }}: {{ p.note }}</div>
@@ -105,13 +102,14 @@ import { usePodsStore } from '../stores/pods'
 import { t } from '../i18n'
 import { historyAPI } from '../api/history'
 
-const props = defineProps({ active: { type: Boolean, default: true } })
+const props = defineProps({ active: { type: Boolean, default: true }, mode: { type: String, default: 'live' } })   // one panel per tab: Live logs, or the History (saved logs and events)
 
 const ui = useUiStore(), pods = usePodsStore()
 const open = computed(() => ui.historyOpen && props.active)
 const KEY = 'runpod-manager.activity-pods'
 const selected = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(KEY) || '[]') } catch { return [] } })()))
-const mode = ref('live'), level = ref('all'), text = ref(''), since = ref(''), paused = ref(false), follow = ref(true)
+const mode = computed(() => props.mode)
+const level = ref('all'), text = ref(''), since = ref(''), paused = ref(false), follow = ref(true)
 const loading = ref(false)
 const spend = ref(null)
 const money = (n) => `$${Number(n || 0).toFixed(2)}`
@@ -139,6 +137,7 @@ const summary = computed(() => {
 const summaryTotals = computed(() => entries.value.reduce((a, e) => { if (e.source !== 'event' && (e.level === 'error' || e.level === 'warning')) a[e.level]++; return a }, { error: 0, warning: 0 }))
 const runsOf = (id) => { const rs = watch.value.runs.filter((r) => r.pod_id === id); return { ok: rs.filter((r) => r.status === 'success').length, bad: rs.filter((r) => r.status === 'error').length } }
 let stored = localStorage.getItem(KEY) !== null
+const reread = () => { try { const v = localStorage.getItem(KEY); if (v !== null) selected.value = new Set(JSON.parse(v)) } catch { /* keep what is picked */ } }   // the Live and History tabs share the pick
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify([...selected.value])) } catch { /* storage blocked */ } }
 const pick = (ids) => { selected.value = new Set(ids); stored = true; keep() }
 vwatch(() => pods.pods.length, () => { if (!stored && runningIds.value.length) { selected.value = new Set(runningIds.value); stored = true } }, { immediate: true })
@@ -171,7 +170,7 @@ async function exportText() {
 let timer = null, debounce = null
 // the next read is asked 4 s after the last one ENDED (a slow read never piles up behind itself)
 const tickLive = async () => { if (open.value && mode.value === 'live' && !paused.value) await load(); if (open.value) { loadWatch(); timer = setTimeout(tickLive, 4000) } }
-vwatch(open, (o) => { clearTimeout(timer); if (o) { loadWatch(); timer = setTimeout(tickLive, 0) } }, { immediate: true })
+vwatch(open, (o) => { clearTimeout(timer); if (o) { reread(); loadWatch(); timer = setTimeout(tickLive, 0) } }, { immediate: true })
 vwatch([selected, mode, level, since], () => { if (open.value) load() })
 vwatch(text, () => { clearTimeout(debounce); debounce = setTimeout(() => { if (open.value) load() }, 300) })
 onBeforeUnmount(() => { clearTimeout(timer); clearTimeout(debounce) })
