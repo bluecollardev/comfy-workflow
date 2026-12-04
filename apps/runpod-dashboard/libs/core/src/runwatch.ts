@@ -12,6 +12,7 @@ import { dirname } from 'node:path'
 import * as comfyruns from './comfyruns.js'
 import * as history from './history.js'
 import * as pods from './pods.js'
+import * as ratelimit from './ratelimit.js'
 import * as podlogs from './podlogs.js'
 import { runWatchFile } from './paths.js'
 import { timedTick } from './ticks.js'
@@ -23,12 +24,13 @@ export interface Status {
   totals: { succeeded: number; failed: number; running: number }; pods: PodRow[]; runs: RunRow[]; notes: string[]
 }
 interface Saved { enabled: boolean; every_s: number; log_every_s: number; match: string; seen: Record<string, string> }
-export interface Deps { saveLog?(podId: string): Promise<unknown>; listPods(): Promise<{ id: string; name: string; gpu?: string; status: string; web_ui_url?: string | null; comfy_ready?: boolean | null; status_text?: string }[]>; runs(podId: string): Promise<comfyruns.ComfyRun[]>; problems(podId: string): Promise<string[]>; now(): Date }
+export interface Deps { limited?(): boolean; saveLog?(podId: string): Promise<unknown>; listPods(): Promise<{ id: string; name: string; gpu?: string; status: string; web_ui_url?: string | null; comfy_ready?: boolean | null; status_text?: string }[]>; runs(podId: string): Promise<comfyruns.ComfyRun[]>; problems(podId: string): Promise<string[]>; now(): Date }
 export const problemText = (x: unknown): string => typeof x === 'string' ? x : (x as { line?: string })?.line ? `${(x as { kind?: string }).kind ? `${(x as { kind?: string }).kind}: ` : ''}${(x as { line: string }).line}${(x as { missing_models?: string[] }).missing_models?.length ? ` (missing: ${(x as { missing_models: string[] }).missing_models.join(', ')})` : ''}`.slice(0, 300) : JSON.stringify(x)
 const defaults = (): Deps => ({
   listPods: async () => { const l = (await pods.list()) as unknown; return (Array.isArray(l) ? l : (l as { pods?: unknown[] })?.pods || []) as Awaited<ReturnType<Deps['listPods']>> },
   runs: (id) => comfyruns.runs(id),
   problems: async (id) => { try { const lg = await comfyruns.logs(id, { level: 'errors', lines: 400 }); return [...new Set(((lg.problems || []) as unknown[]).map(problemText))].slice(0, 8) } catch { return [] } },
+  limited: () => ratelimit.status().limited,
   saveLog: (id) => podlogs.save(id, { reason: 'saved by the run watch' }),
   now: () => new Date(),
 })
@@ -60,7 +62,7 @@ function save(): void {
   try { const f = runWatchFile(); mkdirSync(dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; writeFileSync(tmp, JSON.stringify(s, null, 1), { mode: 0o600 }); renameSync(tmp, f) } catch { /* the watch keeps going in memory */ }
 }
 function reset() { observer = null; saved = null; podMap.clear(); runMap.clear(); notes.length = 0; unreadable.clear(); startedAt = null; lastRead = null; stopTimer() }
-const note = (s: string) => { notes.push(`${deps.now().toISOString().slice(11, 19)} ${s}`); if (notes.length > 50) notes.shift() }
+const note = (s: string) => { if (notes.length && notes[notes.length - 1].slice(9) === s) return; notes.push(`${deps.now().toISOString().slice(11, 19)} ${s}`); if (notes.length > 50) notes.shift() }
 
 const rowOf = (p: { id: string; name: string }, r: comfyruns.ComfyRun, first: string, problems?: string[]): RunRow => {
   const d = r.error_detail, f = r.failure
@@ -80,6 +82,7 @@ const lastLog = new Map<string, number>()
 /** One read of every pod (idempotent; a failure is a note). Returns how many runs were written to the History. */
 export async function tick(): Promise<number> {
   const s = load(), now = deps.now().toISOString(); let wrote = 0
+  if (deps.limited?.()) { note("RunPod is limiting requests: the watch waits and does not ask"); return 0 }   // RunPod said wait: not even a local attempt, and the same note is not repeated every minute
   let list
   const match = observer ? observer.match : s.match
   try { list = (await deps.listPods()).filter((p) => !match || String(p.name).includes(match)) } catch (e) { note(`pod list failed: ${String((e as Error).message).slice(0, 120)}`); return 0 }

@@ -54,4 +54,11 @@ describe('runwatch.observe: the standalone script\'s session (scripts/run-watch.
     expect(runwatch.status().enabled).toBe(false)   // an observing session is not "the watch is on"
     runwatch.unobserve(); expect(runwatch.status().runs).toEqual([])
   })
+  it('while RunPod is limiting requests it does not ask, and says so once', async () => {
+    let asked = 0
+    runwatch.setDeps({ now: () => new Date('2026-12-04T13:00:00Z'), limited: () => true, listPods: async () => { asked++; return [] }, runs: async () => [], problems: async () => [], saveLog: async () => undefined })
+    runwatch.start({}); await runwatch.tick(); await runwatch.tick(); await runwatch.tick()
+    expect(asked).toBe(0)
+    expect(runwatch.status().notes.filter((n: string) => /limiting requests/.test(n)).length).toBe(1)
+  })
 })
