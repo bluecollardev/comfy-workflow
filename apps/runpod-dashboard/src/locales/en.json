@@ -321,7 +321,8 @@
     "folder": {
       "project": "Project tree",
       "plates": "Plates",
-      "comfy-shared": "ComfyUI-Shared"
+      "comfy-shared": "ComfyUI-Shared",
+      "custom-nodes": "Custom Nodes"
     },
     "required": "required",
     "optional": "optional",
@@ -330,7 +331,8 @@
     "requiredConfig": "dev mode: your choice",
     "notMapped": "not mapped",
     "browse": "Browse",
-    "missing": "This folder does not exist on this PC.",
+    "missing": "This folder is not on this PC right now (a drive that is not mounted, or a network folder). You can still save it.",
+    "customNodesHelp": "ComfyUI node packs (Python code). Synced to the volume; a pod made after loads them at start.",
     "mirror": "This is Binc's mirror, read-only by rule, and a run writes here. Map a folder of your own{hint}.",
     "mirrorShared": ", e.g. ~/ComfyUI-Shared",
     "mirrorTree": " or a copy of the tree",

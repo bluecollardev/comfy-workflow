@@ -94,7 +94,7 @@ describe('the store', () => {
   it('round trips, reports, and resets', () => {
     const tree = fakeTree(dir)
     let p = m.payload(m.load())
-    expect(p.stored).toBe(false); expect(p.folders.map((f) => f.key)).toEqual(['project', 'plates', 'comfy-shared'])
+    expect(p.stored).toBe(false); expect(p.folders.map((f) => f.key)).toEqual(['project', 'plates', 'comfy-shared', 'custom-nodes'])
     expect(p.folders[0].declared).toBeNull(); expect(p.links).toEqual([])
     const cfg = { ...p.config, folders: { ...p.config.folders, project: tree }, network_volume_id: 'vol123' }
     p = m.put(cfg)
@@ -123,7 +123,7 @@ describe('the store', () => {
     cfg.custom = [{ name: 'legacy', local: dir, container: '', link: '/home/someone/Desktop/old', mode: 'ro' }, { name: 'scratch', local: '', container: '/data/scratch', link: '', mode: 'rw' }]
     const p = m.put(cfg)
     const rows = Object.fromEntries(p.folders.map((f) => [f.key, f]))
-    expect(p.folders.map((f) => f.key)).toEqual(['project', 'plates', 'comfy-shared', 'legacy', 'scratch'])
+    expect(p.folders.map((f) => f.key)).toEqual(['project', 'plates', 'comfy-shared', 'legacy', 'scratch', 'custom-nodes'])
     expect(rows.project.required).toBe(false); expect(rows.legacy.required).toBe(false); expect(rows.legacy.custom).toBe(true)   // dev: nothing required by default
     expect(rows.legacy.container).toBe('/workspace/legacy'); expect(rows.legacy.exists).toBe(true); expect(rows.legacy.declared?.path).toBe('/home/someone/Desktop/old')
     expect(rows.scratch.container).toBe('/data/scratch'); expect(rows.scratch.declared).toBeNull(); expect(rows.scratch.exists).toBe(false)

@@ -216,10 +216,10 @@
             </td>
             <td>
               <div class="d-flex gap-2">
-                <BFormInput v-model.trim="cfg.folders[f.key]" size="sm" class="font-monospace" :placeholder="$t('config.notMapped')" :state="folderState(f, cfg.folders[f.key])" data-testid="folder-local" />
+                <BFormInput v-model.trim="cfg.folders[f.key]" size="sm" class="font-monospace" :class="{ 'is-warning': folderMissing(f, cfg.folders[f.key]) }" :placeholder="$t('config.notMapped')" :state="folderState(f, cfg.folders[f.key])" data-testid="folder-local" />
                 <BButton size="sm" variant="outline-light" class="text-nowrap" data-testid="folder-browse" @click="browse(f.key, label(f), cfg.folders[f.key])"><i class="fa-regular fa-folder-open me-1"></i>{{ $t('config.browse') }}</BButton>
               </div>
-              <small v-if="cfg.folders[f.key] && f.local === cfg.folders[f.key] && !f.exists" class="text-danger">{{ $t('config.missing') }}</small>
+              <small v-if="folderMissing(f, cfg.folders[f.key])" class="text-warning" data-testid="folder-missing">{{ $t('config.missing') }}</small>
               <small v-else-if="f.mirror && f.key !== 'plates' && f.local === cfg.folders[f.key]" class="text-warning">{{ $t('config.mirror', { hint: $t(f.key === 'comfy-shared' ? 'config.mirrorShared' : 'config.mirrorTree') }) }}</small>
               <small v-else-if="f.declared" class="text-body-secondary" data-testid="folder-note">{{ $t('config.linkedFrom', { source: f.declared.source }) }}</small>
               <small v-else-if="f.key === 'project' && cfg.folders.project && f.local === cfg.folders.project && f.exists" class="text-warning">{{ $t('config.noRoot') }}</small>
@@ -235,14 +235,32 @@
             <td class="font-monospace small" data-testid="folder-container">{{ f.container }}<br /><span class="text-body-secondary" data-testid="folder-env">{{ f.env_key }}</span></td>
             <td></td>
           </tr>
-          <tr v-for="(c, i) in cfg.custom" :key="'custom-' + i" :data-testid="'custom-row-' + i">
+          <tr v-if="nodesEntry" data-testid="folder-row-custom-nodes">
+            <td>
+              <strong>{{ $t('config.folder.custom-nodes') }}</strong>
+              <div class="small text-body-secondary mt-1">{{ nodesRow.what }}</div>
+            </td>
+            <td>
+              <div class="d-flex gap-2">
+                <BFormInput v-model.trim="nodesEntry.local" size="sm" class="font-monospace" :class="{ 'is-warning': folderMissing(nodesRow, nodesEntry.local) }" :placeholder="$t('config.notMapped')" :state="folderState(nodesRow, nodesEntry.local)" data-testid="folder-local-custom-nodes" />
+                <BButton size="sm" variant="outline-light" class="text-nowrap" data-testid="folder-browse-custom-nodes" @click="browse('custom:' + cfg.custom.indexOf(nodesEntry), $t('config.folder.custom-nodes'), nodesEntry.local, 'custom.custom-nodes')"><i class="fa-regular fa-folder-open me-1"></i>{{ $t('config.browse') }}</BButton>
+              </div>
+              <small v-if="folderMissing(nodesRow, nodesEntry.local)" class="text-warning" data-testid="folder-missing-custom-nodes">{{ $t('config.missing') }}</small>
+              <small v-else class="text-body-secondary">{{ $t('config.customNodesHelp') }}</small>
+            </td>
+            <td><div class="font-monospace">{{ nodesRow.container }}</div></td>
+            <td></td>
+          </tr>
+          <template v-for="(c, i) in cfg.custom" :key="'custom-' + i">
+          <tr v-if="c.name !== 'custom-nodes'" :data-testid="'custom-row-' + i">
             <td>
               <BFormInput v-model.trim="c.name" size="sm" :placeholder="$t('config.customName')" data-testid="custom-name" :state="c.name ? (/^[^/\s]+$/.test(c.name) && !required.some((f) => f.key === c.name) ? null : false) : false" />
               <small class="text-body-secondary">{{ $t('config.customOwn') }}</small>
             </td>
             <td>
               <div class="d-flex gap-2">
-                <BFormInput v-model.trim="c.local" size="sm" class="font-monospace" :placeholder="$t('config.notMapped')" :state="folderState(customRow(c), c.local)" data-testid="custom-local" />
+                <BFormInput v-model.trim="c.local" size="sm" class="font-monospace" :class="{ 'is-warning': folderMissing(customRow(c), c.local) }" :placeholder="$t('config.notMapped')" :state="folderState(customRow(c), c.local)" data-testid="custom-local" />
+                <small v-if="folderMissing(customRow(c), c.local)" class="text-warning d-block" data-testid="custom-missing">{{ $t('config.missing') }}</small>
                 <BButton size="sm" variant="outline-light" class="text-nowrap" @click="browse('custom:' + i, c.name || 'folder', c.local, 'custom.' + (c.name || i))"><i class="fa-regular fa-folder-open me-1"></i>Browse</BButton>
               </div>
               <div class="d-flex gap-2 align-items-center mt-1">
@@ -256,6 +274,7 @@
             </td>
             <td class="text-end"><BButton variant="outline-light" size="sm" :aria-label="$t('config.removeFolder')" data-testid="custom-remove" @click="cfg.custom.splice(i, 1)"><i class="fa-solid fa-xmark"></i></BButton></td>
           </tr>
+          </template>
         </tbody>
       </table>
       <div class="form-text mt-2" data-testid="config-folder-exclude-help">{{ $t('sync.folderExcludeHelp') }}</div>
@@ -589,11 +608,15 @@ const pullSetting = computed({
 const label = (f) => (f.custom ? f.key : t(`config.folder.${f.key}`))
 const required = computed(() => folders.value.filter((f) => !f.custom))
 // The API's derived row for a custom folder (exists, declared), matched by name.
+const NODES = 'custom-nodes'
+const nodesEntry = computed(() => cfg.value?.custom?.find((c) => c.name === NODES))
+const nodesRow = computed(() => folders.value.find((f) => f.custom && f.key === NODES) || { local: '', exists: false, container: '/workspace/custom_nodes', what: '' })
 const customRow = (c) => folders.value.find((f) => f.custom && f.key === c.name) || { local: '', exists: false }
 
 function take(payload) {
   cfg.value = JSON.parse(JSON.stringify(payload.config))   // a copy: unsaved edits must not leak into the store (the stats bar reads it)
   cfg.value.custom ||= []
+  if (!cfg.value.custom.some((c) => c.name === 'custom-nodes')) cfg.value.custom.push({ name: 'custom-nodes', local: '', container: '', link: '', mode: 'rw' })   // the built-in Custom Nodes row (ADR-076); an empty one is not saved
   cfg.value.models = { vae: '', diffusion_model: '', ...(cfg.value.models || {}) }   // an older payload has none
   folders.value = payload.folders || []
   envRows.value = Object.entries(payload.config.env || {}).map(([key, value]) => ({ key, value }))
@@ -799,9 +822,11 @@ function useDefaults() {
 
 function folderState(f, v) {
   if (!v) return null
-  if (!v.startsWith('/')) return false
-  return f.local === v ? f.exists : null   // the API checked this exact path; anything else is unknown until saved
+  if (!v.startsWith('/')) return false   // not a path at all: the save would refuse it, so this one stays red
+  return null   // an absolute path is never an error here; one that is not on this PC is a warning (folderMissing)
 }
+// An absolute path the API checked (this exact one) and did not find: a drive that is not mounted, a network folder. A warning: a save is not held back by it.
+function folderMissing(f, v) { return !!v && v.startsWith('/') && f.local === v && !f.exists }
 
 function browse(key, name, start, memory = key) {
   picker.key = key; picker.title = t('picker.title', { name: name.toLowerCase() }); picker.start = start || ''
@@ -822,6 +847,7 @@ function body() {
   const { auto_sync: a, render: r, auto_publish: apv, outputs: outv, delivery_prepare: dpv, sync_exclude: _se, sync_exclude_delete: _sd, folder_excludes: _fe, ...rest } = cfg.value
   const patterns = parsePatterns(syncExcludeText.value)
   const fe = folderExBody()
+  rest.custom = (rest.custom || []).filter((c) => !(c.name === 'custom-nodes' && !c.local))
   return { ...rest, ...(a.enabled || autoSyncStored ? { auto_sync: { ...a, approved_by: String(a.approved_by || '').trim() } } : {}), ...(patterns.length || syncExcludeStored ? { sync_exclude: patterns } : {}), ...(Object.keys(fe).length || folderExStored ? { folder_excludes: fe } : {}), ...(apv && (apDirty.value || !apLoadedDefault) ? { auto_publish: apBody(apv) } : {}), ...(syncExcludeDelete.value || syncExcludeDeleteStored ? { sync_exclude_delete: !!syncExcludeDelete.value } : {}), ...(r && (renderStored || !renderIsDefault(r)) ? { render: renderBody(r, renderLoadedKeys) } : {}), ...(outv && (outputsStored || outv.hide_empty_folders === false) ? { outputs: { hide_empty_folders: !!outv.hide_empty_folders } } : {}), ...(dpv && (deliveryStored || !deliveryIsDefault(dpv)) ? { delivery_prepare: deliveryBody(dpv) } : {}), env }
 }
 
@@ -975,5 +1001,6 @@ function toggleShared(field, d, on) {
 </script>
 
 <style scoped>
+.form-control.is-warning { border-color: var(--bs-warning); box-shadow: 0 0 0 0.15rem rgba(var(--bs-warning-rgb), 0.25); }
 .cfg-shared-row + .cfg-shared-row { border-top: 1px dotted var(--bs-border-color); margin-top: .25rem; padding-top: .35rem !important; }
 </style>

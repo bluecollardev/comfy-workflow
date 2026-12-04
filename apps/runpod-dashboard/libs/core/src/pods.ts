@@ -79,7 +79,7 @@ export function resolveImage(choice: string | undefined, cfg: mounts.MountsConfi
 }
 
 /** What the API sends RunPod for a request, with the mount configuration applied. Pure, so it is testable. */
-export function plan(req: CreatePodRequest, cfg: mounts.MountsConfig, credentialsEnv: Record<string, string> = {}): { input: rp.CreatePodInput; idleMinutes: number; ranked: string[] } {
+export function plan(req: CreatePodRequest, cfg: mounts.MountsConfig, credentialsEnv: Record<string, string> = {}, extraComfyArgs = ''): { input: rp.CreatePodInput; idleMinutes: number; ranked: string[] } {
   const env: Record<string, string> = { ...(req.env_vars || {}) }
   for (const [k, v] of Object.entries(req.build_args || {})) if (!(k in env)) env[k] = v   // ARG overrides reach the pod as env; explicit env wins
   if (req.pip_requirements) env.CUSTOM_PIP_REQUIREMENTS = req.pip_requirements
@@ -95,6 +95,8 @@ export function plan(req: CreatePodRequest, cfg: mounts.MountsConfig, credential
     if (missing.length) throw bad(`Not mapped on this PC: ${missing.join(', ')}. Map them in Configuration (gear icon); in dev mode (COMFY_MODE=dev) plates are optional.`)
     const ov = mounts.podOverrides(cfg)
     for (const [k, v] of Object.entries(ov.env)) if (!(k in env)) env[k] = v
+    // ADR-076: the argument that loads custom_nodes/ from the volume, added once and only when nodespaths confirmed the yaml and the folder there
+    if (extraComfyArgs && !(env.COMFY_ARGS ?? '').includes(extraComfyArgs)) env.COMFY_ARGS = `${env.COMFY_ARGS ?? ''} ${extraComfyArgs}`.trim()
     if (ov.network_volume_id) {
       volume.networkVolumeId = ov.network_volume_id; volume.volumeMountPath = ov.volume_mount_path
       if (ov.data_center_id) volume.dataCenterId = ov.data_center_id
@@ -162,7 +164,10 @@ export async function create(req: CreatePodRequest, client?: rp.RunPodClient, cr
   if (!req.name?.trim()) throw bad('A pod needs a name')
   { const bad1 = roundNameProblem(req.round); if (bad1) throw bad(bad1) }   // before anything is spent
   const { cfg, own } = effectiveConfig(req)
-  const { input, idleMinutes, ranked } = plan(req, cfg, credentialsEnv)
+  // ADR-076: on only when the Custom Nodes folder is mapped on this PC (the user's opt-in); a pod without it costs no S3 call. Bounded: a slow volume never holds a create.
+  const nodesOn = (req.apply_mounts == null ? cfg.apply_by_default : req.apply_mounts) && !!cfg.network_volume_id && mounts.folderRows(cfg).some((r) => r.key === mounts.NODES_FOLDER.name && r.custom && !!r.local)
+  const nodes = nodesOn ? await Promise.race([(await import('./nodespaths.js')).prepare(cfg.network_volume_id), new Promise<{ args: string; note: string }>((r) => setTimeout(() => r({ args: '', note: 'timed out' }), 15_000).unref())]) : { args: '', note: '' }
+  const { input, idleMinutes, ranked } = plan(req, cfg, credentialsEnv, nodes.args)
   if (mounts.dryRun(cfg)) {
     const p = dry.create({ name: req.name, gpu: req.gpu, gpu_count: input.gpuCount, image: input.imageName, idle_stop_minutes: idleMinutes > 0 ? idleMinutes : 0 })
     if (own) podconfigs.set(p.id, cfg)
