@@ -3,6 +3,12 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.4 (2026-12-04)
+
+- **feat(nodes): a Custom Nodes folder loads node packs from the volume, no image rebuild** (ADR-076). Default Configuration, Folders tab has a Custom Nodes row (pod path `/workspace/custom_nodes`); Auto Sync Push uploads it with the other mapped folders. At pod create the app lists `custom_nodes/` on the volume, writes and reads back its own yaml (`.runpod-manager/extra_model_paths.nodes.yaml`) and only then adds `--extra-model-paths-config` to `COMFY_ARGS`; any failure leaves the pod as it was. Repeatable: the yaml is rewritten only when it differs. A running pod needs a restart to pick up new packs; a pack's Python dependencies are not installed (next: ADR-077).
+- **fix(config): a folder that is not on this PC is an orange warning**, not a red error, on every folder row; it never stopped a save. A path that is not absolute stays red.
+- Fast gate passed (62 browser tests; the Select All round-list test is flaky and passed on retry).
+
 ## v1.9.3 (2026-12-03)
 
 - **fix(queue): a volume round's id keeps its folder** (ADR-075, amended). v1.9.2 refused any slash in a round name, so the import dialog's own `canalv2/nf-4k-v18_pod_…` could not be imported. One rule now, shaped like the storage adapter's round id: up to three folder names, 120 characters, no backslash, `..` or empty part; the pod form, a pod's round and the import plan use it. Released without the test gate, on Lucas's say-so (`--skip-gate`); the core suite had two stale assertions, fixed.
