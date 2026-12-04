@@ -3,6 +3,12 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.12 (2026-12-05)
+
+- **fix(images): a pod is not created on an image tag that was never pushed.** Latest chose `nf-v019`, a Blackwell card boots its `-cu13` twin, `nf-v019-cu13` was never built, and RunPod exited every such pod with "manifest unknown". `imagelatest.missingTag()` now checks our registry before the spend and says which `-cu13` build to push; it stays quiet for digests, other images and when the registry cannot be read.
+- **fix(activity): the log reader takes 20 pods at a time.** Selecting more failed with "At most 20 pods at once"; it now reads the first 20 and says how many were left out.
+- **fix(image): `PIP_ROOT_USER_ACTION=ignore`** in the image, so pip's "running as root" warning stops filling pod logs (takes effect on the next image build).
+
 ## v1.9.11 (2026-12-04)
 
 - **test: four Configuration browser tests brought up to date** (they predated the tab layout, the built-in Custom Nodes row and `node-packs` among the pushed folders, and had not run since: the release gate before this one was the fast one).

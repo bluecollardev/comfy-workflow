@@ -165,14 +165,14 @@ const sinceIso = () => (since.value ? new Date(Date.now() - { '1h': 3600e3, '24h
 
 let busy = false, again = false
 async function load() {
-  const ids = [...selected.value].filter((id) => allIds.value.includes(id))
+  const picked = [...selected.value].filter((id) => allIds.value.includes(id)), ids = picked.slice(0, 20)   // the core reads at most 20 pods at once
   if (!ids.length) { got.value = []; base.value = null; gotKey.value = filterKey(); total.value = 0; podNotes.value = []; return }
   if (busy) { again = true; return }   // a change (the search cleared, a filter) made while a read is out is read again when it ends, never dropped
   busy = true; loading.value = true
   try {
     const key = filterKey()
     const r = await podlogsAPI.merged({ pod_ids: ids, level: level.value, text: text.value.trim() || undefined, mode: mode.value, ...(mode.value === 'history' ? { since: sinceIso() } : {}), lines: 1000 })
-    got.value = r.entries || []; gotKey.value = key; if (key === 'all|') base.value = got.value; podNotes.value = r.pods || []; total.value = r.total ?? got.value.length; truncated.value = !!r.truncated; error.value = ''
+    got.value = r.entries || []; gotKey.value = key; if (key === 'all|') base.value = got.value; podNotes.value = r.pods || []; total.value = r.total ?? got.value.length; truncated.value = !!r.truncated; error.value = picked.length > ids.length ? t('activity.tooManyPods', { n: ids.length, all: picked.length }) : ''
     if (mode.value === 'live' && follow.value) { await nextTick(); if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight }
   } catch (e) { error.value = t('activity.readFailed', { why: errorText(e) }) } finally { busy = false; loading.value = false; if (again) { again = false; void load() } }
 }

@@ -175,6 +175,7 @@ export async function create(req: CreatePodRequest, client?: rp.RunPodClient, cr
   const nodes = nodesOn ? await Promise.race([(await import('./nodespaths.js')).prepare(cfg.network_volume_id), new Promise<{ args: string; note: string }>((r) => setTimeout(() => r({ args: '', note: 'timed out' }), 15_000).unref())]) : { args: '', note: '' }
   if (((req.image === undefined || req.image === 'configured') ? cfg.image : req.image) === 'latest') await imagelatest.latest()   // ADR-077: a clear error, and no pod, when it cannot be found
   const { input, idleMinutes, ranked } = plan(req, cfg, credentialsEnv, nodes.args)
+  if (!mounts.dryRun(cfg)) { const gone = await imagelatest.missingTag(input.imageName); if (gone) throw bad(gone) }   // before anything is spent: a tag that was never pushed (a -cu13 twin) exits the pod at once
   if (mounts.dryRun(cfg)) {
     const p = dry.create({ name: req.name, gpu: req.gpu, gpu_count: input.gpuCount, image: input.imageName, idle_stop_minutes: idleMinutes > 0 ? idleMinutes : 0 })
     if (own) podconfigs.set(p.id, cfg)

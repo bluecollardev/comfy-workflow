@@ -48,6 +48,7 @@ export const defaultToken: TokenSource = async () => {
   return account ? await git.accessToken(account).catch(() => '') : ''
 }
 
+let allTags: Set<string> | null = null
 let memo: { at: number; value: LatestImage } | null = null
 /** What `latest` resolved to the last time (create, or the window's refresh); null before the first. Sync users (the preview) read this. */
 export const lastKnown = (): LatestImage | null => memo?.value ?? null
@@ -69,10 +70,31 @@ export async function latest(o: { fetchFn?: Fetch; token?: TokenSource; now?: ()
   if (r.status === 401 || r.status === 403) throw new CoreError(401, `Latest: GitHub refused the token (HTTP ${r.status}). It needs the read:packages scope AND Read access to the package ${owner}/${name}: ask an owner to add your account (or your team) under "Manage access" at ${settings}. Or type an image reference instead of Latest.`)
   if (r.status === 404) throw new CoreError(404, `Latest: GitHub shows no package ${host}/${owner}/${name} to this token (HTTP 404 on both /orgs/ and /users/; GitHub also answers 404 when a private package is not shared with you). Check the name, the token's read:packages scope and your Read access at ${settings}.`)
   if (!r.ok) throw new CoreError(502, `Latest: GitHub answered ${r.status}.`)
-  const candidates = candidatesOf((await r.json()) as Version[])
+  const versions = (await r.json()) as Version[]
+  allTags = new Set(versions.flatMap((v) => v.metadata?.container?.tags ?? []))
+  const candidates = candidatesOf(versions)
   if (!candidates.length) throw new CoreError(404, `Latest: ${host}/${owner}/${name} has no tagged build.`)
   const top = candidates[0]
   const value: LatestImage = { ref: `${host}/${owner}/${name}:${top.tag}`, ...top, candidates: candidates.slice(0, 12), checked_at: new Date(now()).toISOString() }
   memo = { at: now(), value }
   return value
+}
+
+/**
+ * Whether a tag of our image is missing from the registry: a message when it is (the pod would exit with "manifest unknown"), null when it is there, is not ours, is a digest or cannot be told
+ * (no token, no network: best effort, never blocks a create). Asked again fresh once before saying so, as a build may have been pushed since the list was read.
+ * Found when Latest chose `nf-v019` and a Blackwell card asked for `nf-v019-cu13`, which was never built.
+ */
+export async function missingTag(image: string, o: Parameters<typeof latest>[0] = {}): Promise<string | null> {
+  const { host, owner, name } = packageOf()
+  const m = /^([^/]+)\/([^/]+)\/([^/:@]+):([^:@/]+)$/.exec(image)
+  if (!m || m[1] !== host || m[2] !== owner || m[3] !== name) return null
+  try {
+    await latest(o)
+    if (allTags?.has(m[4])) return null
+    await latest({ ...o, fresh: true })
+    if (!allTags || allTags.has(m[4])) return null
+  } catch { return null }
+  const base = m[4].replace(/-cu13$/, '')
+  return `The image tag ${image} is not in the registry (RunPod would exit the pod with "manifest unknown").${m[4].endsWith('-cu13') ? ` ${base} has no CUDA 13 build: build and push ${base}-cu13 (build.sh --cuda 13 --remote), or pick a card that runs the CUDA 12.6 image.` : ''}`
 }
