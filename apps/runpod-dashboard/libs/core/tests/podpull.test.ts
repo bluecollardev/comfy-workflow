@@ -486,6 +486,16 @@ describe('browse and erase one volume', () => {
     for (const k of Object.keys(podpull.ERASABLE)) expect(podpull.ERASABLE[k].path.startsWith('/workspace/comfy-shared/')).toBe(true)
     await expect(podpull.browseVolume('../x', o)).rejects.toThrow(/Not a network volume id/)
   })
+  it('browse through a pod has a time limit: failed with the reason, its pod deleted, and the label names the volume', async () => {
+    const rp = fakeRunPod()
+    const ssh: podpull.SshRunner = (j) => new Promise((res) => { j.signal.addEventListener('abort', () => res({ code: 130 })) })   // never reports back, ends only when it is told to stop (as the real ssh does)
+    const j0 = await podpull.browseVolume('vol1', base({ client: rp.client, ssh, browseDeadlineMs: 60 }))
+    const j = await done(j0.id)
+    expect(j.state).toBe('failed'); expect(j.error).toMatch(/did not finish in \d+ minutes; its pod was deleted/)
+    expect(rp.calls.terminated.length).toBeGreaterThan(0)   // the pod is not left billing
+    expect(podpull.jobLabel('browse', 'vol-vol1', 'comfy-workspace')).toBe('browse volume comfy-workspace')
+    expect(podpull.jobLabel('pull', 'brynley-2026')).toBe('pull brynley-2026')
+  })
   it('a pull the app lost track of: its pod, still copying, is taken over instead of making a second pod for the same round', async () => {
     const name = podpull.podName(ROUND)
     const rp = fakeRunPod([{ ...upPod('old1', name), desiredStatus: 'RUNNING' }])

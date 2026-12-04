@@ -59,11 +59,15 @@ export async function latest(o: { fetchFn?: Fetch; token?: TokenSource; now?: ()
   const { host, owner, name } = packageOf(o.image)
   const tok = await (o.token ?? defaultToken)()
   if (!tok) throw new CoreError(401, 'Latest needs a GitHub token that can read packages: run `gh auth login` (scope read:packages), set GITHUB_TOKEN, or connect GitHub in the app. Or type an image reference instead of Latest.')
-  const r = await (o.fetchFn ?? fetch)(`https://api.github.com/users/${owner}/packages/container/${name}/versions?per_page=100`, {
+  const get = (scope: 'orgs' | 'users') => (o.fetchFn ?? fetch)(`https://api.github.com/${scope}/${owner}/packages/container/${name}/versions?per_page=100`, {
     headers: { Authorization: `Bearer ${tok}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }, signal: AbortSignal.timeout(20_000),
   }).catch((e: Error) => { throw new CoreError(502, `Latest: GitHub could not be reached (${e.message}).`) })
-  if (r.status === 401 || r.status === 403) throw new CoreError(401, 'Latest: the GitHub token cannot read packages (needs the read:packages scope).')
-  if (r.status === 404) throw new CoreError(404, `Latest: no package ${host}/${owner}/${name} visible to this token.`)
+  // The package belongs to an organization (bluecollardev): GitHub answers /orgs/<owner>/ for it and 404s /users/<owner>/. A personal account is the other way round, so a 404 on /orgs/ tries /users/.
+  let r = await get('orgs')
+  if (r.status === 404) r = await get('users')
+  const settings = `https://github.com/orgs/${owner}/packages/container/${name}/settings`
+  if (r.status === 401 || r.status === 403) throw new CoreError(401, `Latest: GitHub refused the token (HTTP ${r.status}). It needs the read:packages scope AND Read access to the package ${owner}/${name}: ask an owner to add your account (or your team) under "Manage access" at ${settings}. Or type an image reference instead of Latest.`)
+  if (r.status === 404) throw new CoreError(404, `Latest: GitHub shows no package ${host}/${owner}/${name} to this token (HTTP 404 on both /orgs/ and /users/; GitHub also answers 404 when a private package is not shared with you). Check the name, the token's read:packages scope and your Read access at ${settings}.`)
   if (!r.ok) throw new CoreError(502, `Latest: GitHub answered ${r.status}.`)
   const candidates = candidatesOf((await r.json()) as Version[])
   if (!candidates.length) throw new CoreError(404, `Latest: ${host}/${owner}/${name} has no tagged build.`)
