@@ -12,6 +12,7 @@ test('Activity: pick pods, one stream with their lines and runs, filter by level
     { ts: '2026-12-04T13:00:06Z', pod_id: 'pod-bbbbbbbb', pod_name: 'ComfyUI-Batch', source: 'event', level: 'info', what: 'run', state: 'done', text: 'run done: rounds/x/b.json' },
   ]
   api.state.merged.push(
+    line('pod-aaaaaaaa', 'ComfyUI-Dev', '2026-12-04T13:00:04Z', 'error', '[container] [ERROR] CUDA out of memory'),   // the same error from the container log: one row in the summary
     line('pod-aaaaaaaa', 'ComfyUI-Dev', '2026-12-04T13:00:07Z', 'warning', '[WARNING] Traceback (most recent call last):'),
     line('pod-aaaaaaaa', 'ComfyUI-Dev', '2026-12-04T13:00:07Z', 'error', '  File "/opt/ComfyUI/execution.py", line 547, in execute'),
     line('pod-aaaaaaaa', 'ComfyUI-Dev', '2026-12-04T13:00:07Z', 'error', '    ^^^^^^^^^^^^^^^^^^^'),
@@ -25,7 +26,7 @@ test('Activity: pick pods, one stream with their lines and runs, filter by level
   await expect(m.getByTestId('activity-pick')).toBeVisible()   // nothing picked: it says so
   await m.locator('[data-testid="activity-pod"][data-pod="pod-aaaaaaaa"] input').check()
   await m.locator('[data-testid="activity-pod"][data-pod="pod-bbbbbbbb"] input').check()
-  await expect(m.getByTestId('activity-line')).toHaveCount(9)   // both pods, one list, oldest first
+  await expect(m.getByTestId('activity-line')).toHaveCount(10)   // both pods, one list, oldest first
   // the summary groups the warnings and errors: the same message on several pods is one row with a count
   await expect(m.getByTestId('activity-summary-row')).toHaveCount(2)
   await expect(m.getByTestId('activity-summary')).toContainText('CUDA out of memory')
@@ -35,13 +36,13 @@ test('Activity: pick pods, one stream with their lines and runs, filter by level
   await expect(m.getByTestId('activity-total-ok')).toContainText('1 succeeded'); await expect(m.getByTestId('activity-total-failed')).toContainText('1 failed')
   await expect(m.locator('[data-testid="activity-pod"][data-pod="pod-aaaaaaaa"] [data-testid="activity-pod-runs"]')).toContainText('✗ 1')
   await m.getByTestId('activity-level').selectOption('errors')
-  await expect(m.getByTestId('activity-line')).toHaveCount(5)
+  await expect(m.getByTestId('activity-line')).toHaveCount(6)
   await m.getByTestId('activity-level').selectOption('all')
   await m.getByTestId('activity-search').fill('memory')
-  await expect(m.getByTestId('activity-line')).toHaveCount(1)
+  await expect(m.getByTestId('activity-line')).toHaveCount(2)
   await expect(m.locator('mark')).toHaveText('memory')   // the match is marked
   await m.getByTestId('activity-search-clear').click()
-  await expect(m.getByTestId('activity-line')).toHaveCount(9)
+  await expect(m.getByTestId('activity-line')).toHaveCount(10)
   await page.getByRole('tab', { name: 'History', exact: true }).click()
   await expect.poll(() => api.state.mergedAsked.at(-1)?.mode).toBe('history')   // History asks for the saved lines
   await expect(page.getByTestId('activity-history').getByTestId('activity-since')).toBeVisible()   // the History tab has its own pod list and a Since filter

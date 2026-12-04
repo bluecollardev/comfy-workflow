@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.9 (unreleased)
+
+- **fix(activity): the same error from the container log and ComfyUI's own log is one row in the Summary** (the `[container]` and `[ERROR]` tags are ignored when grouping).
+
 ## v1.9.8 (2026-12-04)
 
 - **fix(run-watch): it does not ask RunPod while RunPod is limiting requests**, and says so once instead of a note a minute.

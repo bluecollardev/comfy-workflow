@@ -135,13 +135,15 @@ const colorOf = (id) => PALETTE[Math.max(0, allIds.value.indexOf(id)) % PALETTE.
 /** Warnings and errors grouped: the same message (numbers and ids ignored) on any number of pods is one row, most frequent first. A click searches for it. */
 const clean = (x) => String(x).replace(/\x1b\[[0-9;]*m/g, '')
 /** A traceback's frames, its caret lines and its linking sentences belong to the error above them: they are not rows of their own (the line that names the exception stays). */
-const TRACE = /^(\[(ERROR|WARNING|INFO)\]\s*)?(Traceback \(most recent call last\)|\s*File ".*", line \d+|The above exception was|During handling of the above|\s*\^+\s*$|\s{2,}\S)/
+/** The same line comes from the container log (`[container] [ERROR] …` once saved) and from ComfyUI's own log: one row, not two. */
+const SOURCE_TAG = /^\[(container|stdout|stderr|system)\]\s*/
+const TRACE = /^(\[(container|stdout|stderr|system)\]\s*)?(\[(ERROR|WARNING|INFO)\]\s*)?(Traceback \(most recent call last\)|\s*File ".*", line \d+|The above exception was|During handling of the above|\s*\^+\s*$|\s{2,}\S)/
 const summary = computed(() => {
   const g = new Map()
   for (const e of entries.value) {
     if (e.source === 'event' || (e.level !== 'error' && e.level !== 'warning')) continue
     if (TRACE.test(clean(e.text))) continue
-    const text = clean(e.text).trim(), key = `${e.level}|${text.replace(/[0-9a-f]{8,}|\d+/g, '#')}`
+    const text = clean(e.text).replace(SOURCE_TAG, '').trim(), key = `${e.level}|${text.replace(/^\[(ERROR|WARNING|INFO)\]\s*/, '').replace(/[0-9a-f]{8,}|\d+/g, '#')}`
     const r = g.get(key) || { key, level: e.level, text, find: text.slice(0, 60), n: 0, ids: new Set() }
     r.n++; r.ids.add(e.pod_id); g.set(key, r)
   }
