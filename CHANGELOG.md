@@ -5,6 +5,8 @@ completed items move here. Commit hashes are on `develop`.
 
 ## v1.9.8 (unreleased)
 
+- **fix(pods): a pod the queue made on another machine shows in its round.** The round map lives on the machine that made the pod, so Binc's `queue-<round>-<n>` pods sat under No round here; the round is now read from the name (shown only, nothing written, a round chosen here wins).
+- **fix(config): `BDropdownDivider` is registered** (the Latest image dropdown's divider was logging a Vue warning 180 times a day).
 - **fix(images): Latest asks GitHub `/orgs/` first, then `/users/`,** and a 403 or 404 says what to grant (read:packages, Read on the package) instead of a bare error.
 - **fix(volumes): a browse through a pod has a 15 minute limit** (failed, its pod deleted) and the job reads `browse volume <name>`.
 - **feat(activity): tracebacks fold in the Summary** (frames, caret lines and "The above exception…" are not rows; the line naming the exception stays).
