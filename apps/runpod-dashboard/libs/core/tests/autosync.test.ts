@@ -162,7 +162,7 @@ describe('watch() for the sync explorer', () => {
     let w = autosync.watch()
     expect(w.pull).toEqual([expect.objectContaining({ pod_id: POD, pod_name: 'CanalV2-lores', volume_id: VOL, state: 'pulling', pending_events: 2, pending_paths: 1, pending_bytes: 50, cursor: 'k002' === '' ? '' : expect.any(String) })])
     expect(w.events.map((e) => `${e.writer}:${e.path}:${e.source_pod}`)).toEqual(['pod:abc:output/r/:abc', 'reconciler:output/q/:'])
-    expect(w.push[0]).toMatchObject({ pod_id: POD, state: 'pushing' === w.push[0].state ? 'pushing' : expect.stringMatching(/watching|idle|pending/), debounce_ms_left: 0 }); expect(w.push[0].folders.map((f) => f.path)).toEqual(['input', 'workflows'])
+    expect(w.push[0]).toMatchObject({ pod_id: POD, state: 'pushing' === w.push[0].state ? 'pushing' : expect.stringMatching(/watching|idle|pending/), debounce_ms_left: 0 }); expect(w.push[0].folders.map((f) => f.path)).toEqual(['input', 'node-packs', 'workflows'])
     release(); await autosync.settle()
     autosync.pause(true); expect(autosync.watch()).toMatchObject({ paused: true }); expect(autosync.watch().pull[0].state).toBe('paused'); expect(autosync.watch().pull[0].pending_paths).toBe(0)
   })
@@ -173,7 +173,7 @@ describe('watch() for the sync explorer', () => {
     await autosync.tick()
     cbs.input('a.png'); cbs.input('b.png'); t += 4000
     const p = autosync.watch().push[0]
-    expect(p).toMatchObject({ pending_files: 2, state: 'waiting', debounce_ms_left: 6000, last_change_at: new Date(T0).toISOString() }); expect(p.folders).toEqual([{ path: 'input', watching: true, pending: 2 }, { path: 'workflows', watching: false, pending: 0 }])
+    expect(p).toMatchObject({ pending_files: 2, state: 'waiting', debounce_ms_left: 6000, last_change_at: new Date(T0).toISOString() }); expect(p.folders).toEqual([{ path: 'input', watching: true, pending: 2 }, { path: 'node-packs', watching: false, pending: 0 }, { path: 'workflows', watching: false, pending: 0 }])
   })
 })
 

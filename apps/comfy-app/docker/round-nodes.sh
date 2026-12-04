@@ -6,6 +6,7 @@
 # (the entrypoint runs it first), so a pod that starts after the pull needs no restart.
 #
 #   ROUND_NODES_ROOT   where the rounds are        (default /workspace/comfy-shared/temp/rounds)
+#   NODE_PACKS_ROOT    packs placed on the volume   (default /workspace/comfy-shared/node-packs, as <project>/<pack>/; ADR-040 amendment)
 #   CUSTOM_NODES       ComfyUI's custom_nodes      (default /opt/ComfyUI/custom_nodes)
 #   PIP                the pip command             (default "pip install -q")
 #
@@ -16,8 +17,9 @@
 set -uo pipefail
 ROOT="${ROUND_NODES_ROOT:-/workspace/comfy-shared/temp/rounds}"
 DEST="${CUSTOM_NODES:-/opt/ComfyUI/custom_nodes}"
+PACKS="${NODE_PACKS_ROOT:-/workspace/comfy-shared/node-packs}"
 PIP="${PIP:-pip install -q}"
-[ -d "$ROOT" ] || { echo "round-nodes: no rounds at $ROOT, nothing to do"; exit 0; }
+[ -d "$ROOT" ] || [ -d "$PACKS" ] || { echo "round-nodes: no rounds at $ROOT and no packs at $PACKS, nothing to do"; exit 0; }
 mkdir -p "$DEST"
 if command -v sha256sum >/dev/null; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
 # The same pack is the same bytes: hash the files by relative path, leaving out caches and a key file.
@@ -25,19 +27,29 @@ hash_of() { ( cd "$1" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc
 declare -A known=()   # hash -> where it is
 for d in "$DEST"/*/; do [ -d "$d" ] && known[$(hash_of "$d")]="$(basename "$d") (the image)"; done
 linked=0
-for pack in "$ROOT"/*/*/nodes/*/; do
-  [ -d "$pack" ] || continue
-  pack="${pack%/}"; shot="$(basename "$(dirname "$(dirname "$pack")")")"; round="$(basename "$(dirname "$(dirname "$(dirname "$pack")")")")"
+# One pack: skip it when the image (or an earlier link) has the same bytes, else link it under its own name and install its requirements.
+link_pack() {   # $1 = the pack's folder, $2 = where it came from, for the log
+  local pack="$1" from="$2" h name req tmp
   h="$(hash_of "$pack")"; name="$(basename "$pack")"
-  if [ -n "${known[$h]:-}" ]; then echo "round-nodes: $round/$shot $name: same as ${known[$h]}, skipped"; continue; fi
+  if [ -n "${known[$h]:-}" ]; then echo "round-nodes: $from $name: same as ${known[$h]}, skipped"; return; fi
   [ -e "$DEST/$name" ] && name="$name-$h"
-  ln -sfn "$pack" "$DEST/$name" && known[$h]="$name (from $round/$shot)" && linked=$((linked + 1)) && echo "round-nodes: $round/$shot: linked $name"
+  ln -sfn "$pack" "$DEST/$name" && known[$h]="$name (from $from)" && linked=$((linked + 1)) && echo "round-nodes: $from: linked $name"
   req="$pack/requirements.txt"
   if [ -f "$req" ]; then   # plain opencv-python becomes the headless build the image has, as in the Dockerfile
     tmp="$(mktemp)"; sed -E 's/^opencv-python([<>=!~].*)?$/opencv-python-headless\1/' "$req" > "$tmp"
     $PIP -r "$tmp" || echo "round-nodes: WARNING: installing the requirements of $name failed; the pack may not load" >&2
     rm -f "$tmp"
   fi
+}
+for pack in "$ROOT"/*/*/nodes/*/; do
+  [ -d "$pack" ] || continue
+  pack="${pack%/}"; shot="$(basename "$(dirname "$(dirname "$pack")")")"; round="$(basename "$(dirname "$(dirname "$(dirname "$pack")")")")"
+  link_pack "$pack" "$round/$shot"
+done
+# Packs placed on the volume by an import or a sync: <project>/<pack>/ under node-packs. Only a folder that is a pack (an __init__.py) is linked.
+for pack in "$PACKS"/*/*/; do
+  [ -f "${pack}__init__.py" ] || continue
+  pack="${pack%/}"; link_pack "$pack" "node-packs/$(basename "$(dirname "$pack")")"
 done
 [ "$linked" -eq 0 ] && echo "round-nodes: nothing new to link" || echo "round-nodes: $linked pack(s) linked; ComfyUI reads them at start (restart it if it is already running)"
 exit 0

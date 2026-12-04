@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## Unreleased (image)
+
+- **feat(image): packs placed on the volume are linked into ComfyUI at pod start.** `round-nodes.sh` also walks `/workspace/comfy-shared/node-packs/<project>/<pack>/` (a folder with an `__init__.py`), with the same skip/hash/requirements rules as a round's packs (ADR-040 amendment). Needs the new image; the app is unchanged.
+
 ## v1.9.10 (2026-12-04)
 
 - **fix(pods): the switch hides every round with no pods.** A round with files on the PC or the volume showed even with "Show empty rounds" off; the switch is now "Show rounds with no pods (N)" and covers those too (each says where its files are when shown).

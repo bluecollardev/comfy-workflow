@@ -8,15 +8,18 @@ echo "print(2)" > "$t/rounds/r1/s2/nodes/new-pack/__init__.py"; echo "numpy" > "
 echo "print(3)" > "$t/rounds/r2/s3/nodes/other/__init__.py"
 mkdir -p "$t/custom/other"; echo "print(99)" > "$t/custom/other/__init__.py"   # a different pack that has the same name
 printf '#!/usr/bin/env bash\ncat "$2" >> "%s/pip.log"\n' "$t" > "$t/pip.sh"; chmod +x "$t/pip.sh"   # pip stand-in: records the requirements file it is given (-r FILE)
-out="$(ROUND_NODES_ROOT="$t/rounds" CUSTOM_NODES="$t/custom" PIP="$t/pip.sh" bash "$here/round-nodes.sh" 2>&1)"; echo "$out"
+mkdir -p "$t/packs/proj/vol-pack" "$t/packs/proj/not-a-pack"; echo "print(7)" > "$t/packs/proj/vol-pack/__init__.py"; echo "x" > "$t/packs/proj/not-a-pack/readme.txt"   # a pack placed on the volume, and a folder that is not one
+out="$(NODE_PACKS_ROOT="$t/packs" ROUND_NODES_ROOT="$t/rounds" CUSTOM_NODES="$t/custom" PIP="$t/pip.sh" bash "$here/round-nodes.sh" 2>&1)"; echo "$out"
 fail() { echo "FAIL: $1"; exit 1; }
 echo "$out" | grep -q "fal-1: same as ComfyUI-fal-API (the image), skipped" || fail "the pack already in the image is skipped"
 [ -L "$t/custom/new-pack" ] || fail "a new pack is linked"
 ls "$t/custom" | grep -q '^other-' || fail "a name clash gets a hash suffix"
-[ "$(ls "$t/custom" | wc -l | tr -d ' ')" = 4 ] || fail "only the new ones were linked (image fal, other, new-pack, other-<hash>)"
+[ -L "$t/custom/vol-pack" ] || fail "a pack placed under node-packs/<project>/ is linked"
+[ ! -e "$t/custom/not-a-pack" ] || fail "a folder without __init__.py is not linked"
+[ "$(ls "$t/custom" | wc -l | tr -d ' ')" = 5 ] || fail "only the new ones were linked (image fal, other, new-pack, other-<hash>, vol-pack)"
 grep -q "opencv-python-headless" "$t/pip.log" || fail "opencv-python becomes headless in the requirements"
 echo "$out" | grep -q "restart it if it is already running" || fail "says to restart"
-out2="$(ROUND_NODES_ROOT="$t/rounds" CUSTOM_NODES="$t/custom" PIP=true bash "$here/round-nodes.sh" 2>&1)"
+out2="$(NODE_PACKS_ROOT="$t/packs" ROUND_NODES_ROOT="$t/rounds" CUSTOM_NODES="$t/custom" PIP=true bash "$here/round-nodes.sh" 2>&1)"
 echo "$out2" | grep -q "nothing new to link" || fail "a second run links nothing"
-ROUND_NODES_ROOT="$t/none" CUSTOM_NODES="$t/custom" bash "$here/round-nodes.sh" | grep -q "nothing to do" || fail "no rounds is fine"
+NODE_PACKS_ROOT="$t/none" ROUND_NODES_ROOT="$t/none" CUSTOM_NODES="$t/custom" bash "$here/round-nodes.sh" | grep -q "nothing to do" || fail "no rounds is fine"
 echo "round-nodes: all checks passed"

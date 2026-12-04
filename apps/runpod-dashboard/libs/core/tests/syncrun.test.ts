@@ -192,21 +192,22 @@ describe('sync from the app', () => {
   it('excludes the unchosen subfolders of ComfyUI-Shared at the top level only, on a push; the rest of the folder always goes', () => {
     const step = { key: 'comfy-shared', local: '/x/', remote: '/workspace/comfy-shared/' }
     const push = (s?: string[]) => syncrun.excludesFor({ pod_id: 'p1', direction: 'push', shared: s }, step)
-    expect(push(['input', 'models', 'workflows'])).toEqual(['/temp/', '/output/'])   // temp/ always: scratch and staged rounds stay on this PC
-    expect(push(['input', 'models', 'output', 'workflows'])).toEqual(['/temp/'])
-    expect(push([])).toEqual(['/temp/', '/input/', '/models/', '/output/', '/workflows/'])
-    expect(push(undefined)).toEqual(['/temp/'])   // the request says nothing: the run decides from the configuration (effectiveShared)
+    expect(push(['input', 'models', 'node-packs', 'workflows'])).toEqual(['/temp/', '/output/'])   // temp/ always: scratch and staged rounds stay on this PC
+    expect(push(['input', 'models', 'node-packs', 'output', 'workflows'])).toEqual(['/temp/'])
+    expect(push(['input', 'models', 'output', 'workflows'])).toEqual(['/temp/', '/node-packs/'])
+    expect(push([])).toEqual(['/temp/', '/input/', '/models/', '/node-packs/', '/output/', '/workflows/'])
+    expect(push(undefined)).toEqual(['/temp/', '/output/'])   // the request says nothing: the run decides from the configuration (effectiveShared)
     expect(syncrun.excludesFor({ pod_id: 'p1', direction: 'pull', shared: [] }, step)).toEqual([])
     expect(syncrun.excludesFor({ pod_id: 'p1', direction: 'push', shared: [] }, { ...step, key: 'project' })).toEqual([])   // only ComfyUI-Shared has these subfolders
   })
 
   it('the default carries input, models and workflows and leaves output; a pod\'s own configuration and the request each override it', () => {
-    expect(mounts.defaults().sync_shared).toEqual(['input', 'models', 'workflows'])
-    expect(syncrun.effectiveShared({ pod_id: 'p1' })).toEqual(['input', 'models', 'workflows'])
+    expect(mounts.defaults().sync_shared).toEqual(['input', 'models', 'node-packs', 'workflows'])
+    expect(syncrun.effectiveShared({ pod_id: 'p1' })).toEqual(['input', 'models', 'node-packs', 'workflows'])
     const own = mounts.defaults(); own.sync_shared = ['output']
     podconfigs.set('p1', own)
     expect(syncrun.effectiveShared({ pod_id: 'p1' })).toEqual(['output'])   // this pod's
-    expect(syncrun.effectiveShared({ pod_id: 'p2' })).toEqual(['input', 'models', 'workflows'])   // another pod: the default
+    expect(syncrun.effectiveShared({ pod_id: 'p2' })).toEqual(['input', 'models', 'node-packs', 'workflows'])   // another pod: the default
     expect(syncrun.effectiveShared({ pod_id: 'p1', shared: ['models'] })).toEqual(['models'])   // what the Sync window sends wins
   })
 
