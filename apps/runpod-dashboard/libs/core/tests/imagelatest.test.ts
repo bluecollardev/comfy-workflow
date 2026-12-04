@@ -66,3 +66,17 @@ describe('the newest build of our image (ADR-077)', () => {
     void CoreError
   })
 })
+
+describe('a tag that was never pushed', () => {
+  const o = { fetchFn: ok(VERSIONS), token: async () => 't' }
+  it('says so for the CUDA 13 twin of a build that has none, before a pod is made', async () => {
+    const m = await imagelatest.missingTag('ghcr.io/bluecollardev/comfy-app:nf-v019-cu13', o)
+    expect(m).toMatch(/not in the registry/); expect(m).toMatch(/nf-v019 has no CUDA 13 build/)
+  })
+  it('is quiet for a tag that exists, a digest, another image, or when the registry cannot be read', async () => {
+    expect(await imagelatest.missingTag('ghcr.io/bluecollardev/comfy-app:contract-v27-cu13', o)).toBeNull()
+    expect(await imagelatest.missingTag('ghcr.io/bluecollardev/comfy-app@sha256:abc', o)).toBeNull()
+    expect(await imagelatest.missingTag('runpod/pytorch:2.4.0', o)).toBeNull()
+    expect(await imagelatest.missingTag('ghcr.io/bluecollardev/comfy-app:nf-v019-cu13', { token: async () => '' })).toBeNull()
+  })
+})

@@ -2274,7 +2274,8 @@
     "since24h": "Last 24 hours",
     "since7d": "Last 7 days",
     "loading": "Reading the logs…",
-    "readFailed": "Could not read the logs: {why}"
+    "readFailed": "Could not read the logs: {why}",
+    "tooManyPods": "Showing the logs of {n} of the {all} selected pods (20 at a time). Deselect some to see the rest."
   },
   "history": {
     "tabActivity": "Pods and Logs",
