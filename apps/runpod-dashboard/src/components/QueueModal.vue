@@ -48,6 +48,11 @@
     <div v-if="ui.queueStartError" class="alert alert-danger small py-2" data-testid="queue-start-error">{{ $t('queue.startFailed', { why: ui.queueStartError }) }}</div>
     <div v-if="ui.queueStarting.length" class="alert alert-info small py-2 d-flex align-items-center gap-2" data-testid="queue-starting"><BSpinner small />{{ $t('queue.starting', { rounds: ui.queueStarting.join(', ') }, ui.queueStarting.length) }}</div>
     <div v-if="!view.imports.length && !ui.queueStarting.length && !vjobs.jobs.length && !vjobs.interrupted.length" class="text-body-secondary small" data-testid="queue-empty">{{ $t('queue.empty') }}</div>
+    <div v-if="picked.size" class="d-flex align-items-center gap-2 mb-3 p-2 border rounded" data-testid="queue-select-bar">
+      <span class="small" data-testid="queue-select-count">{{ $t('queue.selectedCount', { n: picked.size }) }}</span>
+      <BButton size="sm" variant="outline-light" data-testid="queue-select-clear" @click="picked = new Set()">{{ $t('queue.selectClear') }}</BButton>
+      <BButton size="sm" variant="danger" class="ms-auto" data-testid="queue-cancel-selected" @click="cancelPicked"><i class="fa-solid fa-ban me-1"></i>{{ $t('queue.cancelSelected', { n: picked.size }) }}</BButton>
+    </div>
     <div v-for="imp in newestFirst" :key="imp.id" class="mb-4" data-testid="queue-import" :data-import="imp.id">
       <div class="d-flex align-items-baseline gap-2 flex-wrap mb-1">
         <strong class="font-monospace">{{ imp.round }}</strong>
@@ -58,10 +63,11 @@
       <div v-if="imp.generate_outputs" class="small text-body-secondary mb-1" data-testid="queue-import-outputs"><i class="fa-solid fa-film me-1"></i>{{ $t(imp.publish ? 'queue.outputsPublish' : 'queue.outputsGenerate', { who: imp.approved_by }) }}<span class="ms-2" data-testid="queue-import-rec709"><i class="fa-solid fa-circle-half-stroke me-1"></i>{{ $t(imp.convert_rec709 === false ? 'queue.tagOnly' : 'queue.convertRec709') }}</span></div>
       <div v-for="(n, i) in imp.output_notes || []" :key="i" class="small text-warning mb-1" data-testid="queue-import-output-note"><i class="fa-solid fa-circle-info me-1"></i>{{ n }}</div>
       <table class="table table-sm align-middle mb-0">
-        <thead><tr><th>{{ $t('queue.task') }}</th><th>{{ $t('queue.state') }}</th><th>{{ $t('queue.pod') }}</th><th>{{ $t('queue.result') }}</th><th></th></tr></thead>
+        <thead><tr><th style="width: 1.8rem"><input v-if="cancellableOf(imp).length" type="checkbox" class="form-check-input" :checked="allPicked(imp)" :indeterminate.prop="somePicked(imp) && !allPicked(imp)" :title="$t('queue.selectAll')" :aria-label="$t('queue.selectAll')" data-testid="queue-select-all" @change="togglePickAll(imp)" /></th><th>{{ $t('queue.task') }}</th><th>{{ $t('queue.state') }}</th><th>{{ $t('queue.pod') }}</th><th>{{ $t('queue.result') }}</th><th></th></tr></thead>
         <tbody>
           <template v-for="t in tasksOf(imp)" :key="t.id">
             <tr data-testid="queue-task" :data-state="t.state" :data-kind="t.kind">
+              <td><input v-if="isCancellable(t)" type="checkbox" class="form-check-input" :checked="picked.has(t.id)" :aria-label="$t('queue.selectTask')" data-testid="queue-select" @change="togglePick(t.id)" /></td>
               <td class="font-monospace small">{{ t.kind }}<span v-if="t.shot"> · {{ t.shot }}</span></td>
               <td>
                 <span class="badge" :class="badge(t.state)" data-testid="queue-task-state">{{ $t(`queue.state_${t.state}`) }}</span>
@@ -84,7 +90,7 @@
               </td>
             </tr>
             <tr v-if="open_.has(t.id)" data-testid="queue-task-events">
-              <td colspan="5" class="small font-monospace bg-body-tertiary">
+              <td colspan="6" class="small font-monospace bg-body-tertiary">
                 <div v-for="(e, i) in t.events" :key="i"><span class="text-body-secondary">{{ clock(e.at) }}</span> {{ e.text }}</div>
               </td>
             </tr>
@@ -195,6 +201,22 @@ watch(() => ui.queueRetry, refresh)
 async function cancelAll(imp) {
   const n = tasksOf(imp).filter((x) => ['waiting', 'running', 'held'].includes(x.state)).length
   if (await confirm.ask(t('queue.confirmCancelAll', { n, round: imp.round }), { okLabel: t('queue.cancelAll') })) act(() => queueAPI.cancelImport(imp.id))
+}
+/** Select tasks to cancel together (Select All per import, then one Cancel Selected with one confirmation): only the tasks that can still be cancelled. */
+const picked = ref(new Set())
+const isCancellable = (t) => ['waiting', 'running', 'held'].includes(t.state)
+const cancellableOf = (imp) => tasksOf(imp).filter(isCancellable)
+const allPicked = (imp) => { const c = cancellableOf(imp); return c.length > 0 && c.every((x) => picked.value.has(x.id)) }
+const somePicked = (imp) => cancellableOf(imp).some((x) => picked.value.has(x.id))
+const togglePick = (id) => { const n = new Set(picked.value); n.has(id) ? n.delete(id) : n.add(id); picked.value = n }
+const togglePickAll = (imp) => { const n = new Set(picked.value); const all = allPicked(imp); for (const x of cancellableOf(imp)) all ? n.delete(x.id) : n.add(x.id); picked.value = n }
+async function cancelPicked() {
+  const todo = view.value.tasks.filter((x) => picked.value.has(x.id) && isCancellable(x))   // one that finished meanwhile is left alone
+  if (!todo.length) { picked.value = new Set(); return }
+  const running = todo.filter((x) => x.state === 'running').length
+  if (!(await confirm.ask(t('queue.confirmCancelSelected', { n: todo.length, running }), { okLabel: t('queue.cancelSelected', { n: todo.length }) }))) return
+  for (const x of todo) { try { await queueAPI.cancelTask(x.id) } catch (e) { error.value = errorText(e) } }
+  picked.value = new Set(); await refresh()
 }
 /** Cancel on one task asks first too: a running one stops and its pod goes. */
 async function cancelTask(task) {

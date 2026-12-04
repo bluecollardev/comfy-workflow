@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.8 (unreleased)
+
+- **feat(queue): select several tasks and cancel them together.** Each cancellable task in the Queue's Imports tab has a checkbox; the header checkbox of an import selects all of its cancellable tasks; Cancel Selected (n) asks once (it says how many are running) and cancels them one after another.
+
 ## v1.9.7 (2026-12-04)
 
 - **fix(import): an out-of-stock card no longer refuses a volume-round import.** The pool card having none in stock gave it no price, and the import was refused before the queue's waiter could run. The estimate and cap now use the dearest card that has a price (the plan says so), and each shot waits for a free card: one try a minute, for 12 hours (it was 30 minutes).
