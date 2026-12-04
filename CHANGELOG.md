@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.8 (unreleased)
+
+- **fix(run): a model path saved on another machine is rewritten to the pod's before the graph is queued.** A graph made on Binc's Mac holds `/Volumes/.../ComfyUI/models/depth_anything/Depth-Anything-V2-Large-hf`; BincDepthAnythingV2 took it for a Hugging Face repo id and failed. Absolute paths of another machine (macOS `/Volumes` or `/Users`, Linux `/home`, `/mnt`, `/media`, a Windows drive) through a `models/<folder>/<rest>` tree become `/workspace/comfy-shared/models/<folder>/<rest>`; each rewrite is a warning line in the run's log (the model must be on the volume there). Nothing else is touched (`foreignpaths.ts`).
+
 ## v1.9.7 (2026-12-04)
 
 - **fix(import): an out-of-stock card no longer refuses a volume-round import.** The pool card having none in stock gave it no price, and the import was refused before the queue's waiter could run. The estimate and cap now use the dearest card that has a price (the plan says so), and each shot waits for a free card: one try a minute, for 12 hours (it was 30 minutes).
