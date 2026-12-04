@@ -244,7 +244,9 @@ async function deployWithFallback(input: rp.CreatePodInput, client?: rp.RunPodCl
 /** The round a pod is in and the name this app shows for it (ADR-039), or nothing for an unassigned pod. */
 /** A pod in a round that has no shot of its own works on all of them. */
 export const ALL_SHOTS = 'All Shots'
-const roundOf = (id: string): { round?: string; round_label?: string; shot?: string } => { const r = podrounds.get(id); const sh = r ? podrounds.getShot(id) : null; return r ? { round: r, round_label: podrounds.label(r), shot: sh || ALL_SHOTS } : {} }
+/** A pod the queue made is named `queue-<round>-<n>`. The round map is on the machine that made the pod (RunPod is not told), so a pod that was made on another machine (Binc's) has no entry here: its round is read from its name. Shown only; nothing is written, and a round chosen on this machine wins. */
+const queueRoundOf = (name?: string): string => { const m = /^queue-(.+)-\d+$/.exec(String(name ?? '').trim()); return m && !roundNameProblem(m[1]) ? m[1] : '' }
+const roundOf = (id: string, name?: string): { round?: string; round_label?: string; shot?: string } => { const r = podrounds.get(id) || queueRoundOf(name); const sh = r ? podrounds.getShot(id) : null; return r ? { round: r, round_label: podrounds.label(r), shot: sh || ALL_SHOTS } : {} }
 export function toStatus(p: rp.RawPod): PodStatus {
   const uptime = p.runtime?.uptimeInSeconds ?? p.uptimeSeconds ?? null
   const running = uptime != null && uptime > 0
@@ -255,7 +257,7 @@ export function toStatus(p: rp.RawPod): PodStatus {
     gpu: p.machine?.gpuDisplayName || String(p.gpuCount ?? '?'), vram: perCard, gpu_count: count, vram_total: perCard * count,
     uptime_seconds: uptime, web_ui_url: running ? idle.proxyUrl(p.id, webPortOf(p.ports)) : null,
     ssh_command: `ssh root@${p.id}.proxy.runpod.io`, idle_stop_minutes: idle.entry(p.id)?.minutes ?? 0, comfy_ready: null,
-    custom_config: podconfigs.has(p.id), ...(p.networkVolumeId ? (podvolume.remember(p.id, p.networkVolumeId), {}) : {}), ...roundOf(p.id), image: p.imageName || undefined, datacenter: p.machine?.dataCenterId || undefined, ...(p.networkVolumeId ? { volume_id: p.networkVolumeId } : {}),
+    custom_config: podconfigs.has(p.id), ...(p.networkVolumeId ? (podvolume.remember(p.id, p.networkVolumeId), {}) : {}), ...roundOf(p.id, p.name), image: p.imageName || undefined, datacenter: p.machine?.dataCenterId || undefined, ...(p.networkVolumeId ? { volume_id: p.networkVolumeId } : {}),
     port_mismatch: (p.imageName || '') === PREBUILT_IMAGE && !/3001\/http/.test(p.ports || ''),
     console_url: consoleUrl(p.id), status_text: p.lastStatusChange || p.desiredStatus || '',
   }

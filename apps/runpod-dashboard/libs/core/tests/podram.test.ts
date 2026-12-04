@@ -52,3 +52,15 @@ describe('the RAM source: the container cgroup, cached, never waited for', () =>
     expect(podram.peek('p3')).toBeNull()
   })
 })
+
+describe('the round of a pod the queue made on another machine', () => {
+  it('is read from its name queue-<round>-<n> when this machine has no entry; shown only, and an odd name gives none', () => {
+    process.env.POD_ROUNDS_FILE = `${process.env.TMPDIR || '/tmp'}/no-such-pod-rounds-${process.pid}.json`
+    const r = (name: string) => pods.toStatus(raw({ id: 'zz9', name })).round
+    expect(r('queue-canalv2/nf-4k-v18_pod_2026-12-03_v001-10')).toBe('canalv2/nf-4k-v18_pod_2026-12-03_v001')
+    expect(r('queue-canalv2/nf-4k-v18_pod_2026-12-03_v001-1')).toBe('canalv2/nf-4k-v18_pod_2026-12-03_v001')
+    expect(r('ComfyUI-Dev')).toBeUndefined()
+    expect(r('queue-../x-3')).toBeUndefined()   // not a valid round name
+    delete process.env.POD_ROUNDS_FILE
+  })
+})
