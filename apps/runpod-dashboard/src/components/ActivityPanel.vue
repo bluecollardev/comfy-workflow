@@ -45,7 +45,6 @@
         </div>
         <div class="d-flex flex-wrap align-items-center gap-3 mb-2 small" data-testid="activity-watch">
           <template v-if="mode === 'live'">
-            <BButton size="sm" :variant="paused ? 'warning' : 'outline-light'" data-testid="activity-pause" @click="paused = !paused"><i class="fa-solid me-1" :class="paused ? 'fa-play' : 'fa-pause'"></i>{{ paused ? $t('activity.resume') : $t('activity.pause') }}</BButton>
             <BFormCheckbox v-model="follow" switch class="small mb-0" data-testid="activity-follow">{{ $t('activity.follow') }}</BFormCheckbox>
           </template>
           <BFormCheckbox :model-value="watch.enabled" switch class="mb-0" :title="$t('activity.watchRunsTitle')" data-testid="activity-watch-runs" @update:model-value="setWatch">{{ $t('activity.watchRuns') }}</BFormCheckbox>
@@ -58,6 +57,7 @@
             <span :class="watch.totals.failed ? 'text-danger fw-semibold' : 'text-body-secondary'" data-testid="activity-total-failed">{{ $t('activity.failedN', { n: watch.totals.failed }) }}</span>
             <span class="text-body-secondary" data-testid="activity-count">· {{ $t('activity.count', { n: entries.length, total }) }}<template v-if="truncated"> · {{ $t('activity.truncated', { n: entries.length }) }}</template></span>
           </span>
+          <BButton v-if="mode === 'live'" size="sm" :variant="paused ? 'warning' : 'outline-light'" class="ms-2" data-testid="activity-pause" @click="paused = !paused"><i class="fa-solid me-1" :class="paused ? 'fa-play' : 'fa-pause'"></i>{{ paused ? $t('activity.resume') : $t('activity.pause') }}</BButton>
         </div>
         <div v-if="error" class="alert alert-danger small py-2" data-testid="activity-error">{{ error }}</div>
         <div v-for="p in notedPods" :key="p.id" class="small text-body-secondary" :title="$t('activity.noteTitle')" data-testid="activity-pod-note"><span class="chip-dot me-1" :style="{ background: colorOf(p.id) }"></span>{{ p.name }}: {{ p.note }}</div>
