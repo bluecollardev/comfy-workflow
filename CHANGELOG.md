@@ -3,6 +3,13 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.17 (2026-12-05)
+
+- **feat(sync): Local PC syncs to a storage.** The Sync window From "Local PC and this volume over S3 (no pod)" now offers the volume and each storage (Wasabi or your own) as targets, one at a time; the Local PC row of Network Volumes has a Sync button. A storage target is `storage:<id>` (push only, the storage's own keys, no pod); the MCP `sync` tool takes it as `pod_id`. Not tried against a real bucket. docs/ADR-080.
+- **fix(sync): a push over S3 has a total.** The Syncs list read "1880 of 0 files", 0%. The folders are now counted on this PC with the command's own excludes before the push starts.
+- **feat(sync): S3 pushes keep 2x Parallel uploads requests in flight** (at least the CLI's 10, at most 64).
+- Gate: not run (Lucas: quick patch). The core suite and `e2e/sync-targets.spec.js`, `volumes.spec.js`, `volumes-local.spec.js`, `configuration.spec.js` were.
+
 ## v1.9.16 (2026-12-05)
 
 - **fix(sync): uploads over RunPod's S3 no longer fail with SignatureDoesNotMatch on large files.** Binc's log (aws-cli 2.40.3): small files went up, every file over 8 MiB failed at `CreateMultipartUpload`. AWS CLI 2.23+ adds a checksum to uploads by default and RunPod's S3 API rejects the signature; every `aws` call the app makes now sets `AWS_REQUEST_CHECKSUM_CALCULATION` and `AWS_RESPONSE_CHECKSUM_VALIDATION` to `when_required`. Not confirmed against a real volume yet.

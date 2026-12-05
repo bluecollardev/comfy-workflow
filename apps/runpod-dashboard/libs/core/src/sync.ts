@@ -107,7 +107,8 @@ export const rsyncPullCmd = (host: string, port: number, remote: string, local: 
 // ----- RunPod's S3 API onto the volume -----
 
 /** A network volume as the S3 transport needs it: the bucket is the volume id, the endpoint is per datacenter. */
-export interface VolumeRef { id: string; datacenter: string }
+export interface VolumeRef { id: string; datacenter: string; /** a storage target (docs/ADR-080: Wasabi or your own): its own S3 endpoint, and the directory in its bucket the folders go under (ends with '/', or empty); `datacenter` then holds its region and `id` its bucket */ endpoint?: string; prefix?: string; storage_id?: string }
+const endpointOf = (v: VolumeRef): string => v.endpoint || s3Endpoint(v.datacenter)
 
 export const s3Endpoint = (datacenter: string) => `https://s3api-${datacenter.toLowerCase()}.runpod.io/`
 
@@ -158,6 +159,12 @@ export function s3ProcessEnv(lookup: (name: string) => string = settings.lookup,
   return { ...rest, ...AWS_CHECKSUM_ENV, AWS_CONFIG_FILE: awsConfigFile(o.singlePart ?? cfg.s3_single_part, o.requests ?? s3Requests(cfg.sync_parallel)), ...s3Env(lookup) }
 }
 
+/** The environment an `aws` call to a STORAGE (Wasabi or your own) runs in: that storage's own keys, never RunPod's; no profile or session token from the shell. */
+export function storageProcessEnv(keys: { AWS_ACCESS_KEY_ID: string; AWS_SECRET_ACCESS_KEY: string; AWS_REGION?: string }, base: NodeJS.ProcessEnv = process.env, requests: number = s3Requests(mounts.load().sync_parallel)): NodeJS.ProcessEnv {
+  const { AWS_PROFILE: _p, AWS_DEFAULT_PROFILE: _d, AWS_SESSION_TOKEN: _t, ...rest } = base
+  return { ...rest, ...AWS_CHECKSUM_ENV, AWS_CONFIG_FILE: awsConfigFile(false, requests), ...keys }
+}
+
 /** How many requests the AWS CLI keeps in flight on a push over S3: it does 10 by default; the Default Configuration's Parallel uploads (default 8) sets it to twice that, never fewer than the CLI's 10, at most 64. */
 export const s3Requests = (parallel: number | undefined): number => Math.min(64, Math.max(10, 2 * (Number.isFinite(parallel) ? Number(parallel) : 8)))
 
@@ -173,9 +180,9 @@ export interface S3Options { mountPath?: string; dryRun?: boolean; exclude?: str
 // cp --recursive, not sync: sync struggles past 10,000 files (ADR-007 G), so the push goes folder by folder; a rerun
 // carries on over what is there, files over the part size go up as multipart, and nothing is ever removed.
 function s3Base(volume: VolumeRef, o: S3Options): string[] {
-  return ['aws', 's3', 'cp', '--recursive', '--endpoint-url', s3Endpoint(volume.datacenter), '--region', volume.datacenter, ...(o.dryRun ? ['--dryrun'] : []), ...(o.noFollow ? ['--no-follow-symlinks'] : []), ...s3Excludes(), ...s3ExcludesFor(o.exclude)]
+  return ['aws', 's3', 'cp', '--recursive', '--endpoint-url', endpointOf(volume), '--region', volume.datacenter, ...(o.dryRun ? ['--dryrun'] : []), ...(o.noFollow ? ['--no-follow-symlinks'] : []), ...s3Excludes(), ...s3ExcludesFor(o.exclude)]
 }
-const bucketUrl = (volume: VolumeRef, remote: string, o: S3Options) => `s3://${volume.id}/${s3Key(remote, o.mountPath)}`
+const bucketUrl = (volume: VolumeRef, remote: string, o: S3Options) => `s3://${volume.id}/${volume.prefix ?? ''}${s3Key(remote, o.mountPath)}`
 /** Push one folder onto the volume. */
 export const s3Cmd = (local: string, volume: VolumeRef, remote: string, o: S3Options = {}): string[] => [...s3Base(volume, { ...o, noFollow: true }), local, bucketUrl(volume, remote, o)]
 /** Pull one folder off the volume. */
@@ -184,8 +191,8 @@ export const s3PullCmd = (volume: VolumeRef, remote: string, local: string, o: S
 /** One file copied by key (`aws s3 cp`): the paths filter of an S3 sync (docs/ADR-046). `rel` is relative to the step's folder on both sides; additive, nothing is removed.
  *  Pull: the volume's file to `local`; push: this PC's file to the volume. `aws s3 cp` makes the folders it needs on this PC. */
 export const s3FileCmd = (direction: 'push' | 'pull', volume: VolumeRef, remote: string, local: string, rel: string, o: S3Options = {}): string[] => {
-  const url = `s3://${volume.id}/${s3Key(remote, o.mountPath)}${rel}`, file = `${slash(local)}${rel}`
-  return ['aws', 's3', 'cp', '--endpoint-url', s3Endpoint(volume.datacenter), '--region', volume.datacenter, ...(o.dryRun ? ['--dryrun'] : []), ...(direction === 'push' ? [file, url] : [url, file])]
+  const url = `s3://${volume.id}/${volume.prefix ?? ''}${s3Key(remote, o.mountPath)}${rel}`, file = `${slash(local)}${rel}`
+  return ['aws', 's3', 'cp', '--endpoint-url', endpointOf(volume), '--region', volume.datacenter, ...(o.dryRun ? ['--dryrun'] : []), ...(direction === 'push' ? [file, url] : [url, file])]
 }
 
 // ----- pull -----
