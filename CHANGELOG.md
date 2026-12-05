@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.10.4 (2026-12-05)
+
+- **fix(outputs): no whole-volume listing unless All Outputs is picked.** When a pod's round had no folder on the volume the window jumped to All Outputs by itself and started "Listing every folder on the volume…". It now stays on This Round, says there is no folder for it yet and shows the top level; All Outputs lists the tree only when you pick it. Spec in `outputs-volume.spec.js`.
+
 ## v1.10.3 (2026-12-05)
 
 - **fix(outputs): This Round finds the round's folder on a volume with many top folders.** The lookup read only 12 of the ~80 top folders of the output tree (the ones named like the round first, the rest in reverse order), so a round under `canalv2-production` was "not found" and the window fell back to All Outputs. It now checks every top folder, eight at a time, stopping at the first hit. Core test with 40 extra folders (fails on the old code).

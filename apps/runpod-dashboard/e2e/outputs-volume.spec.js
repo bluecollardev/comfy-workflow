@@ -53,7 +53,7 @@ test('a stopped pod on a volume has an enabled Outputs button; the modal lists t
 
 test('with a shot on the pod the folder scope starts in output/*/<shot>/ (the window itself starts in All outputs, one click away)', async ({ page, api }) => {
   stopAll(api); api.state.history.runs = {}
-  const dev = api.state.pods.find((p) => p.name === 'ComfyUI-Dev'); dev.round = 'r1'; dev.shot = 'archival-084'
+  const dev = api.state.pods.find((p) => p.name === 'ComfyUI-Dev'); dev.shot = 'archival-084'
   api.state.s3Outputs = { files: FILES }
   await page.goto('/')
   await podCard(page, 'ComfyUI-Dev').getByTestId('pod-outputs').click()
@@ -124,4 +124,18 @@ test('with no S3 keys the Outputs button is still enabled and the modal says whi
   await expect(m.getByTestId('pod-outputs-volume')).toHaveCount(0)
   await m.getByTestId('pod-outputs-open-config').click()
   await expect(page.getByTestId('cfg-s3-access')).toBeVisible()
+})
+
+test('a pod with a round whose folder is not on the volume stays on This Round (no whole-volume listing starts by itself); All Outputs lists it only when picked', async ({ page, api }) => {
+  stopAll(api); api.state.history.runs = {}
+  const dev = api.state.pods.find((p) => p.name === 'ComfyUI-Dev'); dev.round = 'r-nowhere'; dev.shot = 'All Shots'
+  api.state.s3Outputs = { files: FILES }
+  await page.goto('/')
+  await podCard(page, 'ComfyUI-Dev').getByTestId('pod-outputs').click()
+  const m = page.getByTestId('pod-outputs-modal')
+  await expect(m.getByTestId('pod-outputs-round-none')).toBeVisible()
+  await expect(m.getByTestId('pod-outputs-scope-round')).toHaveClass(/active/)
+  expect(api.state.outputCalls.filter((c) => c.all)).toHaveLength(0)
+  await m.getByTestId('pod-outputs-scope-all').click()
+  await expect.poll(() => api.state.outputCalls.filter((c) => c.all).length).toBeGreaterThan(0)
 })
