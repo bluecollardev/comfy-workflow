@@ -251,6 +251,19 @@ test('Queue: Purge Failed removes only the finished imports with a failed task, 
   await expect(q.getByTestId('queue-import').filter({ hasText: 'round-f' })).toHaveCount(0)
 })
 
+test('Queue: Purge Failed also clears the failed tasks of an import that is still going (the import and its live tasks stay)', async ({ page, api }) => {
+  const imp = { id: 'b', round: 'round-b', approved_by: 'L', created_at: '2026-11-09T01:00:00Z', state: 'active', spent_usd: 0, cap_enabled: true, cost_cap_usd: 10, max_pods: 2, counts: {} }
+  const task = (id, state) => ({ id, import_id: 'b', round: 'round-b', shot: null, kind: 'run', state })
+  api.state.queue = { imports: [imp], tasks: [task('t1', 'running'), task('t2', 'failed'), task('t3', 'failed')] }
+  await page.goto('/'); await queueTab(page, 'imports')
+  const q = page.getByTestId('queue-modal')
+  await expect(q.getByTestId('queue-purge-failed')).toBeVisible()   // no finished import, yet it shows: there are failed tasks to clear
+  await q.getByTestId('queue-purge-failed').click()
+  expect(await answerConfirm(page, true)).toContain('2 failed task(s) of imports that are still going')
+  await expect(q.getByTestId('queue-purge-failed')).toHaveCount(0); await expect(q.getByTestId('queue-import')).toHaveCount(1)
+  expect(api.state.purged).toEqual({ confirmed: true, only: 'failed' })
+})
+
 test('Import Round: no volume in the card\'s datacenter - tick Create a new volume there, and Import makes it first and imports into it', async ({ page, api }) => {
   api.state.datacenters.datacenters[2].cards = [{ key: 'rtx6000ada', name: 'RTX 6000 Ada', vram: 48, price: 1.09, stock: 'Low' }]
   await page.goto('/')
