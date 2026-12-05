@@ -134,6 +134,7 @@
             </div>
             <small class="text-body-secondary d-block text-break" data-testid="volume-local-facts">{{ local.path ? $t('volumes.localFacts', { path: local.path }) + (local.free != null ? ' · ' + $t('volumes.localFree', { size: sizeOf(local.free) }) : '') : $t('volumes.localNotMapped') }}</small>
           </div>
+ <span v-tip="localSyncReason || $t('volumes.localSyncTitle')" class="tipwrap flex-shrink-0"><BButton size="sm" variant="outline-light" class="text-nowrap px-2 me-1" :disabled="!!localSyncReason" :aria-label="$t('volumes.localSync')" data-testid="volume-local-sync" @click="syncLocal"><i class="fa-solid fa-arrows-rotate me-1"></i>{{ $t('volumes.localSync') }}</BButton></span>
           <span v-tip="$t('volumes.bhExplore')" class="tipwrap flex-shrink-0"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="!local.path" :aria-label="$t('volumes.bhExplore')" :title="$t('volumes.bhExplore')" data-testid="volume-local-explore" @click="exploreLocal = true"><i class="fa-solid fa-folder-open"></i></BButton></span>
         </div>
         <LocalFolders v-show="!collapsed.local" @changed="loadLocal" />
@@ -247,6 +248,10 @@ const bhOff = ref(false)   // the Panama bucket's adapter is switched off (Sync 
 const bhSyncReason = computed(() => (!bh.value?.configured ? t('volumes.syncBhNoKeys') : bhOff.value ? t('volumes.syncBhOff') : ''))
 const storageSyncReason = (s) => (!s.ready ? t('volumes.syncNotReady', { problem: s.problem || '' }) : s.enabled === false ? t('volumes.syncStorageOff') : '')
 /** Sync a bucket (docs/ADR-067): the window opens with it as From and This PC ticked; no volume. */
+/** Local PC's own Sync (docs/ADR-080): the Sync window from This PC (no pod), for the default volume else the first; its To offers the volume over S3 and each storage. */
+const localSyncVolume = computed(() => store.volumes.find((v) => v.is_default) || store.volumes[0] || null)
+const localSyncReason = computed(() => (!local.path ? t('volumes.localNotMapped') : !localSyncVolume.value ? t('volumes.localSyncNoVolume') : ''))
+function syncLocal() { const v = localSyncVolume.value; if (v) ui.syncFor = { volumeId: v.id, volumeName: v.name, source: { type: 'pod', id: `volume:${v.id}` } } }
 function syncBucket(s) { ui.syncFor = { volumeId: '', volumeName: s.name, source: { type: 'storage', id: s.id } } }
 const storages = ref([]), exploreStorage = ref(null)   // the S3 storages (Wasabi, your own) listed beside the volumes; the one whose bucket is open
 const createType = ref('volume')   // what the create form makes (a volume, or a Wasabi / S3 storage linked)

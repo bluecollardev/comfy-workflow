@@ -14,7 +14,7 @@
     <template v-if="showPod && !started">
       <BAlert :model-value="true" variant="warning" data-testid="sync-confirm"><i class="fa-solid fa-triangle-exclamation me-2"></i>{{ $t('sync.confirm') }}</BAlert>
       <div class="mb-3">
-        <BFormRadioGroup v-model="direction" :options="[{ value: 'push', text: $t('sync.push') }, { value: 'pull', text: $t('sync.pull') }]" button-variant="outline-light" size="sm" buttons data-testid="sync-direction" />
+        <BFormRadioGroup v-model="direction" :options="[{ value: 'push', text: $t('sync.push') }, { value: 'pull', text: $t('sync.pull'), disabled: !!directStorage }]" button-variant="outline-light" size="sm" buttons data-testid="sync-direction" />
       </div>
       <div v-if="direction === 'push'" class="d-flex align-items-center gap-3 mb-2">
         <BFormCheckbox v-model="plates" switch data-testid="sync-plates">{{ $t('sync.plates') }}</BFormCheckbox>
@@ -152,7 +152,7 @@
     <BAlert v-if="volumesError" :model-value="true" variant="warning" class="small py-2" data-testid="sync-volumes-error"><i class="fa-solid fa-triangle-exclamation me-2"></i>{{ volumesError }}</BAlert>
     <BAlert v-for="(m, i) in targetErrors" :key="`te-${i}`" :model-value="true" variant="danger" class="small py-2" data-testid="sync-target-start-error"><i class="fa-solid fa-circle-xmark me-2"></i>{{ m }}</BAlert>
     <template v-if="!jobsCount && opened">
-      <template v-if="from.type === 'pod' && pod.id && !pod.id.startsWith('volume:') && !podRunShown">
+      <template v-if="from.type === 'pod' && pod.id && !directFrom && !podRunShown">
         <SyncPlanCard v-for="id in to.storages" :key="`vs:${id}:${cardGen}`" kind="volumesync" :card-key="`vs:${id}`" :title="$t('syncTargets.storageTarget', { name: storageName(id) })" :request="{ volume_id: volumeId, storage_id: id, pod_id: pod.id }" @state="onCard(`vs:${id}`, $event)" />
       </template>
       <template v-if="runOn">
@@ -210,7 +210,9 @@ const targetErrors = ref([])
 const jobsRef = ref(null), jobsRunning = ref(false), jobsCount = ref(0), cardGen = ref(0)
 const opened = ref(false)             // From is settled (the pod or the volume): sections plan only after that
 const podId = ref('')               // the running pod on this volume that a pod sync uses (the From's dropdown)
-const pod = computed(() => pods.pods.find((p) => p.id === podId.value) || (podId.value.startsWith('volume:') ? { id: podId.value, name: props.volumeName || podId.value.slice(7) } : { id: '', name: '' }))   // volume:<id> = this PC and the volume over S3, no pod
+const directFrom = computed(() => from.value.type === 'pod' && String(from.value.id || '').startsWith('volume:'))
+const directStorage = computed(() => (directFrom.value && to.value.storages.length ? to.value.storages[0] : ''))   // this PC straight to a storage over S3 (docs/ADR-080): the same window, a different target
+const pod = computed(() => (directStorage.value ? { id: `storage:${directStorage.value}`, name: lists.value.storages.find((s) => s.id === directStorage.value)?.name || directStorage.value } : null) || pods.pods.find((p) => p.id === podId.value) || (podId.value.startsWith('volume:') ? { id: podId.value, name: props.volumeName || podId.value.slice(7) } : { id: '', name: '' }))   // volume:<id> = this PC and the volume over S3, no pod
 /** The running pods on this volume that have SSH: the volume's own list (RunPod), else the pods that say they are on it. */
 const runningPods = computed(() => {
   if (!props.volumeId) return []
@@ -222,7 +224,7 @@ const carryPods = computed(() => pods.pods.filter((p) => p.status === 'running' 
 const runOn = ref('')
 watch(carryPods, (l) => { if (!l.some((p) => p.id === runOn.value)) runOn.value = l[0]?.id || '' }, { immediate: true })
 const bucketTargets = computed(() => (from.value.type !== 'pod' ? to.value.storages : []))   // bucket to bucket: a volume, a storage or the BH bucket to storages
-const showPod = computed(() => from.value.type === 'pod' && to.value.pc && !!pod.value.id)
+const showPod = computed(() => from.value.type === 'pod' && (to.value.pc || !!directStorage.value) && !!pod.value.id)
 const podRunShown = computed(() => showPod.value && started.value)
 const downloadOn = computed(() => from.value.type !== 'pod' && to.value.pc)
 const storageName = (id) => (id === 'panama-s3' ? t('syncTargets.bhBucket') : lists.value.storages.find((s) => s.id === id)?.name || id)
@@ -233,7 +235,7 @@ const onLoaded = (l) => { lists.value = { ...lists.value, storages: l.storages }
 watch(from, (f) => { if (f.type === 'pod') podId.value = f.id }, { deep: true })
 function onCard(key, st) { if (st) cards.value = { ...cards.value, [key]: st }; else { const { [key]: _gone, ...rest } = cards.value; cards.value = rest } }
 const bsKey = (id) => `bs:${from.value.type}:${from.value.id}:${id}`
-const activeKeys = computed(() => new Set([...(from.value.type === 'pod' && pod.value.id && !pod.value.id.startsWith('volume:') ? to.value.storages.map((id) => `vs:${id}`) : []), ...(runOn.value ? bucketTargets.value.map(bsKey) : []), ...(downloadOn.value ? [`ss:${from.value.type}:${from.value.id}`] : [])]))
+const activeKeys = computed(() => new Set([...(from.value.type === 'pod' && pod.value.id && !directFrom.value ? to.value.storages.map((id) => `vs:${id}`) : []), ...(runOn.value ? bucketTargets.value.map(bsKey) : []), ...(downloadOn.value ? [`ss:${from.value.type}:${from.value.id}`] : [])]))
 const openCards = computed(() => Object.entries(cards.value).filter(([k]) => activeKeys.value.has(k) && !startedKeys.value.includes(k)))
 const readyCards = computed(() => openCards.value.filter(([, c]) => c.ready))
 const anyListing = computed(() => openCards.value.some(([, c]) => c.phase === 'listing'))
@@ -383,6 +385,7 @@ async function loadPlan() {
   if (plan.value.length && transport.value.kind !== 'none') loadCounts()
 }
 watch([direction, plates, approvedBy], loadPlan)
+watch(directStorage, (s) => { if (s) direction.value = 'push' })   // a storage takes a push only
 let excludeTimer = null
 watch([skipRenders, skipTests, existing], () => { if (plan.value.length && transport.value.kind !== 'none') loadCounts() })
 watch(delDelete, (on) => { delConfirm.value = false; if (plan.value.length && transport.value.kind !== 'none') loadCounts().then(() => { if (on && !counts.value.pending && delPreview.value === null) { deleteUnsupported.value = true; delDelete.value = false } }) })   // a core without the fields answers no would_delete: the option goes away quietly
@@ -440,7 +443,7 @@ function again() { reset(); started.value = false; if (!jobsRunning.value) { job
 // The modal's own footer (Lucas, 2026-10-21: the built-in buttons): OK starts the copy, then stops it, then offers another run; Cancel closes, the run goes on in the app.
 // With a storage ticked or a volume or storage as the source, one Start starts the pod sync (if This PC is ticked) and every ready target; each is its own job below.
 const jobsPhase = computed(() => !podRunShown.value && jobsCount.value > 0)
-const okTitle = computed(() => (podRunShown.value ? (running.value ? t('sync.cancelRun') : t('sync.again')) : jobsPhase.value ? t('sync.again') : showPod.value && !to.value.storages.length ? (direction.value === 'push' ? t('sync.startPush') : t('sync.startPull')) : t('syncTargets.start')))
+const okTitle = computed(() => (podRunShown.value ? (running.value ? t('sync.cancelRun') : t('sync.again')) : jobsPhase.value ? t('sync.again') : showPod.value && (!to.value.storages.length || !!directStorage.value) ? (direction.value === 'push' ? t('sync.startPush') : t('sync.startPull')) : t('syncTargets.start')))
 const okVariant = computed(() => (podRunShown.value ? (running.value ? 'outline-danger' : 'outline-light') : jobsPhase.value ? 'outline-light' : 'warning'))
 const podOk = computed(() => plan.value.length && transport.value.kind !== 'none' && !(plates.value && !approvedBy.value) && !overCap.value && !(deleting.value && (!delApproved.value || !delConfirm.value)))
 const okDisabled = computed(() => {

@@ -48,7 +48,9 @@ import { registry } from './syncruns.js'
 import * as sync from './sync.js'
 import * as s3diag from './s3diag.js'
 import * as syncdelete from './syncdelete.js'
+import { countLocal, excludesOf } from './localcount.js'
 import * as settings from './settings.js'
+import * as storage from './storage.js'
 import { volumeInfo } from './pods.js'
 import { SHARED_TEMP } from './paths.js'
 
@@ -103,11 +105,14 @@ export const TEST_DIR = '80_TEST-BUCKET'
 const configFor = (podId: string) => podconfigs.get(podId) ?? mounts.load()
 /** A sync can name a VOLUME instead of a pod: `volume:<id>` (no pod, over RunPod's S3 API, the Default Configuration's folders). It is what "This PC and this volume, no pod" sends. */
 export const VOLUME_ONLY = 'volume:'
+/** ... or a STORAGE (docs/ADR-080): `storage:<id>`, the Default Configuration's folders pushed from this PC straight to Wasabi or your own storage over S3, no pod, push only. */
+export const STORAGE_ONLY = 'storage:'
+export const storageOnlyId = (podId: string): string => (String(podId ?? '').startsWith(STORAGE_ONLY) ? String(podId).slice(STORAGE_ONLY.length).trim() : '')
 export const volumeOnlyId = (podId: string): string => (String(podId ?? '').startsWith(VOLUME_ONLY) ? String(podId).slice(VOLUME_ONLY.length).trim() : '')
 
 /** The volume this pod's sync reaches, for the journal: its own configuration's, else the Default Configuration's network or Shared volume. */
 /** The pod's volume: its own saved configuration, else the volume last seen while it ran (a STOPPED pod has none in the RunPod API), else the Default Configuration's. */
-export const volumeIdFor = (podId: string): string => { const only = volumeOnlyId(podId); if (only) return only; const own = podconfigs.get(podId)?.network_volume_id, d = mounts.load(); return (own || podvolume.recall(podId) || d.network_volume_id || d.shared_volume_id || '').trim() }
+export const volumeIdFor = (podId: string): string => { if (String(podId ?? '').startsWith(STORAGE_ONLY)) return ''; const only = volumeOnlyId(podId); if (only) return only; const own = podconfigs.get(podId)?.network_volume_id, d = mounts.load(); return (own || podvolume.recall(podId) || d.network_volume_id || d.shared_volume_id || '').trim() }
 
 export const DEFAULT_PARALLEL = 8, MAX_PARALLEL = 32
 /** How many files are copied at once for a `paths` sync (and the auto pull): the pod's own configuration's sync_parallel, else the Default Configuration's, else 8; clamped 1..32. */
@@ -141,6 +146,7 @@ export function validatePaths(paths: unknown): string[] {
 export const effectiveShared = (req: Pick<SyncRequest, 'pod_id' | 'shared'>): string[] => req.shared ?? configFor(req.pod_id).sync_shared ?? [...mounts.SYNC_SHARED_DEFAULT]
 /** The request with that choice filled in, so the plan, the counts and the run agree. */
 const resolved = (req: SyncRequest): SyncRequest => {
+  if (String(req.pod_id ?? '').startsWith(STORAGE_ONLY) && (req.direction !== 'push' || req.paths || req.delete_excluded)) throw bad('A storage target takes a push of the mapped folders from this PC: not a pull, not a files list, no removal')
   if (req.exclude !== undefined) mounts.validateExcludes(req.exclude, 'exclude')
   if (req.delete_excluded === true && (req.direction !== 'push' || req.paths)) throw bad('Removing excluded folders from the volume is only for a push of folders (not a pull, not a files list)')
   const withPaths = req.paths === undefined ? req : { ...req, paths: validatePaths(req.paths) }
@@ -182,7 +188,7 @@ export const effectiveExcludesFor = (req: Pick<SyncRequest, 'pod_id' | 'exclude'
 export const allExcludes = (req: Pick<SyncRequest, 'pod_id' | 'exclude'>): string[] => [...new Set([...effectiveExcludes(req), ...mounts.FOLDER_EXCLUDE_KEYS.flatMap((k) => folderExcludesFor(req.pod_id, k))])]
 export const effectiveExcludes = (req: Pick<SyncRequest, 'pod_id' | 'exclude'>): string[] => [...new Set([...(podconfigs.get(req.pod_id)?.sync_exclude ?? mounts.load().sync_exclude ?? []), ...mounts.validateExcludes(req.exclude, 'exclude')])]
 /** Whether this push also removes what the patterns match on the volume: the request's choice, else the pod's own configuration, else the Default's. */
-export const wantsDelete = (req: Pick<SyncRequest, 'pod_id' | 'delete_excluded' | 'direction' | 'paths'>): boolean => req.direction === 'push' && !req.paths && (req.delete_excluded ?? podconfigs.get(req.pod_id)?.sync_exclude_delete ?? mounts.load().sync_exclude_delete ?? false)
+export const wantsDelete = (req: Pick<SyncRequest, 'pod_id' | 'delete_excluded' | 'direction' | 'paths'>): boolean => req.direction === 'push' && !req.paths && !String(req.pod_id ?? '').startsWith(STORAGE_ONLY) && (req.delete_excluded ?? podconfigs.get(req.pod_id)?.sync_exclude_delete ?? mounts.load().sync_exclude_delete ?? false)
 export const excludesFor = (req: SyncRequest, step: sync.Step, graphsViaOwnStep = false): string[] => {
   if (req.direction !== 'push') return []
   const out: string[] = []
@@ -293,12 +299,17 @@ export function stepMeter(key: string, run: RunMeter, send: (e: SyncEvent) => vo
   return { line: s.line, finish: () => { s.finish(); tally.close() } }
 }
 
-export interface Transport { kind: 'ssh' | 's3' | 'none'; reason: string; volume?: { id: string; datacenter: string; name: string }; host?: string; port?: number }
+export interface Transport { kind: 'ssh' | 's3' | 'none'; reason: string; volume?: sync.VolumeRef & { name: string }; host?: string; port?: number }
 /** How this pod's volume can be reached now: SSH into the pod while it runs; RunPod's S3 API onto the volume when
  *  it is off and the volume's datacenter serves it (keys needed); else nothing, with the reason. */
 export async function transportFor(podId: string, client?: rp.RunPodClient): Promise<Transport> {
   const cfg = configFor(podId)
   if (mounts.dryRun(mounts.load())) return { kind: 'ssh', reason: `no-spend mode: the copy is simulated, up to ${cfg.sync_parallel} streams` }
+  if (String(podId ?? '').startsWith(STORAGE_ONLY)) {   // this PC to a storage (docs/ADR-080)
+    const sid = storageOnlyId(podId); if (!sid) return { kind: 'none', reason: 'Which storage? (storage:<id>)' }
+    try { const a = storage.storageAccess(sid); return { kind: 's3', reason: `from this PC straight to ${a.name} (${a.bucket}) over S3, no pod needed`, volume: { id: a.bucket, datacenter: a.region, name: a.name, endpoint: a.endpoint, prefix: a.prefix, storage_id: sid } } }
+    catch (e) { return { kind: 'none', reason: (e as Error).message } }
+  }
   const only = volumeOnlyId(podId)
   if (String(podId ?? '').startsWith(VOLUME_ONLY) && !only) return { kind: 'none', reason: 'Which volume? (volume:<id>)' }
   const raw = only ? null : await rp.getPod(podId, client)
@@ -412,6 +423,18 @@ export async function listStep(cmd: string[], signal: AbortSignal, env: NodeJS.P
   } finally { clearTimeout(timer); signal.removeEventListener('abort', onAbort) }
 }
 
+/** The environment an S3 `aws` call of this transport runs in: RunPod's keys for a volume, the storage's own for a storage target. */
+const s3EnvOf = (transport: Transport): NodeJS.ProcessEnv => {
+  const sid = transport.volume?.storage_id
+  if (!sid) return sync.s3ProcessEnv(settings.lookup)
+  const a = storage.storageAccess(sid); return sync.storageProcessEnv({ AWS_ACCESS_KEY_ID: a.keys.id, AWS_SECRET_ACCESS_KEY: a.keys.secret, AWS_REGION: a.region })
+}
+
+/** A push over S3, counted on this PC from the command's own exclude globs (docs/ADR-080). */
+async function s3Count(req: SyncRequest, transport: Transport, step: sync.Step, mountPath: string, exclude: string[], signal: AbortSignal): Promise<Counts> {
+  try { const c = await countLocal(step.local, excludesOf(commandFor(req, transport, step, mountPath, { exclude } as sync.RsyncOptions)), signal); return signal.aborted ? {} : c } catch { return {} }
+}
+
 /** The commands for a step on a transport, given the run's progress flag. */
 function commandFor(req: SyncRequest, transport: Transport, step: sync.Step, mountPath: string, o: sync.RsyncOptions, local = step.local, remote = step.remote): string[] {
   if (transport.kind === 's3') return req.direction === 'push' ? sync.s3Cmd(step.local, transport.volume!, step.remote, { mountPath, exclude: o.exclude }) : sync.s3PullCmd(transport.volume!, step.remote, step.local, { mountPath })
@@ -434,8 +457,15 @@ export async function countFor(request: SyncRequest, client?: rp.RunPodClient, e
   }
   const transport = await transportFor(req.pod_id, client)
   const mountPath = configFor(req.pod_id).mount_path || '/workspace'
-  const wd = await plannedDeletes(req, steps, transport, mountPath, exec, new AbortController().signal, transport.kind === 's3' ? sync.s3ProcessEnv(settings.lookup) : process.env).catch((e) => { if (e instanceof CoreError) throw e; return { items: [] as syncdelete.Match[], bytes: 0 } })
+  const wd = await plannedDeletes(req, steps, transport, mountPath, exec, new AbortController().signal, transport.kind === 's3' ? s3EnvOf(transport) : process.env).catch((e) => { if (e instanceof CoreError) throw e; return { items: [] as syncdelete.Match[], bytes: 0 } })
   const dw = wantsDelete(req) ? { would_delete: wd.items, would_delete_bytes: wd.bytes } : {}
+  if (transport.kind === 's3' && req.direction === 'push') {   // counted on this PC (docs/ADR-080)
+    const sig = new AbortController().signal, one = async (step: sync.Step, exclude: string[]) => s3Count(req, transport, step, mountPath, exclude, sig)
+    const all = sumCounts(await Promise.all(steps.map((step) => one(step, excludesFor({ ...req, skip_renders: false, skip_tests: false }, step, gv)))), steps.length)
+    if (!project) return { all: withRoom(all, none), ...dw }
+    const without = await Promise.all(steps.map((step) => one(step, excludesFor(req, step, gv))))
+    return { all: withRoom(all, none), without_renders: withRoom(sumCounts(without, steps.length), none), ...dw }
+  }
   if (transport.kind !== 'ssh') return { all: withRoom({}, none), ...dw }
   const progress = sync.progressFlag(await rsyncVersion())   // openrsync refuses --info=progress2 even on a dry run
   const signal = new AbortController().signal
@@ -534,7 +564,7 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
       sig.count++; const op = s3diag.parseAwsFailure(text).operation ?? 'unknown'; sig.ops.set(op, (sig.ops.get(op) ?? 0) + 1)
       if (!sig.explained) {
         sig.explained = true
-        void s3diag.describeFailure(text, { env, endpoint: sync.s3Endpoint(transport.volume!.datacenter), region: transport.volume!.datacenter, volume: transport.volume!.id })
+        void s3diag.describeFailure(text, { env, endpoint: transport.volume!.endpoint || sync.s3Endpoint(transport.volume!.datacenter), region: transport.volume!.datacenter, volume: transport.volume!.id })
           .then((lines) => { for (const l of lines) { send({ kind: 'problem', text: l }); console.error(`[s3] ${l}`) } })
           .catch(() => {})
       }
@@ -564,7 +594,7 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
   if (req.direction === 'push' && !req.paths && !dry) for (const w of await symlinkWarnings(steps, transport.kind === 's3')) send(w)
   const mountPath = cfg.mount_path || '/workspace'
   const progress = dry || transport.kind !== 'ssh' ? '--progress' : sync.progressFlag(await rsyncVersion())
-  const env = transport.kind === 's3' ? sync.s3ProcessEnv(settings.lookup) : process.env
+  const env = transport.kind === 's3' ? s3EnvOf(transport) : process.env
   const parallel = req.paths ? parallelFor(req.pod_id) : Math.max(1, cfg.sync_parallel || 1)
   const held = idle.entry(req.pod_id)?.minutes
   if (held) idle.register(req.pod_id, 0)   // not stopped mid-copy; restored below
@@ -587,7 +617,8 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
       if (dry) totals.push(parseStats(req.paths ? simStatsOf(simPathNames(req, step)) : simStats(simN(step), exclude)))
       else if (transport.kind === 'ssh') totals.push(await listStep(commandFor(req, transport, step, mountPath, { progress, verbose: true, dryRun: true, stats: true, exclude, filesFrom: await filesFromFor(step) }), signal, env, exec))
       else if (req.paths) { const ps = stepPaths(req, step), d = stepDir(req, step); totals.push({ total_files: ps.length, ...(req.path_sizes ? { total_bytes: ps.reduce((a, p) => a + (req.path_sizes![d ? `${d}/${p}` : p] ?? 0), 0) } : {}) }) }
-      else totals.push({})   // aws s3 sync has no cheap count
+      else if (transport.kind === 's3' && req.direction === 'push') totals.push(await s3Count(req, transport, step, mountPath, exclude, signal))   // counted on this PC (docs/ADR-080): the run had no total, "N of 0 files", 0%
+      else totals.push({})
     }
     const sums = sumCounts(totals, steps.length)
     const meter = new RunMeter(); meter.total = sums.total_bytes

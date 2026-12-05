@@ -1,4 +1,4 @@
-import { test, expect, podCard, openVolumeSync } from './fixtures'
+import { test, expect, podCard, openVolumeSync, openVolumes } from './fixtures'
 import { t } from './i18n'
 
 // The Sync window's From and To (docs/ADR-067), the Storage target sections (ADR-066) and the Download section, and the shared Folders table.
@@ -10,7 +10,7 @@ const ADAPTERS = () => JSON.parse(JSON.stringify([
   { id: 'mine', name: 'My Bucket', builtin: false, kind: 'custom', enabled: true, endpoint: 'https://s3.example.com', region: 'us-east-1', bucket: 'mine', prefix: '', ready: true, key_hint: '…3333', default: true },
   { id: 'b2', name: 'Backblaze B2', builtin: false, kind: 'custom', enabled: false, endpoint: '', region: '', bucket: '', prefix: '', ready: false, problem: 'Add a bucket', key_hint: '' },
 ]))
-async function openSync(page, api, extra = {}, volume = 'vol1') {
+async function openSync(page, api, extra = {}, volume = 'vol1', via = '') {
   api.state.storage = { adapters: ADAPTERS() }
   Object.assign(api.state, extra)
   await page.addInitScript(() => {
@@ -21,7 +21,8 @@ async function openSync(page, api, extra = {}, volume = 'vol1') {
     }
   })
   await page.goto('/')
-  const d = await openVolumeSync(page, volume)
+  let d
+  if (via === 'local') { await openVolumes(page); await page.locator('.modal.show', { hasText: 'Network Volumes' }).getByTestId('volume-local').getByTestId('volume-local-sync').click(); d = page.getByTestId('sync-modal') } else d = await openVolumeSync(page, volume)
   await expect(d.getByTestId('sync-route')).toBeVisible()
   await expect(d.locator('[data-testid="sync-to-item"][data-kind="storage"]').first()).toBeVisible()
   return d
@@ -307,10 +308,27 @@ test('the Sync button on a volume row is icon-only: no label, an aria-label and 
   await expect(btn).toBeVisible(); await expect(btn).toHaveText(''); await expect(btn).toHaveAttribute('aria-label', 'Sync'); await expect(btn).toHaveAttribute('title', /.+/)
 })
 
-test('Local PC and this volume over S3 (no pod): the push window opens with no pod running, and storages are not offered as targets', async ({ page, api }) => {
+test('Local PC and this volume over S3 (no pod): the push window opens with no pod running; the volume and each storage are targets, one at a time (ADR-080)', async ({ page, api }) => {
   const d = await openSync(page, api)
   await d.getByTestId('sync-from').selectOption('direct')
   await expect(d.getByTestId('sync-from')).toHaveValue('direct')
   await expect(d.getByTestId('sync-from-pod')).toHaveCount(0)   // no pod to pick
-  await expect(d.locator('[data-testid="sync-to-item"][data-kind="storage"][data-id="mine"]').getByTestId('sync-to-check')).toBeDisabled()
+  const store = d.locator('[data-testid="sync-to-item"][data-kind="storage"][data-id="mine"]'), vol = d.locator('[data-testid="sync-to-item"][data-kind="volume"][data-id="vol1"]')
+  await expect(store.getByTestId('sync-to-check')).toBeEnabled(); await expect(vol.getByTestId('sync-to-check')).toBeEnabled()
+  await expect(vol.getByTestId('sync-to-check')).toBeChecked()            // the route's own push is the volume
+  await store.getByTestId('sync-to-check').check()
+  await expect(store.getByTestId('sync-to-check')).toBeChecked(); await expect(vol.getByTestId('sync-to-check')).not.toBeChecked(); await expect(d.getByTestId('sync-to-pc').or(d.locator('#sync-to-pc'))).not.toBeChecked()
+  await expect(d.getByTestId('sync-direction').locator('input').last()).toBeDisabled()   // a storage takes a push only
+  await vol.getByTestId('sync-to-check').check()
+  await expect(store.getByTestId('sync-to-check')).not.toBeChecked()
+})
+
+test('the Local PC row has a Sync button that opens the window From This PC (no pod); a storage ticked plans and starts a push to storage:<id> (ADR-080)', async ({ page, api }) => {
+  api.state.mounts.config.folders['comfy-shared'] = '/Users/me/ComfyUI-Shared'
+  const d = await openSync(page, api, {}, 'vol1', 'local')
+  await expect(d.getByTestId('sync-from')).toHaveValue('direct')
+  await item(d, 'storage', 'mine').getByTestId('sync-to-check').check()
+  await expect(startBtn(d)).toBeEnabled()
+  await startBtn(d).click()
+  await expect.poll(() => page.evaluate(() => window.__started)).toMatchObject({ pod_id: 'storage:mine', direction: 'push' })
 })

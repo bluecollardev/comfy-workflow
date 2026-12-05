@@ -42,7 +42,7 @@
       </div>
       <div v-if="volumes.length" class="small text-body-secondary mt-2" data-testid="sync-to-volumes-title">{{ $t('syncTargets.volumes') }}</div>
       <div v-for="v in volumes" :key="`v-${v.id}`" class="form-check d-flex align-items-center gap-2" data-testid="sync-to-item" data-kind="volume" :data-id="v.id" :data-disabled="reason('volume', v.id) ? 'true' : undefined">
-        <input :id="`sync-to-v-${v.id}`" type="checkbox" class="form-check-input mt-0" :checked="to.volumes.includes(v.id)" :disabled="locked || !!reason('volume', v.id)" data-testid="sync-to-check" @change="toggle('volumes', v.id, $event.target.checked)" />
+        <input :id="`sync-to-v-${v.id}`" type="checkbox" class="form-check-input mt-0" :checked="volChecked(v.id)" :disabled="locked || !!reason('volume', v.id)" data-testid="sync-to-check" @change="toggle('volumes', v.id, $event.target.checked)" />
         <label class="form-check-label" :for="`sync-to-v-${v.id}`">{{ volumeText(v) }}</label>
         <span v-if="reason('volume', v.id)" class="small text-body-secondary" data-testid="sync-to-reason">{{ reason('volume', v.id) }}</span>
       </div>
@@ -75,17 +75,24 @@ const fromStorages = computed(() => [...storages.value.filter((s) => s.kind !== 
 const volumeText = (v) => t('syncTargets.volumeFacts', { name: v.name || v.id, size: v.size_gb ?? '?', dc: v.datacenter || '?' })
 function reason(kind, id) {
   const f = props.from
-  if (kind === 'storage' && direct(f)) return t('syncTargets.notBuilt')   // this PC to a storage is not what this route does
+  if (kind === 'storage' && direct(f)) return ''   // this PC straight to a storage over S3, no pod (docs/ADR-080)
+  if (kind === 'volume' && direct(f) && id === props.volumeId) return ''   // this PC to this volume over S3: the route's own push
   if (kind === 'storage') return f.type === 'storage' && f.id === id ? t('syncTargets.sameSource') : (f.type === 'pod' && !direct(f)) || props.carryPods.length ? '' : t('syncTargets.needsPod')   // bucket to bucket needs a running pod to carry it
   return (f.type === 'volume' && f.id === id) || (f.type === 'pod' && !direct(f) && id === props.volumeId) ? t('syncTargets.sameSource') : t('syncTargets.notBuilt')
 }
-const keep = (to, from) => ({ pc: to.pc, storages: direct(from) ? [] : to.storages.filter((id) => !(from.type === 'storage' && from.id === id) && ((from.type === 'pod' && !direct(from)) || props.carryPods.length)), volumes: [] })
+const keep = (to, from) => ({ pc: to.pc, storages: direct(from) ? to.storages.slice(0, 1) : to.storages.filter((id) => !(from.type === 'storage' && from.id === id) && ((from.type === 'pod' && !direct(from)) || props.carryPods.length)), volumes: [] })
 function pickFrom(v) {
   const from = v === 'direct' ? { type: 'pod', id: `${DIRECT}${props.volumeId}` } : v === 'pod' ? { type: 'pod', id: props.pods[0]?.id || '' } : { type: v.slice(0, v.indexOf(':')), id: v.slice(v.indexOf(':') + 1) }
   emit('update:from', from); emit('update:to', keep(props.to, from))
 }
-const setPc = (on) => emit('update:to', { ...props.to, pc: on })
-const toggle = (k, id, on) => emit('update:to', { ...props.to, [k]: on ? [...props.to[k].filter((x) => x !== id), id] : props.to[k].filter((x) => x !== id) })
+// From This PC: the volume (This PC's own push, with its Push and Pull) or ONE storage is the target; ticking one unticks the other (docs/ADR-080)
+const setPc = (on) => emit('update:to', { ...props.to, pc: on, storages: on && direct(props.from) ? [] : props.to.storages })
+const toggle = (k, id, on) => {
+  if (direct(props.from) && k === 'storages') return emit('update:to', { ...props.to, pc: false, storages: on ? [id] : [], volumes: [] })
+  if (direct(props.from) && k === 'volumes') return setPc(on)
+  emit('update:to', { ...props.to, [k]: on ? [...props.to[k].filter((x) => x !== id), id] : props.to[k].filter((x) => x !== id) })
+}
+const volChecked = (id) => (direct(props.from) && id === props.volumeId ? props.to.pc : props.to.volumes.includes(id))
 
 onMounted(async () => {
   try {
