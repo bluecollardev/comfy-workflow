@@ -48,7 +48,9 @@ export const isHandoff = (p: string) => /(^|\/)handoff\.json$/i.test(p)
 export const isApiFormat = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x) && !('nodes' in (x as object)) && Object.keys(x as object).length > 0 && Object.values(x as Record<string, unknown>).every((v) => !!v && typeof v === 'object' && typeof (v as { class_type?: unknown }).class_type === 'string')
 /** An API-format twin of a graph (`x_api.json`, `x-api.json`, or just `api.json`): already what ComfyUI queues, not a UI graph. */
 export const isApiTwin = (p: string) => /(^|[-_/])api\.json$/i.test(p)
-const isGraphPath = (p: string) => /\.json$/i.test(p) && !/-inputs-manifest\.json$/i.test(p) && !isApiTwin(p) && !isHandoff(p)
+/** Reference material beside a shot (`<shot>/references/*.json`): notes about the shot, not graphs. */
+export const isReference = (p: string) => /(^|\/)references\//i.test(p)
+const isGraphPath = (p: string) => /\.json$/i.test(p) && !/-inputs-manifest\.json$/i.test(p) && !isApiTwin(p) && !isHandoff(p) && !isReference(p)
 
 export function toFiles(raw: unknown): WorkflowFile[] {
   const rows = Array.isArray(raw) ? raw : []
@@ -214,6 +216,33 @@ export function cancel(id: string): RunJob {
 
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((res) => { const t = setTimeout(res, ms); signal.addEventListener('abort', () => { clearTimeout(t); res() }, { once: true }) })
 
+/** POST a graph to ComfyUI's /prompt. A heavy graph can take longer than the wait to validate (many outputs, models loading): the request is aborted but ComfyUI may have queued it anyway, and a retry would queue it twice. So after an abort, look for this run's own prompt in the pod's queue (it carries `extra_data.pod_manager.workflow`) and use it. */
+export async function postPrompt(fetchFn: typeof fetch, base: string, api: unknown, path: string, timeoutMs = 120_000): Promise<{ status: number; body: unknown }> {
+  const extra = { pod_manager: { workflow: path } }
+  try {
+    const q = await fetchFn(`${base}/prompt`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: api, client_id: 'pod-manager-runflows', extra_data: extra }), signal: AbortSignal.timeout(timeoutMs) })
+    return { status: q.status, body: await q.json().catch(() => ({})) }
+  } catch (e) {
+    if (!/aborted|timeout|timed out/i.test((e as Error).message)) throw e
+    for (let k = 0; k < 3; k++) {
+      try {
+        const qs = (await (await fetchFn(`${base}/queue`, { signal: AbortSignal.timeout(20_000) })).json()) as { queue_running?: unknown[][]; queue_pending?: unknown[][] }
+        const hit = [...(qs.queue_running ?? []), ...(qs.queue_pending ?? [])].find((x) => (x?.[3] as { pod_manager?: { workflow?: string } } | undefined)?.pod_manager?.workflow === path)
+        if (hit) return { status: 200, body: { prompt_id: hit[1], adopted: true } }
+      } catch { /* the pod is slow: ask again */ }
+      await new Promise((r) => setTimeout(r, 3000))
+    }
+    throw e
+  }
+}
+/** What ComfyUI left out of an accepted prompt: a 200 can still carry `node_errors` for outputs it will ignore (a model missing from a loader's list, say). */
+export function ignoredOutputs(body: unknown): string {
+  const ne = Object.entries((body as { node_errors?: Record<string, { class_type?: string; errors?: { message?: string; details?: string }[] }> })?.node_errors || {})
+  if (!ne.length) return ''
+  const [id, e] = ne.find(([, x]) => x.errors?.length) ?? ne[0], first = e.errors?.[0]
+  return `ComfyUI accepted the graph but ignored ${ne.length} output(s) that failed validation, so their files will not be written: node ${id} (${e.class_type || '?'}): ${first?.message || ''}${first?.details ? ` ${first.details}` : ''}`.trim()
+}
+
 /** The first thing wrong with a rejected prompt, in words: ComfyUI's 400 names the invalid nodes. */
 export function describeRejection(body: unknown): { text: string; node?: string } {
   const b = body as { error?: { message?: string; details?: string }; node_errors?: Record<string, { class_type?: string; errors?: { message?: string; details?: string }[] }> }
@@ -345,11 +374,12 @@ async function runOne(i: Internal, r: RunResult, base: string, o: RunOpts, fetch
   await checkNodes(i, r, base, api, o, fetchFn)
   if ((o.chunking ?? (settings.chunkedRuns() ? 'on' : 'off')) === 'on') return runChunked(i, r, base, o, fetchFn, api, ui)   // the default path (ADR-056)
   r.stage = 'queue'
-  const q = await fetchFn(`${base}/prompt`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: api, client_id: 'pod-manager-runflows', extra_data: { pod_manager: { workflow: r.path } } }), signal: AbortSignal.timeout(60_000) })
-  const qb = await q.json().catch(() => ({}))
+  const q = await postPrompt(fetchFn, base, api, r.path)
+  const qb = q.body
   if (q.status !== 200) { const d = describeRejection(qb); r.node = d.node; if (q.status === 400) r.stage = 'validate'; throw new CoreError(q.status === 400 ? 400 : 502, q.status === 400 ? d.text : `ComfyUI answered HTTP ${q.status} for /prompt: ${d.text}`) }   // a 400 names the invalid nodes: the graph is wrong; any other answer is the pod
   r.prompt_id = (qb as { prompt_id: string }).prompt_id
-  note(i, `Queued on the pod as prompt ${r.prompt_id}`, r.path); r.stage = 'execute'
+  note(i, `${(qb as { adopted?: boolean }).adopted ? 'Already queued on the pod (the request timed out but ComfyUI had it)' : 'Queued on the pod'} as prompt ${r.prompt_id}`, r.path); r.stage = 'execute'
+  { const ig = ignoredOutputs(qb); if (ig) note(i, ig, r.path, 'warn') }
   const t0 = Date.now(), prev = await graphSeconds(r.path), limit = o.graphTimeoutS !== undefined ? o.graphTimeoutS * 1000 : prev ? Math.max(1000, Math.round(3 * prev * 1000)) : 2 * 3600 * 1000, stallMs = o.stallMs ?? 10 * 60_000   // a hard limit: 3x the last successful run of this graph, else 2 hours
   let beat = t0, lastAlive = t0, outageAt = 0, wasDown = false
   for (;;) {
@@ -422,11 +452,12 @@ async function runChunked(i: Internal, r: RunResult, base: string, o: RunOpts, f
     adopt: (id) => { watch.set(id, { outageAt: 0, wasDown: true, lastAlive: Date.now(), startedAt: Date.now() }) },
     submit: async (a) => {
       r.stage = 'queue'; lv.setGraph(a)
-      const q = await fetchFn(`${base}/prompt`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: a, client_id: 'pod-manager-runflows', extra_data: { pod_manager: { workflow: r.path } } }), signal: AbortSignal.timeout(60_000) })
-      const qb = await q.json().catch(() => ({}))
+      const q = await postPrompt(fetchFn, base, a, r.path)
+      const qb = q.body
       if (q.status !== 200) { const d = describeRejection(qb); r.node = d.node; if (q.status === 400) r.stage = 'validate'; throw new CoreError(q.status === 400 ? 400 : 502, q.status === 400 ? d.text : `ComfyUI answered HTTP ${q.status} for /prompt: ${d.text}`) }
       r.prompt_id = (qb as { prompt_id: string }).prompt_id; r.stage = 'execute'
-      note(i, `Queued on the pod as prompt ${r.prompt_id}`, r.path)
+      note(i, `${(qb as { adopted?: boolean }).adopted ? 'Already queued on the pod (the request timed out but ComfyUI had it)' : 'Queued on the pod'} as prompt ${r.prompt_id}`, r.path)
+      { const ig = ignoredOutputs(qb); if (ig) note(i, ig, r.path, 'warn') }
       watch.set(r.prompt_id, { outageAt: 0, wasDown: false, lastAlive: Date.now(), startedAt: Date.now() })
       return r.prompt_id
     },
