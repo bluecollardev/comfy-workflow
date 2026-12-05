@@ -231,7 +231,24 @@ test('Queue: Purge finished asks first; No keeps everything, Yes removes finishe
   expect(await answerConfirm(page, true)).toContain('1 finished')   // the user says yes
   await expect(q.getByTestId('queue-import')).toHaveCount(1)
   await expect(q.getByTestId('queue-import')).toContainText('round-b')
-  expect(api.state.purged).toEqual({ confirmed: true })
+  expect(api.state.purged).toEqual({ confirmed: true, only: 'done' })
+})
+
+test('Queue: Purge Failed removes only the finished imports with a failed task, asks first; Purge Finished leaves them', async ({ page, api }) => {
+  const imp = (id, state) => ({ id, round: `round-${id}`, approved_by: 'L', created_at: '2026-11-09T01:00:00Z', state, spent_usd: 0, cap_enabled: true, cost_cap_usd: 10, max_pods: 2, counts: {} })
+  const task = (id, import_id, state) => ({ id, import_id, round: `round-${import_id}`, shot: null, kind: 'pull', state })
+  api.state.queue = { imports: [imp('a', 'done'), imp('f', 'done'), imp('b', 'active')], tasks: [task('t1', 'a', 'done'), task('t2', 'f', 'failed'), task('t3', 'b', 'running')] }
+  await page.goto('/'); await queueTab(page, 'imports')
+  const q = page.getByTestId('queue-modal')
+  await expect(q.getByTestId('queue-import')).toHaveCount(3)
+  await q.getByTestId('queue-purge-failed').click()
+  await answerConfirm(page, false)
+  await expect(q.getByTestId('queue-import')).toHaveCount(3); expect(api.state.purged).toBeUndefined()
+  await q.getByTestId('queue-purge-failed').click()
+  expect(await answerConfirm(page, true)).toContain('1 failed')
+  await expect(q.getByTestId('queue-import')).toHaveCount(2); await expect(q.getByTestId('queue-purge-failed')).toHaveCount(0)
+  expect(api.state.purged).toEqual({ confirmed: true, only: 'failed' })
+  await expect(q.getByTestId('queue-import').filter({ hasText: 'round-f' })).toHaveCount(0)
 })
 
 test('Import Round: no volume in the card\'s datacenter - tick Create a new volume there, and Import makes it first and imports into it', async ({ page, api }) => {

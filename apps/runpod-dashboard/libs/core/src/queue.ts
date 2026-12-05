@@ -719,14 +719,17 @@ export function cancelImport(id: string): ImportRec {
   return imp
 }
 /** Purge finished imports and their tasks from the queue (the history keeps what they did). Only on a yes: `confirmed` must be true, so a caller has asked the user first.
- *  `import_id` purges that one import; `older_than_days` only those finished that long ago. An import with a task still waiting, running or held is never purged. */
-export function purge(o: { confirmed?: boolean; import_id?: string; older_than_days?: number } = {}): { removed_imports: number; removed_tasks: number } {
+ *  `import_id` purges that one import; `older_than_days` only those finished that long ago; `only` 'failed' the imports with a failed task, 'done' the ones with none (left out: both). An import with a task still waiting, running or held is never purged. */
+export function purge(o: { confirmed?: boolean; import_id?: string; older_than_days?: number; only?: 'done' | 'failed' } = {}): { removed_imports: number; removed_tasks: number } {
   if (o.confirmed !== true) throw new CoreError(400, 'Purging the queue needs the user\'s yes: ask them, then call again with confirmed: true.')
   const q = state(), cutoff = o.older_than_days != null ? Date.now() - o.older_than_days * 86_400_000 : null
   if (o.import_id && !q.imports.some((i) => i.id === o.import_id)) throw new CoreError(404, `No such import: ${o.import_id}`)
+  if (o.only !== undefined && o.only !== 'done' && o.only !== 'failed') throw new CoreError(400, "only is 'done' or 'failed'")
   const done = (i: ImportRec) => {
     const ts = q.tasks.filter((t) => t.import_id === i.id)
     if (ts.some(live)) return false
+    const failed = ts.some((t) => t.state === 'failed')
+    if ((o.only === 'failed' && !failed) || (o.only === 'done' && failed)) return false
     if (o.import_id && i.id !== o.import_id) return false
     if (cutoff != null) { const last = Math.max(0, ...ts.map((t) => Date.parse(t.finished_at || '') || 0), Date.parse(i.created_at || '') || 0); if (last > cutoff) return false }
     return true

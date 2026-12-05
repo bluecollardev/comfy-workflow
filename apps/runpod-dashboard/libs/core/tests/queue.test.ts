@@ -273,6 +273,18 @@ describe('no card free', () => {
     expect(queue.list().imports).toHaveLength(0)
     void w
   })
+
+  it('purge only: failed removes the finished imports with a failed task, done the ones with none', async () => {
+    const w = world([{ id: 'pool1', name: 'pool', state: 'running' }])
+    const a = await queue.importRound(ROUND, { shots: ['cgi-042'], approved_by: 'Lucas' })
+    queue.cancelImport(a.id)
+    expect(() => queue.purge({ confirmed: true, only: 'bad' as never })).toThrow(/only is/)
+    expect(queue.purge({ confirmed: true, only: 'failed' })).toEqual({ removed_imports: 0, removed_tasks: 0 })   // cancelled, none failed
+    const t = queue.list().tasks.find((x) => x.import_id === a.id)!; Object.assign(queue.list().tasks.find((x) => x.id === t.id)!, { state: 'failed' })
+    expect(queue.purge({ confirmed: true, only: 'done' })).toEqual({ removed_imports: 0, removed_tasks: 0 })   // it has a failed task now
+    expect(queue.purge({ confirmed: true, only: 'failed' }).removed_imports).toBe(1)
+    void w
+  })
 })
 
 describe('several cards for a shot: the first free one in order, one pod per attempt', () => {

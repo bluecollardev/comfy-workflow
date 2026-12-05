@@ -17,8 +17,9 @@
     <div class="pt-3" role="tabpanel" :data-testid="`queue-pane-${ui.queueTab}`">
       <template v-if="ui.queueTab === 'overview'"><QueueOverview @go="(id) => (ui.queueTab = id)" /></template>
         <template v-else-if="ui.queueTab === 'imports'">
-    <div v-if="finished.length" class="d-flex justify-content-end mb-2">
-      <BButton size="sm" variant="outline-danger" data-testid="queue-purge" @click="purge"><i class="fa-solid fa-broom me-1"></i>{{ $t('queue.purge') }}</BButton>
+    <div v-if="finished.length" class="d-flex justify-content-end gap-2 mb-2">
+      <BButton v-if="finishedFailed.length" size="sm" variant="outline-danger" data-testid="queue-purge-failed" @click="purge('failed')"><i class="fa-solid fa-broom me-1"></i>{{ $t('queue.purgeFailed') }}</BButton>
+      <BButton v-if="finishedOk.length" size="sm" variant="outline-danger" data-testid="queue-purge" @click="purge('done')"><i class="fa-solid fa-broom me-1"></i>{{ $t('queue.purge') }}</BButton>
     </div>
     <div v-if="vjobs.jobs.length || vjobs.interrupted.length" class="mb-4" data-testid="queue-volume-jobs">
       <h6 class="mb-2">{{ $t('queue.volumeJobs') }}</h6>
@@ -174,9 +175,14 @@ let timer = null
 const newestFirst = computed(() => [...view.value.imports].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))))
 /** Imports with nothing left to run: the ones Purge removes. */
 const finished = computed(() => view.value.imports.filter((i) => !view.value.tasks.some((t) => t.import_id === i.id && ['waiting', 'running', 'held'].includes(t.state))))
-async function purge() {
-  if (!(await confirm.ask(t('queue.confirmPurge', { n: finished.value.length }), { okLabel: t('queue.purge') }))) return   // the user says yes first
-  await act(() => queueAPI.purge({ confirmed: true }))
+/** Finished imports with no failed task (Purge Finished) and with one (Purge Failed). */
+const failedIn = (i) => view.value.tasks.some((t) => t.import_id === i.id && t.state === 'failed')
+const finishedFailed = computed(() => finished.value.filter(failedIn))
+const finishedOk = computed(() => finished.value.filter((i) => !failedIn(i)))
+async function purge(only) {
+  const n = (only === 'failed' ? finishedFailed : finishedOk).value.length
+  if (!(await confirm.ask(t(only === 'failed' ? 'queue.confirmPurgeFailed' : 'queue.confirmPurge', { n }), { okLabel: t(only === 'failed' ? 'queue.purgeFailed' : 'queue.purge') }))) return   // the user says yes first
+  await act(() => queueAPI.purge({ confirmed: true, only }))
 }
 /** The whole Queue (tasks and their events, volume jobs, publish and render jobs, graph failures) as one log: CSV or PDF, through the Save dialog. */
 const exporting = ref(false)
