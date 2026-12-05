@@ -267,6 +267,16 @@ test.describe('Sync explorer', () => {
     await expect(q.getByTestId('syncs-finished-empty')).toBeVisible()
   })
 
+  test('a push being planned shows what each folder has found so far, until its copy begins (ADR-081)', async ({ page, api }) => {
+    setSyncs(api, { active: [active({ direction: 'push', listing: { project: 'Reading project on this PC: 12,000 file(s), 41.2 GB so far', plates: 'Listing what plates already has on the target: 8,000 file(s) so far' } })] })
+    await page.goto('/')
+    const q = await openQueue(page)
+    await expect(q.getByTestId('syncs-listing-row')).toHaveCount(2)
+    await expect(q.locator('[data-testid="syncs-listing-row"][data-key="project"]')).toContainText('12,000 file(s)')
+    setSyncs(api, { active: [active({ direction: 'push' })] })
+    await expect(q.getByTestId('syncs-listing-row')).toHaveCount(0)
+  })
+
   test('Watching can be collapsed to its heading and count, and stays as it was left', async ({ page, api }) => {
     setSyncs(api, { watch: watchState() })
     await page.goto('/')

@@ -12,6 +12,23 @@ beforeEach(() => { dir = scratch(); logs = join(dir, 'sync-logs'); index = join(
 const E = (e: Partial<SyncEvent> & { kind: SyncEvent['kind'] }) => e as SyncEvent
 const req = (o: Record<string, unknown> = {}) => ({ pod_id: 'p1', direction: 'pull' as const, ...o })
 
+describe('a push being planned (ADR-081)', () => {
+  it('each folder\'s running line is on the run until its copy starts; the log keeps the results and a running count every 15 s', async () => {
+    const r = mk(), a = r.begin(req({ direction: 'push' }))
+    a.event(E({ kind: 'plan', steps: [{ key: 'project', local: '/l/', remote: '/r/' }, { key: 'plates', local: '/p/', remote: '/q/' }] }))
+    a.event(E({ kind: 'listing', key: 'project', text: 'Reading project on this PC: 2,000 file(s), 1 GB so far' })); a.event(E({ kind: 'listing', key: 'plates', text: 'Reading plates on this PC: 500 file(s), 9 GB so far' }))
+    expect(r.active().items[0].listing).toEqual({ project: 'Reading project on this PC: 2,000 file(s), 1 GB so far', plates: 'Reading plates on this PC: 500 file(s), 9 GB so far' })
+    t += 5000; a.event(E({ kind: 'listing', key: 'project', text: 'Reading project on this PC: 4,000 file(s), 2 GB so far' }))   // inside 15 s: not logged
+    t += 11000; a.event(E({ kind: 'listing', key: 'project', text: 'Reading project on this PC: 9,000 file(s), 5 GB so far' }))   // past it: logged
+    a.event(E({ kind: 'listing', key: 'plates', text: 'plates: 0 file(s) to send, 10,207 already on the target' }))
+    a.event(E({ kind: 'step', key: 'plates', local: '/p/', remote: '/q/' }))
+    expect(Object.keys(r.active().items[0].listing!)).toEqual(['project'])   // plates' copy began
+    a.event(E({ kind: 'step', key: 'project', local: '/l/', remote: '/r/' })); expect(r.active().items[0].listing).toBeUndefined()
+    const texts = (await r.log(a.run_id)).lines.map((l) => l.text)
+    expect(texts.filter((x) => /Reading project/.test(x))).toEqual(['Reading project on this PC: 2,000 file(s), 1 GB so far', 'Reading project on this PC: 9,000 file(s), 5 GB so far']); expect(texts).toContain('plates: 0 file(s) to send, 10,207 already on the target')
+  })
+})
+
 describe('the lifecycle', () => {
   it('queued -> running -> done; failed; cancelled; each ends in recent(), newest first', async () => {
     const r = mk(), a = r.begin(req())

@@ -640,7 +640,7 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
         planned.set(step.key, gate(() => s3Plan(req, transport, step, mountPath, ex, signal, exec, env, (text) => { const t = Date.now(); if (t - lastSaid >= 400) { lastSaid = t; send({ kind: 'listing', key: step.key, text }) } })).then((pl) => {
           seenTotals.set(step.key, pl.counts)
           const sum = sumCounts([...seenTotals.values()], seenTotals.size); meter.total = sum.total_bytes   // the run's total grows as each folder's plan arrives
-          send({ kind: 'totals', ...sum })
+          if (seenTotals.size === steps.length || (sum.total_files ?? 0) > 0) send({ kind: 'totals', ...sum })   // not a "0 files" while the other folders are still being read
           const left = pl.counts.total_files ?? 0, there = pl.skip?.skipped ?? 0
           send({ kind: 'listing', key: step.key, text: `${step.key}: ${left.toLocaleString('en-US')} file(s) to send${pl.counts.total_bytes ? `, ${fmtBytes(pl.counts.total_bytes)}` : ''}${there ? `, ${there.toLocaleString('en-US')} already on the target` : ''}` })
           return pl
