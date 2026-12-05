@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.10.9 (2026-12-05)
+
+- **feat(queue): finished graph runs stay in Generations after a restart.** The Graph Generations table held only runs in the app's memory, so every finished run vanished when the app restarted (Brynley's PC showed the 4 running and none of the successes). The core now adds the `run` lines the History kept, older than the oldest run in memory, with their state, shot, pod and error. Test `runjobs-history.test.ts`.
+
 ## v1.10.8 (2026-12-05)
 
 - **fix(queue): Purge Failed works while the import is still going.** The button sat in a bar that showed only when an import had finished, and purge never touched an import with a task waiting or running, so a round with failed tasks and a running one could not be cleared. Purge Failed now also removes the failed tasks of such imports (the import and its live tasks stay), and shows whenever there are any. Core test and `import-round.spec.js`.

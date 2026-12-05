@@ -179,6 +179,16 @@ export function jobsList(limit = 30): RunJobRow[] {
     rows.push({ job_id: x.id, pod_id: r?.pod_id ?? '', pod_name: r?.pod_name ?? '', element: r?.element ?? elementOf(x.label.replace(/^chunked run /, '')), path: r?.path ?? '', state: (x.interrupted ? 'interrupted' : x.state === 'done' ? 'done' : 'running'), started_at: x.started_at, external: true, origin: x.origin, ...(x.mcp_client ? { client: x.mcp_client } : {}),
       ...(r ? { frames_done: r.frames_done, frames_total: r.frames_total, chunk: r.chunk, chunks: r.chunks, ...(r.rate_spf !== undefined ? { rate_spf: r.rate_spf } : {}) } : {}), ...(x.live ? { live: x.live } : {}) })
   }
+  // Finished runs from before this app started (or on another PC's history): the History keeps one `run` line per graph, so those older than the oldest run held in memory fill the list after a restart
+  const since = rows.filter((r) => !r.external).map((r) => r.started_at).sort()[0] ?? '9999'
+  try {
+    for (const e of history.list({ kind: 'job', limit: 400 })) {
+      if (e.kind !== 'job' || e.job !== 'run' || !e.what) continue
+      const at = e.started_at ?? e.ts
+      if (at >= since) continue
+      rows.push({ job_id: `history-${e.ts}-${e.pod_id ?? ''}-${e.what}`, pod_id: e.pod_id ?? '', pod_name: e.pod_name ?? '', element: elementOf(e.what), path: e.what, state: e.state, started_at: at, finished_at: e.ts, external: false, origin: 'history', ...(e.error ? { error: e.error } : {}) })
+    }
+  } catch { /* no History file: only the runs in memory */ }
   return rows.sort((a, b) => (b.state === 'running' ? 1 : 0) - (a.state === 'running' ? 1 : 0) || b.started_at.localeCompare(a.started_at)).slice(0, limit)
 }
 export function job(id: string): RunJob | null { const i = jobs.get(id); return i ? view(i) : null }
