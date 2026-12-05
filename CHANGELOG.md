@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.10.10 (2026-12-05)
+
+- **fix(outputs): "is not a UI graph" is no Generation Error.** The Outputs window's Generation Errors banner listed the old `handoff.json` / `api.json` "is not a UI graph" failures beside a shot that had produced all 72 frames (archival-104). Those failures made nothing to fix, so the banner skips them (the Queue's Failures list keeps them, with Dismiss "Not A Graph").
+
 ## v1.10.9 (2026-12-05)
 
 - **feat(queue): finished graph runs stay in Generations after a restart.** The Graph Generations table held only runs in the app's memory, so every finished run vanished when the app restarted (Brynley's PC showed the 4 running and none of the successes). The core now adds the `run` lines the History kept, older than the oldest run in memory, with their state, shot, pod and error. Test `runjobs-history.test.ts`.
