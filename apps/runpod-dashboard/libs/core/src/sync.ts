@@ -12,7 +12,8 @@
  * argv, the CLI runs the processes. Additive both ways: --delete is never passed, nothing on
  * either side is removed.
  */
-import { readdirSync, statSync } from 'node:fs'
+import { readdirSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { CoreError, bad } from './errors.js'
 import * as mounts from './mounts.js'
@@ -147,10 +148,20 @@ export function s3Env(lookup: (name: string) => string = settings.lookup): Recor
   return { AWS_ACCESS_KEY_ID: access, AWS_SECRET_ACCESS_KEY: secret }
 }
 
+/** AWS CLI 2.23+ adds a CRC checksum to every upload by default; RunPod's S3 API does not take it and answers SignatureDoesNotMatch on CreateMultipartUpload (every file over 8 MiB; small files, sent as one PutObject, went through: Binc's log, 2026-12-05, aws-cli 2.40.3). `when_required` sends the checksum only where an operation demands it. */
+export const AWS_CHECKSUM_ENV = { AWS_REQUEST_CHECKSUM_CALCULATION: 'when_required', AWS_RESPONSE_CHECKSUM_VALIDATION: 'when_required' } as const
+
 /** The whole environment an `aws` call to RunPod's S3 runs in: the app's keys over the shell's. A profile or session token left in the shell (AWS_PROFILE, AWS_DEFAULT_PROFILE, AWS_SESSION_TOKEN) would sign with the wrong credentials (SignatureDoesNotMatch on CreateMultipartUpload), so they are dropped, as panama.ts does. */
-export function s3ProcessEnv(lookup: (name: string) => string = settings.lookup, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function s3ProcessEnv(lookup: (name: string) => string = settings.lookup, base: NodeJS.ProcessEnv = process.env, singlePart: boolean = mounts.load().s3_single_part): NodeJS.ProcessEnv {
   const { AWS_PROFILE: _p, AWS_DEFAULT_PROFILE: _d, AWS_SESSION_TOKEN: _t, ...rest } = base
-  return { ...rest, ...s3Env(lookup) }
+  return { ...rest, ...AWS_CHECKSUM_ENV, ...(singlePart ? { AWS_CONFIG_FILE: singlePartConfig() } : {}), ...s3Env(lookup) }
+}
+
+/** The fallback (Default Configuration, "Upload each file in one request"): an AWS config file that raises the multipart threshold to 5 GB, so no file goes through CreateMultipartUpload. The CLI has no environment variable for it, so AWS_CONFIG_FILE points at this one (the shell's profiles are dropped above anyway). */
+export function singlePartConfig(): string {
+  const f = join(tmpdir(), 'runpod-manager-aws-single-part.conf')
+  writeFileSync(f, '[default]\ns3 =\n  multipart_threshold = 5GB\n  multipart_chunksize = 5GB\n')
+  return f
 }
 
 export interface S3Options { mountPath?: string; dryRun?: boolean; exclude?: string[]; /** a push over S3 skips symbolic links (`--no-follow-symlinks`): following one is how a 2.1 TB tree fills a volume; rsync copies a link as a link, so the two transports agree that the contents are not sent */ noFollow?: boolean }

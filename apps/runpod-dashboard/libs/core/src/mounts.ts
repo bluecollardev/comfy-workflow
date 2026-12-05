@@ -257,6 +257,8 @@ export interface MountsConfig {
   sync_folders: Record<string, boolean>
   sync_shared: string[]      // which ComfyUI-Shared subfolders a push carries: input, models, output, workflows (a pod's own configuration can differ from the default)
   sync_parallel: number      // rsync streams at a time on a push (1..16); the uplink is the limit, streams keep it full across small files
+  /** Fallback for RunPod's S3 API answering SignatureDoesNotMatch on CreateMultipartUpload: every file goes up as ONE request (the AWS CLI's multipart threshold raised to 5 GB); a file over 5 GB then fails. Default off. */
+  s3_single_part: boolean
   /** Auto sync for each pod created under this configuration (default off; Pull on, Push off); enabled needs approved_by */
   auto_sync?: AutoSyncConfig
   /** Auto-publish (ADR-050), app-wide: the Default Configuration only */
@@ -346,6 +348,7 @@ export function defaults(): MountsConfig {
     registry_auth_id: '',
     idle_stop_minutes: 30,
     models: { vae: '', diffusion_model: '' },
+    s3_single_part: false,
     sync_parallel: 8,   // streams at a time: the uplink is the limit and more streams keep it full across many small files (was 4)
     sync_shared: [...SYNC_SHARED_DEFAULT],
     sync_folders: {},
@@ -403,6 +406,7 @@ export function normalize(data: Partial<MountsConfig>): MountsConfig {
     volume_order: normalizeVolumeOrder(data.volume_order),
     models: { vae: String(data.models?.vae ?? '').trim(), diffusion_model: String(data.models?.diffusion_model ?? '').trim() },
     sync_parallel: data.sync_parallel ?? d.sync_parallel,
+    s3_single_part: data.s3_single_part === true,
     pull_shared: Array.isArray(data.pull_shared) ? SYNC_SHARED.filter((x) => data.pull_shared!.includes(x)) : d.pull_shared,
     sync_shared: Array.isArray(data.sync_shared) ? SYNC_SHARED.filter((x) => data.sync_shared!.includes(x)) : d.sync_shared,
     sync_folders: data.sync_folders && typeof data.sync_folders === 'object' && !Array.isArray(data.sync_folders) ? Object.fromEntries(Object.entries(data.sync_folders as Record<string, unknown>).filter(([k, v]) => k.trim() && typeof v === 'boolean').map(([k, v]) => [k.trim(), v as boolean])) : {},
