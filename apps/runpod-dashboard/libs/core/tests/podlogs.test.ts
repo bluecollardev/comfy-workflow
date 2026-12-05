@@ -94,7 +94,7 @@ describe('podlogs.merged: several pods in one list, live or from history (ADR-08
   it('refuses nothing chosen, a bad id, too many pods, a bad level or mode', async () => {
     await expect(podlogs.merged({ pod_ids: [] })).rejects.toMatchObject({ status: 400 })
     await expect(podlogs.merged({ pod_ids: ['a;b'] })).rejects.toMatchObject({ status: 400 })
-    await expect(podlogs.merged({ pod_ids: Array.from({ length: 21 }, (_, i) => `p${i}`) })).rejects.toMatchObject({ status: 400 })
+    await expect(podlogs.merged({ pod_ids: Array.from({ length: 101 }, (_, i) => `p${i}`) })).rejects.toMatchObject({ status: 400 })
     await expect(podlogs.merged({ pod_ids: ['aaa1'], level: 'x' })).rejects.toMatchObject({ status: 400 })
     await expect(podlogs.merged({ pod_ids: ['aaa1'], mode: 'x' as never })).rejects.toMatchObject({ status: 400 })
   })

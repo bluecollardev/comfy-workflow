@@ -165,7 +165,7 @@ const sinceIso = () => (since.value ? new Date(Date.now() - { '1h': 3600e3, '24h
 
 let busy = false, again = false
 async function load() {
-  const picked = [...selected.value].filter((id) => allIds.value.includes(id)), ids = picked.slice(0, 20)   // the core reads at most 20 pods at once
+  const picked = [...selected.value].filter((id) => allIds.value.includes(id)), ids = picked.slice(0, 100)   // the core reads at most 100 pods at once (8 at a time)
   if (!ids.length) { got.value = []; base.value = null; gotKey.value = filterKey(); total.value = 0; podNotes.value = []; return }
   if (busy) { again = true; return }   // a change (the search cleared, a filter) made while a read is out is read again when it ends, never dropped
   busy = true; loading.value = true
