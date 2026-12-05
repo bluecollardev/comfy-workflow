@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.14 (2026-12-05)
+
+- **feat(volumes): the file explorer shows Size, Date Created and Date Modified for every row, folders included** (headed columns, nothing behind a menu). S3 gives a folder none of them, so the files in it are listed (three folders at a time, at most 60 rows, two levels down) and added up: Size is their total (`≥` when some folders inside were not opened), Date Modified the newest file, Date Created the oldest. S3 keeps no creation time, so for a file Date Created is when it was written; the column's tooltip says so.
+
 ## v1.9.13 (2026-12-05)
 
 - **fix(activity): the log reader takes up to 100 pods** (it stopped at 20: "Showing the logs of 20 of the 54 selected pods"), reading 8 at a time so a big selection is not one burst of RunPod and SSH calls.

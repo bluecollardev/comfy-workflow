@@ -58,6 +58,13 @@
       <template v-else-if="!lvError">
         <BAlert v-if="lv?.truncated" :model-value="true" variant="warning" class="small py-2" data-testid="volume-level-truncated">{{ $t('volumes.levelTruncated') }}</BAlert>
         <div class="explorer rounded p-2" data-testid="volume-level-list">
+          <div class="d-flex align-items-center gap-2 small fw-semibold text-body-secondary" data-testid="volume-level-head">
+            <span class="preview"></span><span class="name flex-grow-1">{{ $t('volumes.colName') }}</span>
+            <span class="text-end" style="width: 6rem">{{ $t('volumes.colSize') }}</span>
+            <span style="width: 8.5rem" :title="$t('volumes.colCreatedHint')">{{ $t('volumes.colCreated') }}</span>
+            <span style="width: 8.5rem">{{ $t('volumes.colModified') }}</span>
+            <span class="act"></span>
+          </div>
           <div v-for="r in lvRows" :key="r.path" class="d-flex align-items-center gap-2 small row-line" data-testid="volume-level-row" :data-kind="r.dir ? 'folder' : 'file'" :data-name="r.name">
             <button v-if="!r.dir && thumb(r)" type="button" class="preview" :title="r.name" data-testid="volume-level-preview" :data-kind="thumb(r).kind" @click="openFile(r)">
               <LazyMedia :kind="thumb(r).kind" fit="height" :src="thumb(r).src" :bytes="r.bytes" :alt="r.name" />
@@ -67,8 +74,9 @@
             <span v-else class="preview"><i class="fa-regular" :class="r.dir ? 'fa-folder text-warning' : 'fa-file text-body-secondary'"></i></span>
             <BButton v-if="r.dir" variant="link" size="sm" class="p-0 font-monospace name text-start flex-grow-1" data-testid="volume-level-folder" @click="goLevel(r.path)">{{ r.name }}</BButton>
             <span v-else class="font-monospace name flex-grow-1" :title="r.path">{{ r.name }}</span>
-            <span class="text-end text-body-secondary" style="width: 6rem">{{ r.dir ? '' : fmt(r.bytes) }}</span>
-            <span class="text-body-secondary" style="width: 8.5rem">{{ r.dir ? '' : (r.modified || '').replace('T', ' ').slice(0, 16) }}</span>
+            <span class="text-end text-body-secondary" style="width: 6rem">{{ sizeOf(r) }}</span>
+            <span class="text-body-secondary" style="width: 8.5rem" :title="r.dir ? $t('volumes.folderDateHint') : ''" data-testid="volume-level-created">{{ madeOf(r) }}</span>
+            <span class="text-body-secondary" style="width: 8.5rem" :title="r.dir ? $t('volumes.folderDateHint') : ''" data-testid="volume-level-modified">{{ whenOf(r) }}</span>
             <span class="act"><BButton v-if="r.dir && savable(r.path)" size="sm" variant="link" class="p-0" :title="$t('volumes.saveShared')" :aria-label="$t('volumes.saveShared')" data-testid="volume-files-save" @click="save(r.path)"><i class="fa-solid fa-download"></i></BButton></span>
           </div>
           <div v-if="lv && !lv.folders.length && !lv.files.length" class="small text-body-secondary p-2" data-testid="volume-level-empty">{{ $t('volumes.bhEmpty') }}</div>
@@ -154,10 +162,37 @@ function openFile(r) {   // an image or a video opens the viewer; a DPX frame op
   const seq = (lv.value?.files || []).filter((f) => isDpx(f.name))
   dpx.value = { frames: seq.map(fileOf), start: Math.max(0, seq.findIndex((f) => f.name === r.name)) }
 }
+// A folder row's size and last modified: S3 gives none for a folder, so the files in it are listed (one folder at a time, three at once, at most 60 folders) and added up. A folder of folders is looked into two levels down, 8 each;
+// what was not looked into marks the figure as a floor (≥) and the date as the newest file seen.
+const folderInfo = ref({})
+async function summarize(path, depth) {
+  const r = await volumesAPI.level(props.volume.id, path)
+  let bytes = 0, modified = '', created = '', partial = !!r.truncated
+  for (const f of r.files || []) { bytes += f.bytes || 0; if ((f.modified || '') > modified) modified = f.modified; if (f.modified && (!created || f.modified < created)) created = f.modified }
+  const subs = r.folders || []
+  if (subs.length && depth > 0) {
+    if (subs.length > 8) partial = true
+    for (const sub of subs.slice(0, 8)) { const x = await summarize(sub.path, depth - 1); bytes += x.bytes; if (x.modified > modified) modified = x.modified; if (x.created && (!created || x.created < created)) created = x.created; partial = partial || x.partial }
+  } else if (subs.length) partial = true
+  return { bytes, modified, created, partial }
+}
+async function loadFolderInfo(folders, mine) {
+  const todo = (folders || []).slice(0, 60); let next = 0
+  await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => {
+    while (next < todo.length && mine === lvSeq) {
+      const f = todo[next++]
+      try { const x = await summarize(f.path, 2); if (mine === lvSeq) folderInfo.value = { ...folderInfo.value, [f.path]: x } } catch { if (mine === lvSeq) folderInfo.value = { ...folderInfo.value, [f.path]: { failed: true } } }
+    }
+  }))
+}
+const sizeOf = (r) => { if (!r.dir) return fmt(r.bytes); const x = folderInfo.value[r.path]; return !x ? '…' : x.failed ? '' : `${x.partial ? '≥ ' : ''}${fmt(x.bytes)}` }
+const stamp = (m) => (m || '').replace('T', ' ').slice(0, 16)
+const whenOf = (r) => stamp(r.dir ? folderInfo.value[r.path]?.modified : r.modified)
+const madeOf = (r) => stamp(r.dir ? folderInfo.value[r.path]?.created : r.modified)   // S3 keeps no creation time: an object is written once, so its modified is when it was made; a folder's is its oldest file
 async function goLevel(p) {
   const mine = ++lvSeq
-  lvLoading.value = true; lvError.value = ''; lvFilter.value = ''; resetThumbs()
-  try { const r = await volumesAPI.level(props.volume.id, p); if (mine !== lvSeq) return; lv.value = r; lvPath.value = r.path; peekThumbs(thumbRun) } catch (e) { if (mine !== lvSeq) return; if (/no core call/i.test(String(e?.message || e))) { levelMode.value = false; return }   /* a core older than this window (a dev session not restarted): the pod-based tree below still works */ lvError.value = errorText(e) } finally { if (mine === lvSeq) lvLoading.value = false }
+  lvLoading.value = true; lvError.value = ''; lvFilter.value = ''; resetThumbs(); folderInfo.value = {}
+  try { const r = await volumesAPI.level(props.volume.id, p); if (mine !== lvSeq) return; lv.value = r; lvPath.value = r.path; peekThumbs(thumbRun); void loadFolderInfo(r.folders, mine) } catch (e) { if (mine !== lvSeq) return; if (/no core call/i.test(String(e?.message || e))) { levelMode.value = false; return }   /* a core older than this window (a dev session not restarted): the pod-based tree below still works */ lvError.value = errorText(e) } finally { if (mine === lvSeq) lvLoading.value = false }
 }
 const entries = ref(new Map())       // absolute path -> bytes, merged across the listings
 const edge = ref(new Set())          // folders whose insides were not listed (they sat at the edge of a listing)
