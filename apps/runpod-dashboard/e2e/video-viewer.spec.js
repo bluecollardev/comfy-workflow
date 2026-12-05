@@ -68,6 +68,25 @@ test('video viewer: a file the engine cannot decode shows the codec message with
   await expect(v.getByTestId('output-viewer-tp-play')).toBeDisabled()
 })
 
+test('video viewer: Make Preview swaps in an H.264 copy made on this PC and the original stays the download (docs/ADR-083)', async ({ page, api }) => {
+  await page.context().route('https://preview.test/**', (r) => r.fulfill({ status: 200, contentType: 'video/webm', headers: { 'access-control-allow-origin': '*' }, body: WEBM }))
+  const v = await open(page, api, 'broken.mov')
+  await expect(v.getByTestId('output-viewer-fail-info')).toContainText('broken.mov')
+  await v.getByTestId('output-viewer-make-preview').click()
+  await expect(v.getByTestId('output-viewer-codec')).toHaveCount(0)
+  await expect(v.getByTestId('output-viewer-preview-note')).toContainText('Preview copy')
+  await expect(vid(v)).toHaveAttribute('src', 'https://preview.test/p.webm')
+  expect(api.state.videoPreviewCalls[0].url).toContain('broken.mov')
+})
+
+test('video viewer: Make Preview says why it failed (no ffmpeg) and keeps the message', async ({ page, api }) => {
+  api.state.videoPreviewError = 'ffmpeg is not installed on this PC. Install it with Homebrew: brew install ffmpeg'
+  const v = await open(page, api, 'broken.mov')
+  await v.getByTestId('output-viewer-make-preview').click()
+  await expect(v.getByTestId('output-viewer-preview-error')).toContainText('brew install ffmpeg')
+  await expect(v.getByTestId('output-viewer-codec')).toBeVisible()
+})
+
 test('video viewer: says "Loading video…" while the video is on its way, then shows the player', async ({ page, api }) => {
   delay = 1500
   try {

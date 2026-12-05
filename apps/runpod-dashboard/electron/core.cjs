@@ -158,6 +158,10 @@ const TABLE = {
     log: (c, runId, o) => c.syncruns.registry.log(String(runId || ''), o || {}),
     watch: (c) => c.autosync.watch(),
   },
+  videopreview: {   // docs/ADR-083: an H.264 preview copy of a video the viewer cannot play, made by ffmpeg on this PC
+    make: (c, url, o) => c.videopreview.make(String(url || ''), { stamp: String(o?.stamp || '') }),
+    clear: (c) => c.videopreview.clear(),
+  },
   localoutputs: {   // the Outputs window's Local source: this PC's ComfyUI-Shared/output/, one folder at a time, read-only
     browse: (c, prefix, recursive) => c.localoutputs.browse(String(prefix ?? ''), recursive === true),
   },

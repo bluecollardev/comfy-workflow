@@ -62,6 +62,8 @@ Not yet exercised. The return goes to S3 `returns/…` (a write to a shared buck
 
 ## Log (newest first; add a line each time something is proven or breaks)
 
+- 2026-12-05: **request for the graph owners (ADR-083):** the video write (x265 through ffmpeg in `OCIOWrite`) leaves the `moov` index at the end of the file and tags it `hev1`. Add `-movflags +faststart` and `-tag:v hvc1` so the file starts playing before it is fully read and QuickTime/Chromium on macOS accept it. `archival-071_MAIN_SBS…mp4` checked: HEVC Main, 1920x540, 24 fps, 72 frames.
+
 - 2026-11-05: **first full cgi-042 stereo run done** on pod `3h25wd2p4es40i` (H100, 3.99/h), through the bridge `run_workflow`, approved by Lucas: all 241 frames, Depth Anything V2 Large depth once for the whole shot + `BincDepthTemporalFilter` (median 5, ema 0.3, edge 0.08), `BincStereoFromDepth` node defaults (convergence 0.35, near 1.0 %, far 0.25 %, symmetric, mesh_stretch) in 10 chunks of 25 frames (the last 16; each chunk is its own `run_workflow` with `ImageFromBatch` windows on the cached depth). Output: `output/cgi-042-stereo-v01/` eyeL/eyeR 8-bit PNG 3840x2160 x241 each (~12-14 MB) + 10 anaglyph checks, 492 files 6.34 GB, with `RUN-DETAILS.md`, `run-graph.json`, `parallax-report.json` beside them; pulled to `ComfyUI-Shared/output/` with `sync` and copied to Lucas's Desktop. Parallax: -1.0 % (38.4 px in front) to +0.25 % (9.6 px behind), both exactly the budgets, every chunk `ok`, holes 0 %. Anaglyph checked by eye (men on the screen plane, water in front, forest behind). **Timing** (ComfyUI run history, UTC; chunk 0 includes the one-time depth pass, about 136 s of its 372 s):
 
 

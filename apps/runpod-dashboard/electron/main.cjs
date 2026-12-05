@@ -102,6 +102,8 @@ function coreEnv() {
 // corsEnabled: an <img> or <video> may load a podfile:// address from any page, but fetch() (the DPX viewer reads the bytes with it) is a cross-origin request from the page's own origin (Vite's localhost, or file://) and fails with "Failed to fetch" without it; the answer already carries access-control-allow-origin.
 // ONE call for every custom scheme: Electron keeps only the last registerSchemesAsPrivileged call, so podfile, s3file and localfile are registered together (a third call made s3file requests fail: v1.5.0 gate).
 protocol.registerSchemesAsPrivileged(['podfile', 's3file', 'localfile'].map((scheme) => ({ scheme, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, bypassCSP: true } })))
+// HEVC (x265 mp4/mov) plays through the OS decoder (VideoToolbox on a Mac, Media Foundation on Windows); Chromium has it off in Electron until this is on. ProRes still does not play (docs/ADR-083).
+app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport')
 let previewCache = null   // the pod's preview JPEGs: memory cache, one fetch per address, at most 8 at a time (electron/previewcache.cjs, ADR-055 section 15)
 const previews = () => (previewCache ||= createPreviewCache())
 ipcMain.handle('core:previews:concurrency', (_e, n) => { previews().setConcurrency(n); return previews().concurrency })   // the Outputs window: as many at once as elements per page
@@ -157,6 +159,16 @@ function handleLocalFiles() {
     if (request.method !== 'GET' && request.method !== 'HEAD') return text(405, 'Proxies are read-only.')
     const core = await coreBridge.loadCore()
     const u0 = new URL(request.url)
+    if (u0.hostname === 'v') {   // v: a preview copy made by core.videopreview (docs/ADR-083), only a name that module makes
+      const f = await core.videopreview.resolveFile(u0.pathname)
+      if (!f.ok) return text(f.status, f.message)
+      const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') || '')
+      let start = 0, end = f.size - 1, status = 200
+      if (m && (m[1] || m[2])) { if (m[1]) { start = Number(m[1]); if (m[2]) end = Math.min(end, Number(m[2])) } else { start = Math.max(0, f.size - Number(m[2])) } status = 206; if (start > end || start >= f.size) return new Response('', { status: 416, headers: { 'content-range': `bytes */${f.size}`, 'access-control-allow-origin': '*' } }) }
+      const headers = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': String(Math.max(0, end - start + 1)), 'access-control-allow-origin': '*', ...(status === 206 ? { 'content-range': `bytes ${start}-${end}/${f.size}` } : {}) }
+      if (request.method === 'HEAD' || f.size === 0) return new Response(null, { status, headers })
+      return new Response(require('node:stream').Readable.toWeb(fs.createReadStream(f.path, { start, end })), { status, headers })
+    }
     if (u0.hostname === 'o') {   // o: any plain file of ComfyUI-Shared/output/ (the Outputs window's Local source), guarded by core.localoutputs.resolveFile
       const f = await core.localoutputs.resolveFile(u0.pathname)
       if (!f.ok) return text(f.status, f.message)
