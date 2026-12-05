@@ -18,9 +18,13 @@
               <i class="fa-solid fa-triangle-exclamation fs-3 d-block mb-2 text-warning"></i>
               <div class="fw-semibold">{{ $t('outputs.player.codecTitle') }}</div>
               <div class="small text-body-secondary mt-1">{{ $t('outputs.player.codecNote') }}</div>
+              <div v-if="failInfo" class="small text-body-secondary mt-1" data-testid="output-viewer-fail-info">{{ failInfo }}</div>
+              <button class="btn btn-sm btn-primary mt-2" :disabled="previewBusy" data-testid="output-viewer-make-preview" @click="makePreview"><span v-if="previewBusy" class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>{{ previewBusy ? $t('outputs.player.makingPreview') : $t('outputs.player.makePreview') }}</button>
+              <div v-if="previewError" class="small text-danger mt-1" data-testid="output-viewer-preview-error">{{ previewError }}</div>
             </div>
           </div>
         </div>
+        <div v-if="preview" class="small text-body-secondary px-2" data-testid="output-viewer-preview-note">{{ $t('outputs.player.previewCopy') }}</div>
         <TransportBar v-if="file.kind === 'video'" tid="output-viewer-tp" :playing="playing" :can-play="!codecFail" :pos="time" :max="duration" :step="0.01" :buffered="buffered" :label="`${timecode(time, fps)} / ${timecode(duration, fps)}`"
           :fps="fps" :loop="loop" :speed="speed" :volume="volume" :muted="muted" fullscreen @toggle="togglePlay" @scrub="(v) => seekTo(v)" @step="(d) => stepFrames(d)" @update:fps="(v) => (fps = v)" @update:loop="(v) => (loop = v)"
           @update:speed="(v) => (speed = v)" @update:volume="(v) => { volume = v; muted = false }" @update:muted="(v) => (muted = v)" @fullscreen="fullscreen" />
@@ -49,6 +53,7 @@
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { core } from '../api/bridge'
+import { videopreviewAPI } from '../api/videopreview'
 import { viewUrl } from '../utils/outputs'
 import { errorText } from '../stores/toast'
 import { timecode, stepTime, bufferedFractions, isCodecError } from '../utils/timecode'
@@ -61,11 +66,12 @@ const card = ref(null), video = ref(null)
 const loading = ref(true)   // the video is on its way: say so until it can play
 const playing = ref(false), time = ref(0), duration = ref(0), buffered = ref([]), speed = ref(1), loop = ref(true), muted = ref(false), volume = ref(1), fps = ref(24), codecFail = ref(false)
 const isVideo = () => props.file?.kind === 'video' && video.value
-const url = computed(() => (props.file ? viewUrl(props.base, props.file) : ''))   // what the viewer shows
+const preview = ref(null), previewBusy = ref(false), previewError = ref(''), failInfo = ref('')   // docs/ADR-083: an H.264 copy made on this PC, the busy flag, its error, the browser's own error
+const url = computed(() => (preview.value ? preview.value.url : props.file ? viewUrl(props.base, props.file) : ''))   // what the viewer shows
 const webUrl = computed(() => (props.file ? viewUrl(props.base, props.file, { web: true }) : ''))   // what Open and Download use
 const path = computed(() => (props.file ? [props.file.subfolder, props.file.filename].filter(Boolean).join('/') : ''))
 const hasPrev = computed(() => props.index > 0), hasNext = computed(() => props.index < props.count - 1)
-watch(() => props.file, () => { error.value = ''; codecFail.value = false; loading.value = true; playing.value = false; time.value = 0; duration.value = 0; buffered.value = [] })
+watch(() => props.file, () => { preview.value = null; previewBusy.value = false; previewError.value = ''; failInfo.value = ''; error.value = ''; codecFail.value = false; loading.value = true; playing.value = false; time.value = 0; duration.value = 0; buffered.value = [] })
 watch(speed, (v) => { if (video.value) video.value.playbackRate = v })
 watch(muted, (v) => { if (video.value) video.value.muted = v })
 watch(volume, (v) => { if (video.value) video.value.volume = v })
@@ -75,7 +81,21 @@ function onMeta() {
   if (!v.videoWidth) codecFail.value = true   // the audio decodes but there is no picture: a codec the engine lacks
 }
 const onProgress = () => { buffered.value = bufferedFractions(video.value?.buffered, duration.value) }
-function onVideoError() { if (isCodecError(video.value?.error)) codecFail.value = true }
+const ERR = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' }
+function onVideoError() {
+  const e = video.value?.error
+  if (!isCodecError(e)) return
+  codecFail.value = true
+  failInfo.value = `${ERR[e.code] || e.code}${e.message ? `: ${e.message}` : ''} (${props.file?.filename}, ${String(url.value).split(':')[0]})`
+  console.warn(`video cannot be played: ${failInfo.value}`)   // the app log keeps page warnings: a failure on another PC can be read back (docs/ADR-083)
+}
+async function makePreview() {
+  previewBusy.value = true; previewError.value = ''
+  try {
+    const r = await videopreviewAPI.make(webUrl.value, `${props.file?.size || ''}`)
+    preview.value = r; codecFail.value = false; loading.value = true
+  } catch (e) { previewError.value = errorText(e); console.warn(`video preview failed: ${previewError.value}`) } finally { previewBusy.value = false }
+}
 function togglePlay() { const v = video.value; if (!v || codecFail.value) return; if (v.paused) v.play().catch(() => {}); else v.pause() }
 const seekTo = (t) => { if (video.value) { video.value.currentTime = t; time.value = t } }
 function stepFrames(n) { const v = video.value; if (!v) return; v.pause(); seekTo(stepTime(v.currentTime, n, fps.value, v.duration)) }

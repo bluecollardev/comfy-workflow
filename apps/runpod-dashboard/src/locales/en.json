@@ -774,7 +774,10 @@
       "volume": "Volume",
       "fullscreen": "Fullscreen",
       "loadingVideo": "Loading video…",
-      "codecTitle": "This codec cannot be played in the app",
+      "codecTitle": "This video cannot be played in the app",
+      "makePreview": "Make Preview",
+      "makingPreview": "Making Preview…",
+      "previewCopy": "Preview copy (H.264) made on this PC; Download still gets the original.",
       "codecNote": "Download the file and open it in DJV (/Applications/djv.app). ProRes and some HEVC .mov files are not decoded by the app's browser engine."
     },
     "generate": {

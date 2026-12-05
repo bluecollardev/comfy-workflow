@@ -3,6 +3,12 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## Unreleased (2026-12-05)
+
+- **feat(outputs): Make Preview, a playable copy of a video the viewer cannot play** (ADR-083). The viewer's failure now shows the browser's own error (code, message, file, source) and writes it to the app log; **Make Preview** re-encodes the file with ffmpeg on this PC to an H.264 `+faststart` mp4 in `<config>/video-previews/` and plays that; Download still gets the original. HEVC decoding is also switched on explicitly (`PlatformHEVCDecoderSupport`).
+- Found: `archival-071_MAIN_SBS…mp4` is plain HEVC Main (`hev1`, `moov` at the end) and plays in a bare Electron 44 on a Mac, so the cause of the message there is not yet known; the new error line will show it.
+- Tests: core `videopreview.test.ts` (3), browser `video-viewer.spec.js` (2 new). Gate: not run yet.
+
 ## v1.10.0 (2026-12-05)
 
 - Rolls up v1.9.16–v1.9.24: Local PC to volume and to a storage in Sync (ADR-080), skipping what the target already has (ADR-081), progressive parallel planning, the slow-listing fallback, Purge Failed, and parallel pod delete.
