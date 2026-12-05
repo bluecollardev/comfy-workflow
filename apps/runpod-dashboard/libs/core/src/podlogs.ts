@@ -105,18 +105,25 @@ export function parseSaved(text: string, pod: { id: string; name: string }): Mer
  * The logs of several pods in one list, oldest first, each line tagged with its pod. mode live (default, the tail): a running pod's live RunPod container and ComfyUI logs; a pod that
  * is stopped (or whose live read gave nothing) shows the newest log the app saved for it. mode history: only the saved logs, every file of each pod (newest 30; `since` an ISO day or
  * time keeps the files modified after it), the lines repeated between snapshots shown once. level: all | warnings (warnings and
- * errors) | errors; text: only lines containing it; lines: the newest N (default 1000, at most 5000). Read-only; a pod that cannot be read is a note on that pod.
+ * errors) | errors; text: only lines containing it; lines: the newest N (default 1000, at most 5000). At most 100 pods, read 8 at a time. Read-only; a pod that cannot be read is a note on that pod.
  */
+export const MAX_PODS = 100
+const READ_AT_ONCE = 8   // pods read at the same time: 54 at once would be 108 RunPod/SSH reads in one burst
+async function inBatches<T, R>(items: T[], size: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length); let next = 0
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i]) } }))
+  return out
+}
 export async function merged(o: { pod_ids?: string[]; level?: string; text?: string; lines?: number; mode?: 'live' | 'history'; since?: string; events?: boolean; changes?: boolean } = {}): Promise<Merged> {
   const ids = [...new Set((o.pod_ids || []).map(String))]
   if (!ids.length && o.changes !== true) throw bad('Choose at least one pod (pod_ids)')
   if (ids.some((id) => !/^[A-Za-z0-9]+$/.test(id))) throw bad('pod_ids holds something that is not a pod id')
-  if (ids.length > 20) throw bad('At most 20 pods at once')
+  if (ids.length > MAX_PODS) throw bad(`At most ${MAX_PODS} pods at once`)
   const level = o.level || 'all'; if (!['all', 'warnings', 'errors'].includes(level)) throw bad('level is all, warnings or errors')
   const cap = Math.min(5000, Math.max(1, Math.floor(Number(o.lines)) || 1000)), needle = String(o.text ?? '').trim().toLowerCase(), history_ = o.mode === 'history'
   if (o.mode && !['live', 'history'].includes(o.mode)) throw bad('mode is live or history')
   const since = o.since ? Date.parse(o.since) : NaN; if (o.since && Number.isNaN(since)) throw bad('since is a date or an ISO time')
-  const perPod = await Promise.all(ids.map(async (id) => {
+  const perPod = await inBatches(ids, READ_AT_ONCE, async (id) => {
     const name = deps.name(id), pod: MergedPod = { id, name, live: 0, saved: 0 }, entries: MergedEntry[] = []
     const seen = new Set<string>()
     {   // live: the pod's own logs now; History mode adds them too (a running pod's lines are history as soon as they are printed), minus what a saved log repeats
@@ -144,7 +151,7 @@ export async function merged(o: { pod_ids?: string[]; level?: string; text?: str
       else if (!history_) pod.note = `${pod.note ? `${pod.note}; ` : ''}showing the log saved ${files[0].modified.slice(0, 16).replace('T', ' ')}`
     }
     return { pod, entries }
-  }))
+  })
   // the History's own lines for these pods (lifecycle, runs, pulls, syncs), in the same list: pods and runs together
   const evs: MergedEntry[] = []
   const price = (n?: number | null) => (n ? ` · $${n}/h` : '')
