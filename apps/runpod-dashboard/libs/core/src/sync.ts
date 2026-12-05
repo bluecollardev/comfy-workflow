@@ -185,6 +185,10 @@ function s3Base(volume: VolumeRef, o: S3Options): string[] {
 const bucketUrl = (volume: VolumeRef, remote: string, o: S3Options) => `s3://${volume.id}/${volume.prefix ?? ''}${s3Key(remote, o.mountPath)}`
 /** Push one folder onto the volume. */
 export const s3Cmd = (local: string, volume: VolumeRef, remote: string, o: S3Options = {}): string[] => [...s3Base(volume, { ...o, noFollow: true }), local, bucketUrl(volume, remote, o)]
+/** List what is on the target below a folder, with sizes (docs/ADR-081): the skip of a push over S3. */
+export const s3LsCmd = (volume: VolumeRef, remote: string, o: S3Options = {}): string[] => ['aws', 's3', 'ls', bucketUrl(volume, remote, o), '--recursive', '--endpoint-url', endpointOf(volume), '--region', volume.datacenter]
+/** The key prefix the listing's lines start with. */
+export const s3KeyPrefix = (volume: VolumeRef, remote: string, o: S3Options = {}): string => `${volume.prefix ?? ''}${s3Key(remote, o.mountPath)}`
 /** Pull one folder off the volume. */
 export const s3PullCmd = (volume: VolumeRef, remote: string, local: string, o: S3Options = {}): string[] => [...s3Base(volume, o), bucketUrl(volume, remote, o), local]
 

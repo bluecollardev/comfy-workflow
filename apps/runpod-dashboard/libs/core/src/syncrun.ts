@@ -48,7 +48,8 @@ import { registry } from './syncruns.js'
 import * as sync from './sync.js'
 import * as s3diag from './s3diag.js'
 import * as syncdelete from './syncdelete.js'
-import { countLocal, excludesOf } from './localcount.js'
+import { listLocal, excludesOf } from './localcount.js'
+import * as s3skip from './s3skip.js'
 import * as settings from './settings.js'
 import * as storage from './storage.js'
 import { volumeInfo } from './pods.js'
@@ -432,9 +433,24 @@ const s3EnvOf = (transport: Transport): NodeJS.ProcessEnv => {
   const a = storage.storageAccess(sid); return sync.storageProcessEnv({ AWS_ACCESS_KEY_ID: a.keys.id, AWS_SECRET_ACCESS_KEY: a.keys.secret, AWS_REGION: a.region })
 }
 
-/** A push over S3, counted on this PC from the command's own exclude globs (docs/ADR-080). */
-async function s3Count(req: SyncRequest, transport: Transport, step: sync.Step, mountPath: string, exclude: string[], signal: AbortSignal): Promise<Counts> {
-  try { const c = await countLocal(step.local, excludesOf(commandFor(req, transport, step, mountPath, { exclude } as sync.RsyncOptions)), signal); return signal.aborted ? {} : c } catch { return {} }
+/** A push over S3: what is to be sent, counted on this PC and, unless `existing` is replace, set against what the target already has, so a file there with the same size is not sent again (docs/ADR-080, ADR-081). */
+export interface S3Plan { counts: Counts; skip?: s3skip.SkipPlan; note?: string }
+const LS_TIMEOUT_MS = 3 * 60_000
+export async function s3Plan(req: SyncRequest, transport: Transport, step: sync.Step, mountPath: string, exclude: string[], signal: AbortSignal, exec: Exec, env: NodeJS.ProcessEnv): Promise<S3Plan> {
+  try {
+    const { files, scanned } = await listLocal(step.local, excludesOf(commandFor(req, transport, step, mountPath, { exclude } as sync.RsyncOptions)), signal)
+    const all: Counts = { total_files: files.length, total_bytes: files.reduce((a, f) => a + f.size, 0), scanned_files: scanned }
+    if (signal.aborted) return { counts: {} }
+    if (req.existing === 'replace' || !transport.volume) return { counts: all }
+    const lines: string[] = [], ac = new AbortController(), onAbort = () => ac.abort(), timer = setTimeout(() => ac.abort(), LS_TIMEOUT_MS)
+    signal.addEventListener('abort', onAbort, { once: true })
+    let code: number
+    try { code = await exec(sync.s3LsCmd(transport.volume, step.remote, { mountPath }), (l) => lines.push(l), ac.signal, env) } finally { clearTimeout(timer); signal.removeEventListener('abort', onAbort) }
+    if (signal.aborted) return { counts: {} }
+    if (ac.signal.aborted || (code !== 0 && !(code === 1 && !lines.some((l) => l.trim())))) return { counts: all, note: `${step.key}: the target's files could not be listed, so every file is sent` }   // an empty prefix answers 1 with no output
+    const sp = s3skip.plan(files, s3skip.parseLs(lines, sync.s3KeyPrefix(transport.volume, step.remote, { mountPath })))
+    return { counts: sp.per_file ? { total_files: sp.send.length, total_bytes: sp.send.reduce((a, f) => a + f.size, 0), scanned_files: scanned } : all, skip: sp }
+  } catch { return { counts: {} } }
 }
 
 /** The commands for a step on a transport, given the run's progress flag. */
@@ -462,7 +478,7 @@ export async function countFor(request: SyncRequest, client?: rp.RunPodClient, e
   const wd = await plannedDeletes(req, steps, transport, mountPath, exec, new AbortController().signal, transport.kind === 's3' ? s3EnvOf(transport) : process.env).catch((e) => { if (e instanceof CoreError) throw e; return { items: [] as syncdelete.Match[], bytes: 0 } })
   const dw = wantsDelete(req) ? { would_delete: wd.items, would_delete_bytes: wd.bytes } : {}
   if (transport.kind === 's3' && req.direction === 'push') {   // counted on this PC (docs/ADR-080)
-    const sig = new AbortController().signal, one = async (step: sync.Step, exclude: string[]) => s3Count(req, transport, step, mountPath, exclude, sig)
+    const sig = new AbortController().signal, senv = s3EnvOf(transport), one = async (step: sync.Step, exclude: string[]) => (await s3Plan(req, transport, step, mountPath, exclude, sig, exec, senv)).counts
     const all = sumCounts(await Promise.all(steps.map((step) => one(step, excludesFor({ ...req, skip_renders: false, skip_tests: false }, step, gv)))), steps.length)
     if (!project) return { all: withRoom(all, none), ...dw }
     const without = await Promise.all(steps.map((step) => one(step, excludesFor(req, step, gv))))
@@ -611,7 +627,7 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
   const filesFromFor = async (step: sync.Step): Promise<string | undefined> => (!req.paths || transport.kind !== 'ssh' || dry ? undefined : writeList(step.key, stepPaths(req, step)))
   try {
     // Every folder listed first, so the run's total is known before the first byte moves.
-    const totals: Counts[] = []
+    const totals: Counts[] = [], skipPlans = new Map<string, S3Plan>()
     for (const [n, step] of steps.entries()) {
       if (signal.aborted) break
       send({ kind: 'listing', key: step.key })
@@ -619,7 +635,11 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
       if (dry) totals.push(parseStats(req.paths ? simStatsOf(simPathNames(req, step)) : simStats(simN(step), exclude)))
       else if (transport.kind === 'ssh') totals.push(await listStep(commandFor(req, transport, step, mountPath, { progress, verbose: true, dryRun: true, stats: true, exclude, filesFrom: await filesFromFor(step) }), signal, env, exec))
       else if (req.paths) { const ps = stepPaths(req, step), d = stepDir(req, step); totals.push({ total_files: ps.length, ...(req.path_sizes ? { total_bytes: ps.reduce((a, p) => a + (req.path_sizes![d ? `${d}/${p}` : p] ?? 0), 0) } : {}) }) }
-      else if (transport.kind === 's3' && req.direction === 'push') totals.push(await s3Count(req, transport, step, mountPath, exclude, signal))   // counted on this PC (docs/ADR-080): the run had no total, "N of 0 files", 0%
+      else if (transport.kind === 's3' && req.direction === 'push') {   // counted on this PC, and set against what the target has (docs/ADR-080, ADR-081)
+        const pl = await s3Plan(req, transport, step, mountPath, exclude, signal, exec, env); totals.push(pl.counts); skipPlans.set(step.key, pl)
+        if (pl.note) send({ kind: 'warning', key: step.key, text: pl.note })
+        else if (pl.skip?.skipped) send({ kind: 'line', key: step.key, text: pl.skip.per_file ? `${step.key}: ${pl.skip.skipped.toLocaleString('en-US')} file(s) (${fmtBytes(pl.skip.skipped_bytes)}) are already there with the same size and are not sent again` : `${step.key}: ${pl.skip.skipped.toLocaleString('en-US')} file(s) are already there, too few to be worth going file by file: the folder is sent whole` })
+      }
       else totals.push({})
     }
     const sums = sumCounts(totals, steps.length)
@@ -661,6 +681,18 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
           const s = tally.stream(dir)
           for (const line of simLines(names)) { await simPause(); if (signal.aborted) break; s.line(line) }
           s.finish(); codes.push(0)
+        })
+      } else if (transport.kind === 's3' && req.direction === 'push' && !req.paths && skipPlans.get(step.key)?.skip?.per_file) {
+        // a push over S3 that skips what is already there (docs/ADR-081): one `aws s3 cp` per file still to send, a pool of them
+        const todo = skipPlans.get(step.key)!.skip!.send
+        if (!todo.length) send({ kind: 'line', key: step.key, text: `${step.key}: everything is already on the target with the same size` })
+        await pool(todo.map((f, k) => ({ rel: f.rel, k })), Math.max(parallel, 12), async ({ rel, k }) => {
+          if (signal.aborted) return
+          const cmd = sync.s3FileCmd('push', transport.volume!, step.remote, step.local, rel, { mountPath })
+          if (k < 3) send({ kind: 'line', key: step.key, text: '$ ' + cmd.map((c) => (/\s/.test(c) ? JSON.stringify(c) : c)).join(' ') })
+          const s = tally.stream(`k${k}`)
+          codes.push(await exec(cmd, (text) => { watch(text); s.line(text) }, signal, env))
+          s.finish()
         })
       } else if (req.paths && transport.kind === 's3') {
         // the paths filter over the S3 transport: one `aws s3 cp` per file, up to sync_parallel at a time; a file already here with the size the volume has is skipped
