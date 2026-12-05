@@ -152,15 +152,19 @@ export function s3Env(lookup: (name: string) => string = settings.lookup): Recor
 export const AWS_CHECKSUM_ENV = { AWS_REQUEST_CHECKSUM_CALCULATION: 'when_required', AWS_RESPONSE_CHECKSUM_VALIDATION: 'when_required' } as const
 
 /** The whole environment an `aws` call to RunPod's S3 runs in: the app's keys over the shell's. A profile or session token left in the shell (AWS_PROFILE, AWS_DEFAULT_PROFILE, AWS_SESSION_TOKEN) would sign with the wrong credentials (SignatureDoesNotMatch on CreateMultipartUpload), so they are dropped, as panama.ts does. */
-export function s3ProcessEnv(lookup: (name: string) => string = settings.lookup, base: NodeJS.ProcessEnv = process.env, singlePart: boolean = mounts.load().s3_single_part): NodeJS.ProcessEnv {
+export function s3ProcessEnv(lookup: (name: string) => string = settings.lookup, base: NodeJS.ProcessEnv = process.env, o: { singlePart?: boolean; requests?: number } = {}): NodeJS.ProcessEnv {
   const { AWS_PROFILE: _p, AWS_DEFAULT_PROFILE: _d, AWS_SESSION_TOKEN: _t, ...rest } = base
-  return { ...rest, ...AWS_CHECKSUM_ENV, ...(singlePart ? { AWS_CONFIG_FILE: singlePartConfig() } : {}), ...s3Env(lookup) }
+  const cfg = mounts.load()
+  return { ...rest, ...AWS_CHECKSUM_ENV, AWS_CONFIG_FILE: awsConfigFile(o.singlePart ?? cfg.s3_single_part, o.requests ?? s3Requests(cfg.sync_parallel)), ...s3Env(lookup) }
 }
 
-/** The fallback (Default Configuration, "Upload each file in one request"): an AWS config file that raises the multipart threshold to 5 GB, so no file goes through CreateMultipartUpload. The CLI has no environment variable for it, so AWS_CONFIG_FILE points at this one (the shell's profiles are dropped above anyway). */
-export function singlePartConfig(): string {
-  const f = join(tmpdir(), 'runpod-manager-aws-single-part.conf')
-  writeFileSync(f, '[default]\ns3 =\n  multipart_threshold = 5GB\n  multipart_chunksize = 5GB\n')
+/** How many requests the AWS CLI keeps in flight on a push over S3: it does 10 by default; the Default Configuration's Parallel uploads (default 8) sets it to twice that, never fewer than the CLI's 10, at most 64. */
+export const s3Requests = (parallel: number | undefined): number => Math.min(64, Math.max(10, 2 * (Number.isFinite(parallel) ? Number(parallel) : 8)))
+
+/** An AWS config file for one push: the requests in flight, and, for the fallback (Default Configuration, "Upload each file in one request"), a multipart threshold of 5 GB so no file goes through CreateMultipartUpload. The CLI has no environment variable for either, so AWS_CONFIG_FILE points at this file (the shell's profiles are dropped above anyway). */
+export function awsConfigFile(singlePart: boolean, requests: number): string {
+  const f = join(tmpdir(), `runpod-manager-aws-${singlePart ? 'single' : 'multi'}-${requests}.conf`)
+  writeFileSync(f, `[default]\ns3 =\n  max_concurrent_requests = ${requests}\n${singlePart ? '  multipart_threshold = 5GB\n  multipart_chunksize = 5GB\n' : ''}`)
   return f
 }
 
