@@ -682,7 +682,7 @@ watch(proxySig, () => { clearTimeout(proxyTimer); proxyTimer = setTimeout(() => 
 onMounted(() => renders.watch())
 onBeforeUnmount(() => clearTimeout(proxyTimer))
 /** Where a run's files are fetched from: a running pod's address when there is one, else the volume over S3 (its keys set), else nowhere (only listed). */
-const baseFor = (r) => (srcStorage.value === LOCAL ? 'localfile://o' : srcStorage.value ? `s3file://storage.${srcStorage.value}` : srcVol.value ? (s3ok.value ? s3Base(srcVol.value) : '') : props.base || (s3ok.value ? s3Base(props.volumeId) : ''))
+const baseFor = (r) => (srcStorage.value === LOCAL ? 'localfile://o' : srcStorage.value ? `s3file://storage.${srcStorage.value}` : srcVol.value ? (s3ok.value ? s3Base(srcVol.value) : '') : r.saved && r.pod_id && r.pod_id !== props.pod.id && (r.volume_id || props.volumeId) ? s3Base(r.volume_id || props.volumeId) : props.base || (s3ok.value ? s3Base(props.volumeId) : ''))
 const anyBase = computed(() => !!props.base || s3ok.value)
 const idOf = (r) => (r.source === 'volume' ? r.folder.split('/').pop().slice(-8).replace(/[^\w.-]/g, '_') : r.prompt_id.slice(0, 8))
 /** Every run's files in one zip, a folder per run. */

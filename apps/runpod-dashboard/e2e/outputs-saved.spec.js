@@ -77,3 +77,13 @@ test('a live run replaces its saved copy (same prompt_id) and loses the saved ba
   await expect(fileTiles(m.locator('[data-prompt="abcdef12-3456-7890"]'))).toHaveCount(1)   // the live run's own file list, not the two saved ones
   await expect(m.locator('[data-prompt="eeee5555-0000"]').getByTestId('pod-outputs-saved')).toHaveCount(1)
 })
+
+test('a saved run of ANOTHER pod is read from the volume (its folder starts workspace/comfy-shared/output/), not from this pod: no 404', async ({ page, api }) => {
+  api.state.history.saved = [{ prompt_id: 'sib-1', workflow: 'r/s/x.json', started_at: '2026-12-05T10:00:00Z', duration_s: 5, pod_id: 'other-pod-id', pod_name: 'sibling', volume_id: 'vol1', files: [{ filename: 'clip.mp4', subfolder: 'workspace/comfy-shared/output/top/r/s', type: 'output' }] }]
+  await page.goto('/')
+  await podCard(page, 'ComfyUI-Dev').getByTestId('pod-outputs').click()
+  const m = page.getByTestId('pod-outputs-modal')
+  await expect(m.getByTestId('pod-outputs-saved')).toBeVisible()
+  await m.locator('[title="clip.mp4"][data-testid="outputs-group-row"]').click()
+  await expect(page.getByTestId('output-viewer-video')).toHaveAttribute('src', 'https://' === '' ? '' : /^s3file:\/\/vol1\/comfy-shared%2Foutput%2Ftop%2Fr%2Fs%2Fclip\.mp4$/)
+})

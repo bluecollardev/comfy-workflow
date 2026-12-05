@@ -3,12 +3,16 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## Unreleased (2026-12-05)
+## v1.10.2 (2026-12-05)
+
+- **fix(outputs): a saved run of another pod now plays from the volume (PNGs and videos).** `archival-071…mp4` and `archival-102…png` were written by a stopped sibling pod, and the viewer asked the pod you opened for it: 404 (that was the real cause of the "codec" message, and of Make Preview's ffmpeg 404). Saved runs of a different pod read through the volume (`s3file://`), and their `workspace/comfy-shared/output/` folder prefix is stripped from the key. Spec in `outputs-saved.spec.js`.
+
+## v1.10.1 (2026-12-05)
 
 - **feat(outputs): This Round scope** (ADR-082). A pod with a round opens Outputs on **This Round** (its round folder, `<top>/<round>/`, and runs of any sibling pod of that round); the "Just in the Folder I Pick" button is gone (the breadcrumbs do that); with no round folder on the volume the window falls back to All Outputs.
 - **feat(outputs): Make Preview, a playable copy of a video the viewer cannot play** (ADR-083). The viewer's failure now shows the browser's own error (code, message, file, source) and writes it to the app log; **Make Preview** re-encodes the file with ffmpeg on this PC to an H.264 `+faststart` mp4 in `<config>/video-previews/` and plays that; Download still gets the original. HEVC decoding is also switched on explicitly (`PlatformHEVCDecoderSupport`).
 - Found: `archival-071_MAIN_SBS…mp4` is plain HEVC Main (`hev1`, `moov` at the end) and plays in a bare Electron 44 on a Mac, so the cause of the message there is not yet known; the new error line will show it.
-- Tests: core `videopreview.test.ts` (3), browser `video-viewer.spec.js` (2 new). Gate: not run yet.
+- Tests: core `videopreview.test.ts` (3), browser `video-viewer.spec.js` (2 new). Gate: passed in full (core, MCP, IPC, unit, browser, real app).
 
 ## v1.10.0 (2026-12-05)
 
