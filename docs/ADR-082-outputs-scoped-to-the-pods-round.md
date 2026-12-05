@@ -36,3 +36,9 @@ The pod's runs carry the round too: a run's workflow path is `<round>/<shot>/<sh
 
 - A "failed / empty file" badge for 0-byte outputs (a failed encode leaves an empty mp4): worth it, separate.
 - Remembering the last scope per pod.
+
+## Amendment 2026-12-05 (as built)
+
+- The "Just in the Folder I Pick" button was removed: opening a folder by breadcrumb or click is the folder scope. The buttons are **This Round** (only when the pod has a round) then **All Outputs**.
+- This Round starts in `<top>/<round>/` (and `<round>/<shot>/` when the pod has a shot). If the volume has no such folder, the window falls back to All Outputs on its own, unless the person already chose a scope.
+- Saved runs match by pod id or volume id, so a round split over several pods shows the sibling pods' saved runs too; live ComfyUI history stays per pod.

@@ -5,6 +5,7 @@ completed items move here. Commit hashes are on `develop`.
 
 ## Unreleased (2026-12-05)
 
+- **feat(outputs): This Round scope** (ADR-082). A pod with a round opens Outputs on **This Round** (its round folder, `<top>/<round>/`, and runs of any sibling pod of that round); the "Just in the Folder I Pick" button is gone (the breadcrumbs do that); with no round folder on the volume the window falls back to All Outputs.
 - **feat(outputs): Make Preview, a playable copy of a video the viewer cannot play** (ADR-083). The viewer's failure now shows the browser's own error (code, message, file, source) and writes it to the app log; **Make Preview** re-encodes the file with ffmpeg on this PC to an H.264 `+faststart` mp4 in `<config>/video-previews/` and plays that; Download still gets the original. HEVC decoding is also switched on explicitly (`PlatformHEVCDecoderSupport`).
 - Found: `archival-071_MAIN_SBS…mp4` is plain HEVC Main (`hev1`, `moov` at the end) and plays in a bare Electron 44 on a Mac, so the cause of the message there is not yet known; the new error line will show it.
 - Tests: core `videopreview.test.ts` (3), browser `video-viewer.spec.js` (2 new). Gate: not run yet.

@@ -130,7 +130,7 @@ test('Local filters to this PC output folder: folders as buttons, videos and fil
   await expect(m.getByTestId('pod-outputs-storage-folder')).toHaveText([/proxy_v004/, /deliver/])
   await expect(m.locator('[data-testid="pod-outputs-run"][data-source="local"]')).toHaveCount(2)   // notes.txt at the top, and deliver/'s files below it
   await m.locator('[data-testid="pod-outputs-storage-folder"][data-name="deliver"]').click()
-  const run = m.locator('[data-testid="pod-outputs-run"][data-source="local"]')
+  const run = m.locator('[data-testid="pod-outputs-run"][data-source="local"][data-prompt$=":deliver"]')
   await expect(run).toContainText('clip.mov'); await expect(run).toContainText('clip.mp4')
   expect(api.state.localOutputs.calls).toEqual(['', '', 'deliver/'])
 })
