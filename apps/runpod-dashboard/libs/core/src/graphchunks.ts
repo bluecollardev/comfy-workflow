@@ -126,6 +126,88 @@ export function narrowApi(api: Record<string, unknown>, c: GraphChunk, sourceSta
   Object.assign(writes[0].inputs, { first_frame: x.first, last_frame: x.last, start_number: x.startNumber })
   return copy
 }
+// ----- graphs with several Reads and Writes (lockstep windows) -----
+
+type ApiNode = { class_type?: string; inputs: Record<string, unknown> }
+/** One Write of a group: its frames as SOURCE frame numbers (the read's own numbering), and the numbers it writes with. */
+export interface WriteSpec { id: string; container: string; first: number; last: number; startNumber: number; sourceStart: number }
+/** Reads and the Writes fed by them, which must be windowed together: a Write is in the group of every Read upstream of it, and Reads that share a Write are one group. */
+export interface ApiGroup { reads: string[]; writes: WriteSpec[]; /** the reads' own window (the pad is clamped by it) */ read: FrameRange; /** the frames some Write of the group writes: what the chunks cover */ own: FrameRange; sourceStart: number }
+
+const refsOf = (n: ApiNode): string[] => Object.values(n.inputs ?? {}).filter((v): v is [string | number, number] => Array.isArray(v) && v.length === 2 && (typeof v[0] === 'string' || typeof v[0] === 'number')).map((v) => String(v[0]))
+const isApi = (g: unknown): g is Record<string, ApiNode> => !!g && typeof g === 'object' && !Array.isArray(g) && !('nodes' in (g as object))
+
+/**
+ * The groups of an API graph, each windowable on its own. Throws 422 when a group cannot be windowed safely (a Read that is not a video window, Reads of one group with different windows, a
+ * Write that is not a sequence or a video, auto_range on): the caller then runs the graph whole with the RAM guard only.
+ */
+export function apiGroups(api: unknown): ApiGroup[] {
+  if (!isApi(api)) throw new CoreError(422, 'Not an API graph.')
+  const nodes = Object.entries(api).filter(([, n]) => n && typeof n === 'object') as [string, ApiNode][]
+  const isRead = (n: ApiNode) => n.class_type === 'OCIORead', isWrite = (n: ApiNode) => n.class_type === 'OCIOWrite'
+  const reads = nodes.filter(([, n]) => isRead(n)), writes = nodes.filter(([, n]) => isWrite(n))
+  if (!reads.length || !writes.length) throw new CoreError(422, `Chunking needs at least one OCIORead and one OCIOWrite; this graph has ${reads.length} and ${writes.length}.`)
+  const ancestors = (id: string): Set<string> => { const seen = new Set<string>(), stack = [id]; while (stack.length) { const k = stack.pop()!; if (seen.has(k)) continue; seen.add(k); const n = api[k] as ApiNode | undefined; if (n) stack.push(...refsOf(n)) } return seen }
+  const readIds = new Set(reads.map(([k]) => k))
+  // union-find over the Reads: the Reads upstream of one Write are one group
+  const parent = new Map<string, string>(reads.map(([k]) => [k, k]))
+  const find = (k: string): string => { let r = k; while (parent.get(r) !== r) r = parent.get(r)!; return r }
+  const upstream = new Map<string, string[]>()
+  for (const [k] of writes) { const rs = [...ancestors(k)].filter((a) => readIds.has(a)); upstream.set(k, rs); for (const x of rs.slice(1)) parent.set(find(x), find(rs[0])) }
+  const byRoot = new Map<string, { reads: Set<string>; writes: string[] }>()
+  for (const [k] of writes) {
+    const rs = upstream.get(k)!
+    if (!rs.length) throw new CoreError(422, `OCIOWrite ${k} has no OCIORead upstream: it cannot be windowed.`)
+    const g = byRoot.get(find(rs[0])) ?? { reads: new Set<string>(), writes: [] }; rs.forEach((x) => g.reads.add(x)); g.writes.push(k); byRoot.set(find(rs[0]), g)
+  }
+  const out: ApiGroup[] = []
+  for (const g of byRoot.values()) {
+    const rd = [...g.reads].map((k) => ({ k, i: (api[k] as ApiNode).inputs }))
+    for (const r of rd) { if (r.i.frame_mode !== 'video') throw new CoreError(422, `OCIORead ${r.k} frame_mode is ${JSON.stringify(r.i.frame_mode)}: only video windows are chunked.`); if (!(Number(r.i.start_frame) >= 1) || !(Number(r.i.end_frame) >= Number(r.i.start_frame))) throw new CoreError(422, `OCIORead ${r.k} has no frame window (start ${r.i.start_frame}, end ${r.i.end_frame}).`) }
+    const a = Number(rd[0].i.start_frame), b = Number(rd[0].i.end_frame)
+    for (const r of rd) if (Number(r.i.start_frame) !== a || Number(r.i.end_frame) !== b) throw new CoreError(422, `OCIORead ${rd[0].k} and ${r.k} feed the same Write but read different windows: they cannot be windowed together.`)
+    const specs: WriteSpec[] = g.writes.map((k) => {
+      const i = (api[k] as ApiNode).inputs, container = String(i.container)
+      if (container !== 'sequence' && container !== 'video') throw new CoreError(422, `OCIOWrite ${k} container is ${JSON.stringify(i.container)}: only a sequence or a video is chunked.`)
+      if (i.auto_range === true) throw new CoreError(422, `OCIOWrite ${k} auto_range is on: the write range would follow the read. Set the numbers explicitly.`)
+      const f = Number(i.first_frame), l = Number(i.last_frame), ss = Number(i.source_start) || 1
+      if (!(f >= 1) || !(l >= f)) throw new CoreError(422, `OCIOWrite ${k} has no frame range (first ${i.first_frame}, last ${i.last_frame}).`)
+      return { id: k, container, first: a + (f - ss), last: a + (l - ss), startNumber: Number(i.start_number) || 0, sourceStart: ss }
+    })
+    if (new Set(specs.map((x) => x.sourceStart)).size !== 1) throw new CoreError(422, 'The Writes of one group have different source_start numbers.')
+    out.push({ reads: rd.map((r) => r.k), writes: specs, read: { first: a, last: b }, own: { first: Math.min(...specs.map((x) => x.first)), last: Math.max(...specs.map((x) => x.last)) }, sourceStart: specs[0].sourceStart })
+  }
+  return out
+}
+
+/** The API graph with only this group's Writes (the other groups' Writes are removed; ComfyUI runs what feeds an output, so their branches do not run). */
+export function reduceApi(api: Record<string, unknown>, g: ApiGroup): Record<string, unknown> {
+  const keep = new Set(g.writes.map((w) => w.id)), copy = JSON.parse(JSON.stringify(api)) as Record<string, ApiNode>
+  for (const [k, n] of Object.entries(copy)) if (n?.class_type === 'OCIOWrite' && !keep.has(k)) delete copy[k]
+  return copy
+}
+
+/**
+ * One chunk of a group, lockstep: every Read reads the chunk's window; every Write writes the part of the chunk it is responsible for, with its own file numbers
+ * (start_number + how far into its own range the part starts). A Write with nothing in the chunk is removed. A video Write is kept only when the chunk is all of its range (a video cannot be appended
+ * to by the next chunk): it is removed from a partial chunk, and `droppedVideo` says so. Throws 422 when a removed Write feeds another node.
+ */
+export function narrowGroup(api: Record<string, unknown>, g: ApiGroup, c: GraphChunk): { api: Record<string, unknown>; droppedVideo: string[] } {
+  const copy = JSON.parse(JSON.stringify(api)) as Record<string, ApiNode>, dropped: string[] = []
+  for (const k of g.reads) { copy[k].inputs.start_frame = c.readFirst; copy[k].inputs.end_frame = c.readLast }
+  for (const w of g.writes) {
+    const a = Math.max(c.first, w.first), b = Math.min(c.last, w.last), whole = a === w.first && b === w.last
+    if (a > b || (w.container === 'video' && !whole)) {
+      if (a <= b) dropped.push(w.id)
+      if (Object.values(copy).some((n) => n && n !== copy[w.id] && refsOf(n).includes(w.id))) throw new CoreError(422, `OCIOWrite ${w.id} cannot be left out of a chunk: another node uses it.`)
+      delete copy[w.id]; continue
+    }
+    Object.assign(copy[w.id].inputs, { first_frame: w.sourceStart + (a - c.readFirst), last_frame: w.sourceStart + (b - c.readFirst), start_number: w.startNumber + (a - w.first) })
+  }
+  if (!Object.values(copy).some((n) => n?.class_type === 'OCIOWrite')) throw new CoreError(422, `chunk ${c.first}-${c.last}: no Write has frames in it`)
+  return { api: copy, droppedVideo: dropped }
+}
+
 /** `<graph>.json` -> `<graph>__chunk03.json`, next to it. */
 export const chunkPath = (path: string, n: number) => path.replace(/\.json$/i, '') + `__chunk${String(n).padStart(2, '0')}.json`
 

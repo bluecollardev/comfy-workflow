@@ -24,10 +24,10 @@ const NEEDS_COLOUR = /State the colour of these frames|Colour not set/
 export const NOT_IN_EDL_REASON = 'not in the EDL', NOT_IN_EDL_CODE = 'not-in-edl', NO_EDL_REASON = 'no EDL loaded', NO_EDL_CODE = 'no-edl'
 export const COLOUR_SKIP = 'colour not stated: set it in Auto-publish > Generate'
 export const ALL_DONE = 'Everything in this scope is already rendered'
-const DPX_FRAME = /^(.*?)([._-]?)(\d+)\.dpx$/i, SHOT = /^[A-Za-z]+-\d+/
+const DPX_FRAME = /^(.*?)([._-]?)(\d+)\.(dpx|png)$/i, SHOT = /^[A-Za-z]+-\d+/
 const SKIP_DIRS = new Set(['deliver', '.proxies', 'models'])
 
-export interface Candidate { key: string; dir: string; stem: string; shot: string; count: number; first: number; last: number; pad: number; oldest: number; newest: number; weights: boolean; /** how many runs of missing frame numbers lie between first and last */ gaps: number }
+export interface Candidate { /** png: the frames are PNG (the qc72 graphs); absent: DPX */ ext?: 'png'; key: string; dir: string; stem: string; shot: string; count: number; first: number; last: number; pad: number; oldest: number; newest: number; weights: boolean; /** how many runs of missing frame numbers lie between first and last */ gaps: number }
 export interface Deps {
   now(): number
   outputRoot(): string | null
@@ -36,7 +36,7 @@ export interface Deps {
   /** the volume's output files grouped by folder (Auto-publish's volume source), or null when it cannot be listed */
   volumeListing(): Promise<{ folder: string; files: { filename: string; modified?: string }[] }[] | null>
   /** the DPX header's transfer code of the first frame (SMPTE 268M), or null when it cannot be read cheaply */
-  transferOf(c: { dir: string; stem: string; first: number; pad: number }, source: 'local' | 'volume'): Promise<number | null>
+  transferOf(c: { dir: string; stem: string; first: number; pad: number; ext?: 'png' }, source: 'local' | 'volume'): Promise<number | null>
   start(req: Record<string, unknown>): Promise<{ job_id: string }>
   status(jobId: string): { state: string; error?: string; sequences?: { state: string; reason?: string }[] } | undefined
   cancel(jobId: string): void
@@ -48,6 +48,7 @@ const defaults = (): Deps => ({
   runningPod: async () => { try { const p = await import('./pods.js'); const d = await p.dashboard(); return (d.pods as { id: string; status: string }[]).find((x) => x.status === 'running')?.id ?? null } catch { return null } },
   volumeListing: async () => { try { const [o, m] = await Promise.all([import('./outputsources.js'), import('./mounts.js')]); const c = m.load(), id = (c.shared_volume_id || c.network_volume_id || '').trim(); if (!id) return null; return (await o.listAll(id, {})).runs.map((r) => ({ folder: r.folder ?? '', files: r.files.map((f) => ({ filename: f.filename, ...(f.modified ? { modified: f.modified } : {}) })) })) } catch { return null } },
   transferOf: async (c, source) => {
+    if (c.ext === 'png') return null   // a PNG has no DPX header: the colour is stated by the OCIO record or by a person
     try {
       const name = `${c.stem}.${String(c.first).padStart(c.pad, '0')}.dpx`; let head: Uint8Array | null = null
       if (source === 'local') { const root = publish.localOutputRoot(); if (!root) return null; const fh = await open(join(root, c.dir, name), 'r'); try { const b = Buffer.alloc(2048); const { bytesRead } = await fh.read(b, 0, 2048, 0); head = b.subarray(0, bytesRead) } finally { await fh.close() } }
@@ -91,18 +92,20 @@ async function scanLocal(root: string): Promise<Candidate[]> {
     if (/(^|\/)projects\/desktop(\/|$)/.test(rel)) return
     let ents: import('node:fs').Dirent[]; try { ents = await readdir(join(root, rel), { withFileTypes: true }) } catch { return }
     seenEntries += ents.length; if (seenEntries % 500 < ents.length) await yieldLoop()
-    const groups = new Map<string, { names: { n: number; name: string; pad: number }[]; stem: string }>(); let weights = false
+    const groups = new Map<string, { names: { n: number; name: string; pad: number }[]; stem: string; png: boolean }>(); let weights = false
     for (const d of ents) {
       if (d.isSymbolicLink()) continue
       if (d.isDirectory()) { if (!d.name.startsWith('.') && !(depth === 0 && SKIP_DIRS.has(d.name))) await walk(rel ? `${rel}/${d.name}` : d.name, depth + 1); continue }
       if (/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx|pkl)$/i.test(d.name)) { weights = true; continue }
       const m = DPX_FRAME.exec(d.name); if (!m) continue
-      const g = groups.get(m[1]) ?? groups.set(m[1], { names: [], stem: m[1] }).get(m[1])!; g.names.push({ n: Number(m[3]), name: d.name, pad: m[3].length })
+      const png = m[4].toLowerCase() === 'png', gk = `${m[1]}\u0000${png ? 'png' : 'dpx'}`
+      const g = groups.get(gk) ?? groups.set(gk, { names: [], stem: m[1], png }).get(gk)!; g.names.push({ n: Number(m[3]), name: d.name, pad: m[3].length })
     }
     for (const g of groups.values()) {
+      if (g.png && g.names.length < 2) continue   // a single PNG is a still or a poster, not a sequence
       g.names.sort((a, b) => a.n - b.n); const first = g.names[0], last = g.names[g.names.length - 1]
       const [a, b] = await Promise.all([lstat(join(root, rel, first.name)).catch(() => null), lstat(join(root, rel, last.name)).catch(() => null)]); if (!a || !b) continue
-      out.push({ key: `${rel}/${g.stem}`, dir: rel, stem: g.stem, shot: '', gaps: gapsOf(g.names.map((x) => x.n)), count: g.names.length, first: first.n, last: last.n, pad: first.pad, oldest: Math.min(a.mtimeMs, b.mtimeMs), newest: Math.max(a.mtimeMs, b.mtimeMs), weights })
+      out.push({ ...(g.png ? { ext: 'png' as const } : {}), key: `${rel}/${g.stem}`, dir: rel, stem: g.stem, shot: '', gaps: gapsOf(g.names.map((x) => x.n)), count: g.names.length, first: first.n, last: last.n, pad: first.pad, oldest: Math.min(a.mtimeMs, b.mtimeMs), newest: Math.max(a.mtimeMs, b.mtimeMs), weights })
     }
   }
   await walk('', 0)
@@ -111,19 +114,21 @@ async function scanLocal(root: string): Promise<Candidate[]> {
 async function scanVolume(): Promise<Candidate[] | null> {
   const runs = await deps.volumeListing(); if (!runs) return null
   // ONE candidate per folder + stem: a listing may split a folder's frames across several runs, and the same file may be listed twice; counting them per run made the count flip on every look
-  const groups = new Map<string, { dir: string; stem: string; frames: Map<number, { at: number; pad: number }> }>()
+  const groups = new Map<string, { dir: string; stem: string; png: boolean; frames: Map<number, { at: number; pad: number }> }>()
   for (const r of runs) {
     for (const f of r.files) {
       const m = DPX_FRAME.exec(f.filename); if (!m) continue
-      const key = `${r.folder}/${m[1]}`, g = groups.get(key) ?? groups.set(key, { dir: r.folder, stem: m[1], frames: new Map() }).get(key)!
+      const png = m[4].toLowerCase() === 'png', key = `${r.folder}/${m[1]}${png ? '\u0000png' : ''}`, g = groups.get(key) ?? groups.set(key, { dir: r.folder, stem: m[1], png, frames: new Map() }).get(key)!
       g.frames.set(Number(m[3]), { at: f.modified ? Date.parse(`${f.modified}${/Z|[+-]\d\d:?\d\d$/.test(f.modified) ? '' : 'Z'}`) : 0, pad: m[3].length })
     }
     await yieldLoop()
   }
   const out: Candidate[] = []
-  for (const [key, g] of groups) {
+  for (const [, g] of groups) {
+    if (g.png && g.frames.size < 2) continue   // a single PNG is a still or a poster, not a sequence
+    const key = `${g.dir}/${g.stem}`
     const ns = [...g.frames.keys()].sort((a, b) => a - b), ats = [...g.frames.values()].map((x) => x.at)
-    out.push({ key, dir: g.dir, stem: g.stem, shot: '', gaps: gapsOf(ns), count: ns.length, first: ns[0], last: ns[ns.length - 1], pad: g.frames.get(ns[0])!.pad, oldest: Math.min(...ats), newest: Math.max(...ats), weights: false })
+    out.push({ ...(g.png ? { ext: 'png' as const } : {}), key, dir: g.dir, stem: g.stem, shot: '', gaps: gapsOf(ns), count: ns.length, first: ns[0], last: ns[ns.length - 1], pad: g.frames.get(ns[0])!.pad, oldest: Math.min(...ats), newest: Math.max(...ats), weights: false })
   }
   return out
 }
@@ -184,7 +189,7 @@ export async function pass(g: mounts.AutoGenerateConfig, approver: string, signa
     }
     const useLocal = g.where === 'local' || !podId
     try {
-      const r = await deps.start({ sequences: [{ dir: c.dir, name: c.stem, first: c.first, last: c.last, frames: c.count, pad: c.pad }], kind: g.preset === 'tunnel' ? 'proxy' : 'review', ...(g.preset === 'tunnel' ? { preset: 'tunnel' } : {}), where: useLocal ? 'local' : 'pod', ...(podId && !useLocal ? { pod_id: podId, pull: false } : {}), approved_by: approver, skip_existing: true, ...(g.colour_in ? { colour_in: g.colour_in } : {}), trigger: 'auto-publish' })
+      const r = await deps.start({ sequences: [{ dir: c.dir, name: c.stem, first: c.first, last: c.last, frames: c.count, pad: c.pad, ...(c.ext ? { ext: c.ext } : {}) }], kind: g.preset === 'tunnel' ? 'proxy' : 'review', ...(g.preset === 'tunnel' ? { preset: 'tunnel' } : {}), where: useLocal ? 'local' : 'pod', ...(podId && !useLocal ? { pod_id: podId, pull: false } : {}), approved_by: approver, skip_existing: true, ...(g.colour_in ? { colour_in: g.colour_in } : {}), trigger: 'auto-publish' })
       active.set(c.key, { job_id: r.job_id, started: now, sig }); noteStarted(c.key, r.job_id, now); startedStems.add(c.stem); started++; count++
       st.pending = (st.pending ?? []).filter((k) => k !== c.key); await writeState({ ...st, day, count, started: startedList, ...(st.pending.length ? {} : { pending: [] }) })
     } catch (e) {
@@ -199,15 +204,15 @@ export async function pass(g: mounts.AutoGenerateConfig, approver: string, signa
   return { started }
 }
 /** Import Round > Generate Outputs: the NEW, COMPLETE DPX sequences of one shot on the volume (frames written since `sinceMs`). Model weights, sequences with gaps and sequences with no readable modified time are left out, each with its reason (never a partial sequence). Starts nothing. */
-export async function newVolumeSequences(shot: string, sinceMs: number): Promise<{ sequences: { dir: string; name: string; first: number; last: number; frames: number; pad: number }[]; skipped: { stem: string; reason: string }[] }> {
-  const cands = (await scanVolume()) ?? [], sequences: { dir: string; name: string; first: number; last: number; frames: number; pad: number }[] = [], skipped: { stem: string; reason: string }[] = []
+export async function newVolumeSequences(shot: string, sinceMs: number): Promise<{ sequences: { dir: string; name: string; first: number; last: number; frames: number; pad: number; ext?: 'png' }[]; skipped: { stem: string; reason: string }[] }> {
+  const cands = (await scanVolume()) ?? [], sequences: { dir: string; name: string; first: number; last: number; frames: number; pad: number; ext?: 'png' }[] = [], skipped: { stem: string; reason: string }[] = []
   for (const c of cands) {
     const name = SHOT.test(c.stem) ? c.stem : SHOT.test(c.dir.split('/').pop() ?? '') ? c.dir.split('/').pop()! : ''
     if (!name || (name !== shot && !c.dir.split('/').includes(shot) && !c.stem.startsWith(shot))) continue
     if (c.weights) { skipped.push({ stem: c.stem, reason: 'model weights are never rendered' }); continue }
     if (!c.oldest || c.oldest < sinceMs) { skipped.push({ stem: c.stem, reason: c.oldest ? 'not new: its frames were there before this run' : 'cannot tell when its frames were written' }); continue }
     if (c.gaps > 0) { skipped.push({ stem: c.stem, reason: `incomplete: ${c.gaps} gap${c.gaps === 1 ? '' : 's'} in the frames` }); continue }
-    sequences.push({ dir: c.dir, name: c.stem, first: c.first, last: c.last, frames: c.count, pad: c.pad })
+    sequences.push({ dir: c.dir, name: c.stem, first: c.first, last: c.last, frames: c.count, pad: c.pad, ...(c.ext ? { ext: c.ext } : {}) })
   }
   return { sequences, skipped }
 }
@@ -255,7 +260,7 @@ export async function existing(g: mounts.AutoGenerateConfig, o: { run: boolean; 
   let started = 0; const chosen = ok.slice(0, cap), queue = chosen.slice(0, res.can_start_today ?? chosen.length), deferred = chosen.slice(queue.length)
   for (const x of queue) {
     try {
-      const r = await deps.start({ sequences: [{ dir: x.c.dir, name: x.c.stem, first: x.c.first, last: x.c.last, frames: x.c.count, pad: x.c.pad }], kind: tunnel ? 'proxy' : 'review', ...(tunnel ? { preset: 'tunnel' } : {}), where: useLocal ? 'local' : 'pod', ...(podId && !useLocal ? { pod_id: podId, pull: false } : {}), approved_by: approver, skip_existing: true, ...(g.colour_in ? { colour_in: g.colour_in } : {}), trigger: 'auto-publish' })
+      const r = await deps.start({ sequences: [{ dir: x.c.dir, name: x.c.stem, first: x.c.first, last: x.c.last, frames: x.c.count, pad: x.c.pad, ...(x.c.ext ? { ext: x.c.ext } : {}) }], kind: tunnel ? 'proxy' : 'review', ...(tunnel ? { preset: 'tunnel' } : {}), where: useLocal ? 'local' : 'pod', ...(podId && !useLocal ? { pod_id: podId, pull: false } : {}), approved_by: approver, skip_existing: true, ...(g.colour_in ? { colour_in: g.colour_in } : {}), trigger: 'auto-publish' })
       active.set(x.c.key, { job_id: r.job_id, started: now }); noteStarted(x.c.key, r.job_id, now); started++
     } catch (e) { if (String((e as Error).message).includes(ALL_DONE)) { done.add(x.c.key); continue }; skipped.push({ stem: x.stem, reason: (e as Error).message.slice(0, 200) }) }
     await yieldLoop()

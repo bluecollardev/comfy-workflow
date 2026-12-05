@@ -35,7 +35,7 @@ MODEL_PATHS="$APP/extra_model_paths.local.yaml"
   echo "# Written by launch.sh at every start from the ComfyUI-Shared mapping; do not edit."
   echo "shared:"
   echo "  base_path: $COMFY_SHARED/models"
-  for d in checkpoints clip clip_vision controlnet diffusion_models embeddings loras upscale_models vae depth_anything; do
+  for d in checkpoints clip clip_vision controlnet diffusion_models embeddings loras upscale_models vae depth_anything frame_interpolation; do
     echo "  $d: $d"
   done
 } > "$MODEL_PATHS"

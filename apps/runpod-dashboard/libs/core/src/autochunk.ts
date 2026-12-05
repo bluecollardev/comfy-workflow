@@ -91,23 +91,58 @@ async function wholeGuarded(c: RunCtx, why: string): Promise<RunSummary> {
   }
 }
 
+/** What a windowed run needs from the graph: the read window (pad clamp), the frames it owns, the API for a chunk. One Read and one Write (describeGraph) or a group of Reads and Writes (apiGroups). */
+interface Plan { win: gc.GraphWindow; own: gc.FrameRange; sourceStart: number; narrow: (ch: gc.GraphChunk) => Record<string, unknown>; key: string; note?: string }
+
 export async function runGraph(c: RunCtx): Promise<RunSummary> {
-  const guard = c.guardPct ?? gc.GUARD_PCT, target = c.targetPct ?? gc.TARGET_RAM_PCT, pad = c.pad ?? gc.DEFAULT_PAD, maxChunk = c.maxChunk ?? gc.DEFAULT_CHUNK_FRAMES
-  let win: gc.GraphWindow
+  let plan: Plan
   try {
-    win = gc.describeGraph(c.ui)
+    const win = gc.describeGraph(c.ui)
     if (apiNodes(c.api, 'OCIORead').length !== 1 || apiNodes(c.api, 'OCIOWrite').length !== 1) throw new CoreError(422, 'the converted graph does not have one OCIORead and one OCIOWrite')
+    const sourceStart = Number(apiNodes(c.api, 'OCIOWrite')[0].inputs.source_start) || win.sourceStart
+    plan = { win, own: { first: win.first, last: win.last }, sourceStart, narrow: (ch) => gc.narrowApi(c.api, ch, sourceStart), key: c.path }
   } catch (e) {
-    if (c.range || c.resume?.range) throw new CoreError(422, `a frame range needs a graph with one OCIORead window and one OCIOWrite sequence: ${(e as Error).message}`)   // a range cannot be honoured by a run that is not chunked: refuse, never run the whole graph instead
-    return wholeGuarded(c, (e as Error).message)
+    // several Reads or Writes: windowed in lockstep, one group of Reads and the Writes they feed at a time
+    let groups: gc.ApiGroup[] | null = null
+    if (/exactly one OCIORead|does not have one OCIORead/.test((e as Error).message)) { try { groups = gc.apiGroups(c.api) } catch (e2) { e = e2 } }
+    if (!groups) {
+      if (c.range || c.resume?.range) throw new CoreError(422, `a frame range needs a graph with one OCIORead window and one OCIOWrite sequence (or several of each that can be windowed together): ${(e as Error).message}`)   // a range cannot be honoured by a run that is not chunked: refuse, never run the whole graph instead
+      return wholeGuarded(c, (e as Error).message)
+    }
+    if (groups.length > 1) {
+      if (c.range || c.resume) throw new CoreError(422, `this graph has ${groups.length} separate Read-to-Write branches: a frame range or a re-attach is not supported for it`)
+      c.say(`chunking: ${groups.length} separate Read-to-Write branches (${groups.map((g) => g.writes.length + ' Write' + (g.writes.length === 1 ? '' : 's')).join(', ')}): run one after the other, each in its own windows`)
+      const parts: RunSummary[] = []
+      for (const [i, g] of groups.entries()) { c.say(`chunking: branch ${i + 1} of ${groups.length}: Writes ${g.writes.map((w) => w.id).join(', ')}, frames ${g.own.first}-${g.own.last}`); parts.push(await windowed({ ...c, checkpoint: undefined, resume: undefined, api: gc.reduceApi(c.api, g) }, groupPlan(c, g, `${c.path}#branch${i + 1}`))) }
+      return { mode: parts.some((p) => p.mode === 'chunked') ? 'chunked' : 'whole', chunks: parts.reduce((a, p) => a + p.chunks, 0), attempts: parts.reduce((a, p) => a + p.attempts, 0), text: parts.map((p, i) => `branch ${i + 1}: ${p.text}`).join('; ') }
+    }
+    c.say(`chunking: ${groups[0].reads.length} Read${groups[0].reads.length === 1 ? '' : 's'} and ${groups[0].writes.length} Writes windowed together, frame by frame, in lockstep`)
+    plan = groupPlan(c, groups[0], c.path)
   }
-  const range = c.resume?.range ?? c.range ? gc.checkRange(win, (c.resume?.range ?? c.range)!) : undefined
-  const lo = range?.first ?? win.first, hi = range?.last ?? win.last, count = hi - lo + 1
+  return windowed(c, plan)
+}
+
+function groupPlan(c: RunCtx, g: gc.ApiGroup, key: string): Plan {
+  const win: gc.GraphWindow = { readId: g.reads[0], writeId: g.writes[0].id, source: '', first: g.read.first, last: g.read.last, count: g.read.last - g.read.first + 1, startNumber: 0, sourceStart: g.sourceStart, filename: '', folder: '' }
+  let said = false
+  const base = gc.reduceApi(c.api, g)
+  const narrow = (ch: gc.GraphChunk) => {
+    const n = gc.narrowGroup(base, g, ch)
+    if (n.droppedVideo.length && !said) { said = true; c.say(`chunking: the video Write${n.droppedVideo.length === 1 ? '' : 's'} (${n.droppedVideo.join(', ')}) cannot be appended to by the next chunk, so ${n.droppedVideo.length === 1 ? 'it is' : 'they are'} left out of the chunks; the sequences are written whole`) }
+    return n.api
+  }
+  return { win, own: g.own, sourceStart: g.sourceStart, narrow, key }
+}
+
+async function windowed(c: RunCtx, plan: Plan): Promise<RunSummary> {
+  const guard = c.guardPct ?? gc.GUARD_PCT, target = c.targetPct ?? gc.TARGET_RAM_PCT, pad = c.pad ?? gc.DEFAULT_PAD, maxChunk = c.maxChunk ?? gc.DEFAULT_CHUNK_FRAMES
+  const { win, own, sourceStart } = plan
+  const range = c.resume?.range ?? c.range ? gc.checkRange(own, (c.resume?.range ?? c.range)!) : undefined
+  const lo = range?.first ?? own.first, hi = range?.last ?? own.last, count = hi - lo + 1
   const numberOf = (f: number) => win.startNumber + (f - win.first)   // absolute: the file number of frame f is the same whichever run writes it
-  const sourceStart = Number(apiNodes(c.api, 'OCIOWrite')[0].inputs.source_start) || win.sourceStart
   const first = await c.ram()
   const ramBytes = first?.limit ?? 0
-  let rec = await memoryOf(c.path)
+  let rec = await memoryOf(plan.key)
   const sample = { idle: first?.used ?? 0, peak: 0 }
   const track = async (): Promise<number | null> => { const r = await c.ram(); if (r) sample.peak = Math.max(sample.peak, r.used); return r ? r.pct : null }
   // what a process that adopts this run after a restart needs (ADR-056, "Re-attach after a restart"): the plan and each chunk's state, handed to c.checkpoint after every change
@@ -119,7 +154,7 @@ export async function runGraph(c: RunCtx): Promise<RunSummary> {
     void emit()
   }
   const run = (chunks: gc.GraphChunk[], resume?: gc.ResumeState) => gc.runChunks({
-    build: async (ch) => gc.narrowApi(c.api, ch, sourceStart), submit: c.submit, outcome: c.outcome, ram: track,
+    build: async (ch) => plan.narrow(ch), submit: c.submit, outcome: c.outcome, ram: track,
     interrupt: c.interrupt, free: c.free, sleep: c.sleep, onEvent, adopt: c.adopt,
   }, chunks, { guardPct: guard, pad, pollMs: c.pollMs ?? 10_000, win, resume })
   const done: gc.GraphChunk[] = []; let attempts = 0
@@ -172,7 +207,7 @@ export async function runGraph(c: RunCtx): Promise<RunSummary> {
     const whole = perFrame * (hi - from + 1)
     if (whole <= ramBytes * target / 100) { size = hi - from + 1; c.say(`chunking: ${hi - from + 1} frames need about ${(whole / GIB).toFixed(1)} GiB, under ${target}% of ${(ramBytes / GIB).toFixed(1)} GiB: running them whole`) }
     else { size = gc.chunkFor(ramBytes, perFrame, 0, pad, target, maxChunk); c.say(`chunking: ${hi - from + 1} frames need about ${(whole / GIB).toFixed(1)} GiB, over ${target}% of ${(ramBytes / GIB).toFixed(1)} GiB: chunks of ${size} frames`) }
-    rec.chunk = size; await remember(c.path, rec)
+    rec.chunk = size; await remember(plan.key, rec)
   }
   if (from <= hi) {
     // the remainder: the first window keeps reading the probe's last frames as context only when there is a probe before it
@@ -182,7 +217,7 @@ export async function runGraph(c: RunCtx): Promise<RunSummary> {
     await step(chunks)
   }
   // a guard split means the estimate was too low: remember a bigger one so the next run starts smaller
-  if (rec && ramBytes && attempts > Math.ceil(count / size) + (done.length ? 0 : 1) && done.length > 0) { rec.per_frame_gib = Math.round(rec.per_frame_gib * 1.5 * 1000) / 1000; await remember(c.path, rec) }
+  if (rec && ramBytes && attempts > Math.ceil(count / size) + (done.length ? 0 : 1) && done.length > 0) { rec.per_frame_gib = Math.round(rec.per_frame_gib * 1.5 * 1000) / 1000; await remember(plan.key, rec) }
   // 3. the merge check
   return finish()
 }
