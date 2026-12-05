@@ -129,6 +129,11 @@ export class Registry {
         if (e.rate_bps !== undefined) v.rate_bps = e.rate_bps
         if (e.eta_s !== undefined) v.eta_s = e.eta_s
         const s = v.steps.find((x) => x.key === e.key); if (s && e.bytes_done !== undefined) s.bytes_done = Math.max(s.bytes_done, e.bytes_done)
+        if (s && e.step_total_bytes !== undefined && e.step_total_bytes > s.bytes_total) {   // the counted total was short (files appear while a push runs): follow aws's own estimate, the files in proportion
+          const before = v.bytes_total, grown = e.step_total_bytes - s.bytes_total
+          s.bytes_total = e.step_total_bytes; v.bytes_total += grown
+          if (before > 0 && v.files_total > 0) v.files_total = Math.max(v.files_total, Math.round(v.files_total * v.bytes_total / before))
+        }
         const last = [...run.perStream.values()].pop(); if (last && e.file_percent !== undefined) { last.percent = e.file_percent; last.bytes_done = last.bytes_total ? Math.round(last.bytes_total * e.file_percent / 100) : last.bytes_done }
         break
       }
@@ -149,6 +154,7 @@ export class Registry {
   private done(run: Run, f: Flight): void {
     const v = run.view
     v.files_done++; const s = v.steps.find((x) => x.key === run.stepNow); if (s) s.files_done++
+    if (v.files_total > 0 && v.files_done > v.files_total) v.files_total = v.files_done   // more files than were counted: the total is a floor
     v.recent_files.push(f.path); if (v.recent_files.length > MAX_RECENT) v.recent_files.shift()
   }
 
