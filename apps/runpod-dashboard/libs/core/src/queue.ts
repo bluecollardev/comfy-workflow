@@ -754,7 +754,7 @@ export function cancelImport(id: string): ImportRec {
   return imp
 }
 /** Purge finished imports and their tasks from the queue (the history keeps what they did). Only on a yes: `confirmed` must be true, so a caller has asked the user first.
- *  `import_id` purges that one import; `older_than_days` only those finished that long ago; `only` 'failed' the imports with a failed task, 'done' the ones with none (left out: both). An import with a task still waiting, running or held is never purged. */
+ *  `import_id` purges that one import; `older_than_days` only those finished that long ago; `only` 'failed' the imports with a failed task, 'done' the ones with none (left out: both). An import with a task still waiting, running or held is never purged (with `only: 'failed'` its failed tasks go, the import stays). */
 export function purge(o: { confirmed?: boolean; import_id?: string; older_than_days?: number; only?: 'done' | 'failed' } = {}): { removed_imports: number; removed_tasks: number } {
   if (o.confirmed !== true) throw new CoreError(400, 'Purging the queue needs the user\'s yes: ask them, then call again with confirmed: true.')
   const q = state(), cutoff = o.older_than_days != null ? Date.now() - o.older_than_days * 86_400_000 : null
@@ -772,8 +772,14 @@ export function purge(o: { confirmed?: boolean; import_id?: string; older_than_d
   const gone = new Set(q.imports.filter(done).map((i) => i.id))
   const before = q.tasks.length
   q.imports = q.imports.filter((i) => !gone.has(i.id)); q.tasks = q.tasks.filter((t) => !gone.has(t.import_id))
-  if (gone.size) save()
-  return { removed_imports: gone.size, removed_tasks: before - q.tasks.length }
+  // Purge Failed also clears the failed tasks of an import that is still going (it has a task waiting, running or held): the import stays, those tasks go, so a round can be queued again
+  let failedTasks = 0
+  if (o.only === 'failed' && cutoff == null) {
+    const keep = q.tasks.filter((t) => !(t.state === 'failed' && (!o.import_id || t.import_id === o.import_id)))
+    failedTasks = q.tasks.length - keep.length; q.tasks = keep
+  }
+  if (gone.size || failedTasks) save()
+  return { removed_imports: gone.size, removed_tasks: before - q.tasks.length, ...(failedTasks ? { removed_failed_tasks: failedTasks } : {}) } as { removed_imports: number; removed_tasks: number }
 }
 /** Change an import's limits (raise the cap so held tasks can go on: Retry them after). null removes a limit. */
 export function setImportLimits(id: string, o: { max_pods?: number | null; cost_cap_usd?: number | null }): ImportRec {

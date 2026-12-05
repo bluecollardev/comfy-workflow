@@ -271,6 +271,19 @@ describe("the account's GPU limit (ADR-084)", () => {
   })
 })
 
+describe('Purge Failed in an import that is still going', () => {
+  it('removes its failed tasks and leaves the import and its live tasks, so the round can go on', async () => {
+    const w = world([{ id: 'p1', name: 'h100-1', state: 'running' }])
+    await queue.importRound(ROUND, { approved_by: 'Lucas', shots: ['cgi-042', 'cgi-043'], max_pods: 1 })
+    await queue.tick(); w.pull.state = 'done'; await queue.tick(); await queue.tick(); await queue.tick()
+    const r = w.runs.get('rj1')!; r.state = 'failed'; r.err = 'CUDA out of memory (node 4, KSampler)'; await queue.tick(); await queue.tick()
+    expect(tasks().filter((x) => x.state === 'failed')).toHaveLength(1); expect(tasks().some((x) => x.state === 'running')).toBe(true)
+    const out = queue.purge({ confirmed: true, only: 'failed' }) as { removed_imports: number; removed_failed_tasks?: number }
+    expect(out.removed_imports).toBe(0); expect(out.removed_failed_tasks).toBe(1)
+    expect(tasks().some((x) => x.state === 'failed')).toBe(false); expect(tasks().some((x) => x.state === 'running')).toBe(true); expect(queue.list().imports).toHaveLength(1)
+  })
+})
+
 describe('a file that is not a graph', () => {
   it('does not fail a task: only "is not a UI graph" failures beside a graph that ran leave it done', async () => {
     const w = world([{ id: 'p1', name: 'h100-1', state: 'running' }])

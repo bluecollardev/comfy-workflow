@@ -1799,7 +1799,7 @@
     },
     "purge": "Purge Finished",
     "purgeFailed": "Purge Failed",
-    "confirmPurgeFailed": "Remove {n} failed import(s) (one or more of their tasks failed) and their tasks from the Queue? Running and waiting ones stay. The History keeps what they did. This cannot be undone.",
+    "confirmPurgeFailed": "Remove {n} failed import(s) (one or more of their tasks failed) and their tasks from the Queue, and {m} failed task(s) of imports that are still going (the import stays; the round can be queued again)? Running and waiting ones stay. The History keeps what they did. This cannot be undone.",
     "confirmPurge": "Remove {n} finished import(s) and their tasks from the Queue? Running and waiting ones stay. The History keeps what they did. This cannot be undone.",
     "starting": "Queueing {rounds}: reading the round, planning the pull and the runs. It appears below in a moment.",
     "startFailed": "The import could not be queued: {why}",
