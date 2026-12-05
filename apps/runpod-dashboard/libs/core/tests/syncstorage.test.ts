@@ -63,4 +63,21 @@ describe('a push from this PC to a storage', () => {
     await setup()
     await expect(syncrun.run({ pod_id: 'storage:wasabi', direction: 'pull' }, () => {}, new AbortController().signal, undefined, exec([], []))).rejects.toThrow(/push of the mapped folders/)
   })
+
+  it('when the whole-tree listing fails, lists only the folders this PC has, one level at a time, and still skips what is there', async () => {
+    await setup()
+    const seen: string[][] = []
+    const ex: syncrun.Exec = async (cmd, onLine, _s, _e) => {
+      seen.push(cmd)
+      if (cmd[2] === 'ls' && cmd.includes('--recursive')) return 255
+      if (cmd[2] === 'ls') { const u = cmd[3]; if (u.endsWith('/shots/')) { onLine('2026-12-05 08:53:04          8 b.dpx'); onLine('                           PRE sub/') } else onLine('2026-12-05 08:53:04          4 a.dpx'); return 0 }
+      if (cmd[2] === 'cp') { onLine(`upload: ${cmd[cmd.length - 2]} to ${cmd[cmd.length - 1]}`); return 0 }
+      return 0
+    }
+    const ev: syncrun.SyncEvent[] = []
+    const r = await syncrun.run({ pod_id: 'storage:wasabi', direction: 'push', only: ['project'] }, (e) => ev.push(e), new AbortController().signal, undefined, ex)
+    expect(r).toMatchObject({ failed: 0 })
+    expect(seen.filter((c) => c[2] === 'ls' && !c.includes('--recursive')).map((c) => c[3]).sort()).toEqual(['s3://bkt/Brynley/project/', 's3://bkt/Brynley/project/shots/'])
+    expect(seen.filter((c) => c[2] === 'cp').map((c) => c[c.length - 1]).sort()).toEqual(['s3://bkt/Brynley/project/shots/c.dpx', 's3://bkt/Brynley/project/shots/d.dpx'])
+  })
 })
