@@ -136,6 +136,7 @@
           </div>
           <span v-tip="$t('volumes.bhExplore')" class="tipwrap flex-shrink-0"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="!local.path" :aria-label="$t('volumes.bhExplore')" :title="$t('volumes.bhExplore')" data-testid="volume-local-explore" @click="exploreLocal = true"><i class="fa-solid fa-folder-open"></i></BButton></span>
         </div>
+        <LocalFolders v-show="!collapsed.local" @changed="loadLocal" />
         <LocalSyncRules v-show="!collapsed.local" :volumes="store.volumes" :auto="volAuto" :forms="volForms" :rules="rules" :storages="storages" :storage-reason="storageSyncReason" @pull="syncBucket" @changed="refreshRules" />
       </div>
       <div v-if="r.kind === 'bh'" class="list-group-item" :class="{ 'vol-over': overId === 'bh' && dragId !== 'bh', 'opacity-50': dragId === 'bh' }" data-testid="volume-bh" @dragover="dragOver($event, 'bh')" @drop.prevent="dropRow('bh')">   <!-- the BH exchange bucket: not a RunPod volume, read-only -->
@@ -192,6 +193,7 @@ import StorageAddForm from './StorageAddForm.vue'
 import BhPublishing from './BhPublishing.vue'
 import VolumeSyncRules from './VolumeSyncRules.vue'
 import LocalSyncRules from './LocalSyncRules.vue'
+import LocalFolders from './LocalFolders.vue'
 import { autosyncAPI } from '../api/autosync'
 import { provideWindowSave } from '../utils/windowsave'
 import { blankForm, fillForm, saveForm } from '../utils/volumeautosync'

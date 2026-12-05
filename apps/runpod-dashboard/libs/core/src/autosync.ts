@@ -126,7 +126,7 @@ const realDeps = (): Deps => ({
   tail: (vol) => journal.tail(vol),
   files: remoteFiles,
   localRoot: (id) => mounts.folderRows(cfgOf(id)).find((r) => r.key === 'comfy-shared')?.local || null,
-  mappedFolders: (id) => mounts.folderRows(cfgOf(id)).filter((r) => r.local && r.exists && r.key !== 'comfy-shared' && r.key !== 'workflows').map((r) => ({ key: r.key, local: r.local })),
+  mappedFolders: (id) => mounts.folderRows(cfgOf(id)).filter((r) => r.local && r.exists && r.key !== 'comfy-shared' && r.key !== 'workflows' && cfgOf(id).sync_folders?.[r.key] !== false).map((r) => ({ key: r.key, local: r.local })),   // the Local PC card's switch: off = not pushed
   stat: async (abs) => { try { const s = await fsStat(abs); return s.isFile() ? { size: s.size, mtimeMs: s.mtimeMs } : null } catch { return null } },
   run: (req, send, signal) => syncrun.run(req, send, signal),
   reconcile: (vol, extra) => changes.reconcile(vol, { extra }),
@@ -570,6 +570,8 @@ async function syncWatchers(): Promise<void> {
 
 // ----- the other mapped folders (ADR-074) -----
 
+/** The pod whose folder push is running for each volume: pods on one volume share its files, so a second pod's push waits instead of sending the same folders again. */
+const folderPushing = new Map<string, string>()
 const folderPushers = new Map<string, { watches: { close(): void }[]; collector: Collector; key: string }>()
 
 /** A push of the mapped folders (`only: [keys]`): the existing folder push, additive and never deleting, `existing: 'size'` so what the volume already has is skipped. The named yes is the one Auto sync was switched on with. */
@@ -577,6 +579,9 @@ export async function pushFolders(podId: string): Promise<number> {
   const st = store.get(podId), rt = rtOf(podId), keys = deps.mappedFolders(podId).map((f) => f.key)
   if (!keys.length || store.loadState().paused || !st.push || !st.folders) return 0
   if (rt.busy || rt.item.state === 'needs_approval') return -1
+  const vol = store.podVolumeOf(podId), other = vol ? folderPushing.get(vol) : undefined
+  if (vol && other && other !== podId) return -1   // another pod is already sending this volume's folders: try again after the quiet minute (what it sent is skipped then)
+  if (vol) folderPushing.set(vol, podId)
   const it = rt.item, ac = new AbortController()
   rt.busy = true; rt.abort = ac
   Object.assign(it, { state: 'syncing', direction: 'push', files_total: 0, files_done: 0, bytes_total: 0, bytes_done: 0, rate_bps: 0, current: keys.join(', '), pending_bytes: 0, started_at: iso(deps.now()), finished_at: '', summary: '', error: '', streams: 1 })
@@ -584,11 +589,12 @@ export async function pushFolders(podId: string): Promise<number> {
     try {
       const r = await deps.run({ pod_id: podId, direction: 'push', only: keys, plates: keys.includes('plates'), approved_by: st.approved_by || 'Auto sync (folders)', existing: 'size', trigger: 'auto-sync:folders' }, (e) => {
         if (e.kind === 'file' && e.path) { it.files_done++; it.current = e.path.split('/').pop() || e.path }
+        else if (e.kind === 'line' && e.streams) it.streams = e.streams
         else if (e.kind === 'progress') { if (e.run_bytes_done !== undefined) it.bytes_done = Math.max(it.bytes_done, e.run_bytes_done); if (e.rate_bps !== undefined) it.rate_bps = e.rate_bps }
       }, ac.signal)
       if (r.failed) throw new Error(`${plural(r.failed, 'folder')} failed to push`)
       it.state = 'done'; it.finished_at = iso(deps.now()); rt.lastPushAt = it.finished_at; it.summary = `Pushed ${keys.join(', ')} (what the volume lacked)`
-    } catch (e) { fail(rt, `Folder push failed: ${(e as Error).message}`) } finally { rt.abort = undefined; rt.busy = false }
+    } catch (e) { fail(rt, `Folder push failed: ${(e as Error).message}`) } finally { rt.abort = undefined; rt.busy = false; if (vol && folderPushing.get(vol) === podId) folderPushing.delete(vol) }
   })()
   return 1
 }

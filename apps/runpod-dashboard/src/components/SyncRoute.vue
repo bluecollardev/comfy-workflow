@@ -5,6 +5,7 @@
       <label class="form-label small fw-semibold mb-1" for="sync-from">{{ $t('syncTargets.from') }}</label>
       <select id="sync-from" class="form-select form-select-sm" :value="fromKey" :disabled="locked" data-testid="sync-from" @change="pickFrom($event.target.value)">
         <option v-if="volumeId" value="pod" :disabled="!pods.length" data-testid="sync-from-option" data-kind="pod">{{ $t('syncTargets.fromPod') }}</option>
+        <option v-if="volumeId" value="direct" data-testid="sync-from-option" data-kind="direct">{{ $t('syncTargets.fromDirect') }}</option>
         <option v-if="volumeId" :value="`volume:${volumeId}`" data-testid="sync-from-option" data-kind="volume" :data-id="volumeId">{{ $t('syncTargets.fromVolumeS3') }}</option>
         <optgroup v-if="otherVolumes.length" :label="$t('syncTargets.volumes')">
           <option v-for="v in otherVolumes" :key="v.id" :value="`volume:${v.id}`" data-testid="sync-from-option" data-kind="volume" :data-id="v.id">{{ volumeText(v) }}</option>
@@ -14,7 +15,7 @@
         </optgroup>
       </select>
       <div v-if="volumeId && !pods.length" class="form-text" data-testid="sync-from-pod-reason">{{ $t('syncTargets.noPodRunning') }}. {{ $t('syncTargets.pushNeedsPod') }}</div>
-      <div v-if="from.type === 'pod' && pods.length" class="d-flex align-items-center gap-2 mt-2">
+      <div v-if="from.type === 'pod' && !direct(from) && pods.length" class="d-flex align-items-center gap-2 mt-2">
         <label class="small mb-0" for="sync-from-pod">{{ $t('syncTargets.podPick') }}</label>
         <select id="sync-from-pod" class="form-select form-select-sm" style="max-width: 18rem" :value="from.id" :disabled="locked" data-testid="sync-from-pod" @change="emit('update:from', { type: 'pod', id: $event.target.value })">
           <option v-for="p in pods" :key="p.id" :value="p.id" data-testid="sync-from-pod-option">{{ p.name }}</option>
@@ -64,7 +65,9 @@ const emit = defineEmits(['update:from', 'update:to', 'loaded'])
 const storages = ref([]), loadError = ref('')
 const BH = 'panama-s3'   // the BH exchange bucket: a source only (docs/ADR-067 amendment)
 const otherVolumes = computed(() => props.volumes.filter((v) => v.id !== props.volumeId))
-const fromKey = computed(() => (props.from.type === 'pod' ? 'pod' : `${props.from.type}:${props.from.id}`))
+const DIRECT = 'volume:'   // a pod id of this form is "this PC and this volume over S3, no pod" (core: syncrun.VOLUME_ONLY)
+const direct = (f) => f.type === 'pod' && String(f.id || '').startsWith(DIRECT)
+const fromKey = computed(() => (direct(props.from) ? 'direct' : props.from.type === 'pod' ? 'pod' : `${props.from.type}:${props.from.id}`))
 // the built pairs (phase 1): a pod to a storage, a pod, a volume or a storage to this PC
 const toStorages = computed(() => storages.value.filter((s) => s.kind !== 'publish' && s.kind !== 'panama'))   // the publish destination and the Panama exchange are never a target
 // From: the ready storages (the default first) and the BH exchange bucket last, when it is on
@@ -72,12 +75,13 @@ const fromStorages = computed(() => [...storages.value.filter((s) => s.kind !== 
 const volumeText = (v) => t('syncTargets.volumeFacts', { name: v.name || v.id, size: v.size_gb ?? '?', dc: v.datacenter || '?' })
 function reason(kind, id) {
   const f = props.from
-  if (kind === 'storage') return f.type === 'storage' && f.id === id ? t('syncTargets.sameSource') : f.type === 'pod' || props.carryPods.length ? '' : t('syncTargets.needsPod')   // bucket to bucket needs a running pod to carry it
-  return (f.type === 'volume' && f.id === id) || (f.type === 'pod' && id === props.volumeId) ? t('syncTargets.sameSource') : t('syncTargets.notBuilt')
+  if (kind === 'storage' && direct(f)) return t('syncTargets.notBuilt')   // this PC to a storage is not what this route does
+  if (kind === 'storage') return f.type === 'storage' && f.id === id ? t('syncTargets.sameSource') : (f.type === 'pod' && !direct(f)) || props.carryPods.length ? '' : t('syncTargets.needsPod')   // bucket to bucket needs a running pod to carry it
+  return (f.type === 'volume' && f.id === id) || (f.type === 'pod' && !direct(f) && id === props.volumeId) ? t('syncTargets.sameSource') : t('syncTargets.notBuilt')
 }
-const keep = (to, from) => ({ pc: to.pc, storages: to.storages.filter((id) => !(from.type === 'storage' && from.id === id) && (from.type === 'pod' || props.carryPods.length)), volumes: [] })
+const keep = (to, from) => ({ pc: to.pc, storages: direct(from) ? [] : to.storages.filter((id) => !(from.type === 'storage' && from.id === id) && ((from.type === 'pod' && !direct(from)) || props.carryPods.length)), volumes: [] })
 function pickFrom(v) {
-  const from = v === 'pod' ? { type: 'pod', id: props.pods[0]?.id || '' } : { type: v.slice(0, v.indexOf(':')), id: v.slice(v.indexOf(':') + 1) }
+  const from = v === 'direct' ? { type: 'pod', id: `${DIRECT}${props.volumeId}` } : v === 'pod' ? { type: 'pod', id: props.pods[0]?.id || '' } : { type: v.slice(0, v.indexOf(':')), id: v.slice(v.indexOf(':') + 1) }
   emit('update:from', from); emit('update:to', keep(props.to, from))
 }
 const setPc = (on) => emit('update:to', { ...props.to, pc: on })

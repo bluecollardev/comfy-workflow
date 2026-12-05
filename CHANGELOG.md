@@ -3,6 +3,15 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.15 (2026-12-05)
+
+- **feat(sync): push from this PC with no pod.** The Sync window's From has "Local PC and this volume over S3 (no pod)": every mapped folder goes to the volume over RunPod's S3 API (a sync can name `volume:<id>` instead of a pod; S3 keys and an S3 datacenter needed). Storages are not targets of this route.
+- **feat(volumes): the ComfyUI-Shared card is Local PC**, with ComfyUI-Shared and its folders (input, models, node-packs, output, workflows), the project, plates and custom folders under it, each with a switch. New `sync_folders` setting (Sync and Auto Sync; a folder not listed keeps its default; plates still need the named yes).
+- **feat(autosync): the banner groups.** More than two syncing, waiting or done rows collapse into one summary bar (Show Details, per-row Hide, Hide All); errors and approvals stay on their own rows; the expanded band scrolls instead of covering the app.
+- **fix(sync): Parallel uploads really parallelizes a folder push.** Over SSH a folder was one rsync stream per top-level folder, so a folder with its files in one directory (an EXR sequence) was one upload at a time. With fewer top-level folders than the setting, the dry run's file list is split into that many `--files-from` chunks (same excludes and skips). The Auto Sync banner shows the real stream count (it said 1).
+- **fix(autosync): pods on one volume do not push the same folders at once.** A second pod's folder push waits until the first finishes, then skips what was sent.
+- Gate: the full `./start.sh test` on the final tree.
+
 ## v1.9.14 (2026-12-05)
 
 - **feat(volumes): the file explorer shows Size, Date Created and Date Modified for every row, folders included** (headed columns, nothing behind a menu). S3 gives a folder none of them, so the files in it are listed (three folders at a time, at most 60 rows, two levels down) and added up: Size is their total (`≥` when some folders inside were not opened), Date Modified the newest file, Date Created the oldest. S3 keeps no creation time, so for a file Date Created is when it was written; the column's tooltip says so.

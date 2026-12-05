@@ -36,7 +36,7 @@ test('From offers this pod, the volumes and the storages with the default storag
   const from = d.getByTestId('sync-from')
   await expect(from).toHaveValue('pod')
   const opts = await from.locator('option').allInnerTexts()
-  expect(opts[0]).toBe('A pod on this volume'); expect(opts[1]).toBe('This volume over S3 (no pod)')
+  expect(opts[0]).toBe('A pod on this volume'); expect(opts[1]).toBe('Local PC and this volume over S3 (no pod)'); expect(opts[2]).toBe('This volume over S3 (no pod)')
   expect(opts).toContain('scratch · 50 GB · CA-MTL-1'); expect(opts).not.toContain('comfy-workspace · 120 GB · EU-RO-1')   // this volume is the S3 option
   const st = opts.filter((o) => /Bucket|Wasabi/.test(o)); expect(st).toEqual(['My Bucket (Default)', 'Wasabi', 'Other Bucket'])
   expect(opts.join('|')).not.toMatch(/Backblaze/)   // not ready: not offered
@@ -305,4 +305,12 @@ test('the Sync button on a volume row is icon-only: no label, an aria-label and 
   await page.keyboard.press('Escape')
   const btn = page.locator('[data-testid="volume-sync-btn"]').first()
   await expect(btn).toBeVisible(); await expect(btn).toHaveText(''); await expect(btn).toHaveAttribute('aria-label', 'Sync'); await expect(btn).toHaveAttribute('title', /.+/)
+})
+
+test('Local PC and this volume over S3 (no pod): the push window opens with no pod running, and storages are not offered as targets', async ({ page, api }) => {
+  const d = await openSync(page, api)
+  await d.getByTestId('sync-from').selectOption('direct')
+  await expect(d.getByTestId('sync-from')).toHaveValue('direct')
+  await expect(d.getByTestId('sync-from-pod')).toHaveCount(0)   // no pod to pick
+  await expect(d.locator('[data-testid="sync-to-item"][data-kind="storage"][data-id="mine"]').getByTestId('sync-to-check')).toBeDisabled()
 })

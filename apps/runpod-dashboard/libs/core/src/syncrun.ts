@@ -101,10 +101,13 @@ export const TEST_DIR = '80_TEST-BUCKET'
 
 /** The effective configuration for a pod: its own, else the default. */
 const configFor = (podId: string) => podconfigs.get(podId) ?? mounts.load()
+/** A sync can name a VOLUME instead of a pod: `volume:<id>` (no pod, over RunPod's S3 API, the Default Configuration's folders). It is what "This PC and this volume, no pod" sends. */
+export const VOLUME_ONLY = 'volume:'
+export const volumeOnlyId = (podId: string): string => (String(podId ?? '').startsWith(VOLUME_ONLY) ? String(podId).slice(VOLUME_ONLY.length).trim() : '')
 
 /** The volume this pod's sync reaches, for the journal: its own configuration's, else the Default Configuration's network or Shared volume. */
 /** The pod's volume: its own saved configuration, else the volume last seen while it ran (a STOPPED pod has none in the RunPod API), else the Default Configuration's. */
-export const volumeIdFor = (podId: string): string => { const own = podconfigs.get(podId)?.network_volume_id, d = mounts.load(); return (own || podvolume.recall(podId) || d.network_volume_id || d.shared_volume_id || '').trim() }
+export const volumeIdFor = (podId: string): string => { const only = volumeOnlyId(podId); if (only) return only; const own = podconfigs.get(podId)?.network_volume_id, d = mounts.load(); return (own || podvolume.recall(podId) || d.network_volume_id || d.shared_volume_id || '').trim() }
 
 export const DEFAULT_PARALLEL = 8, MAX_PARALLEL = 32
 /** How many files are copied at once for a `paths` sync (and the auto pull): the pod's own configuration's sync_parallel, else the Default Configuration's, else 8; clamped 1..32. */
@@ -158,7 +161,13 @@ export function planFor(request: SyncRequest, warn: (msg: string) => void = () =
   }
   if (req.direction === 'pull') return sync.pullPlan(cfg, sync.listShots(cfg.folders.project || ''), only)
   if (req.plates && !req.approved_by?.trim()) throw bad('Plates leaving this PC need a named yes: give approved_by (shared/governance/policy/agent-permissions.md)')
-  const steps = sync.plan(cfg, only, !!req.plates, warn)
+  let steps = sync.plan(cfg, only, !!req.plates, warn)
+  if (!only.size) {   // no folders named in the request: the Local PC card's switches decide (sync_folders; a folder not listed keeps its default)
+    const sf = cfg.sync_folders ?? {}, on = (k: string) => sf[k] !== false
+    steps = steps.filter((s) => on(s.key === 'workflows' ? 'comfy-shared' : s.key))
+    const extra = mounts.folderRows(cfg).filter((r) => r.custom && sf[r.key] === true).map((r) => r.key)
+    if (extra.length) steps = [...steps, ...sync.plan(cfg, new Set(extra), false, warn).filter((s) => extra.includes(s.key))]
+  }
   // the graphs step puts the repo's workflows into ComfyUI-Shared/workflows: unchecked, it goes too
   return req.shared && !req.shared.includes('workflows') ? steps.filter((s) => s.key !== 'workflows') : steps
 }
@@ -290,13 +299,15 @@ export interface Transport { kind: 'ssh' | 's3' | 'none'; reason: string; volume
 export async function transportFor(podId: string, client?: rp.RunPodClient): Promise<Transport> {
   const cfg = configFor(podId)
   if (mounts.dryRun(mounts.load())) return { kind: 'ssh', reason: `no-spend mode: the copy is simulated, up to ${cfg.sync_parallel} streams` }
-  const raw = await rp.getPod(podId, client)
-  if (!raw) return { kind: 'none', reason: `No pod ${podId}` }
-  if ((raw.runtime?.uptimeInSeconds ?? 0) > 0) {
+  const only = volumeOnlyId(podId)
+  if (String(podId ?? '').startsWith(VOLUME_ONLY) && !only) return { kind: 'none', reason: 'Which volume? (volume:<id>)' }
+  const raw = only ? null : await rp.getPod(podId, client)
+  if (!only && !raw) return { kind: 'none', reason: `No pod ${podId}` }
+  if (raw && (raw.runtime?.uptimeInSeconds ?? 0) > 0) {
     try { const { host, port } = sync.sshTarget(raw); return { kind: 'ssh', reason: `over SSH into the running pod (${host}:${port}), up to ${cfg.sync_parallel} rsync streams at a time`, host, port } }
     catch (e) { return { kind: 'none', reason: (e as Error).message } }
   }
-  const vid = raw.networkVolumeId || cfg.network_volume_id
+  const vid = only || raw?.networkVolumeId || cfg.network_volume_id
   if (!vid) return { kind: 'none', reason: 'The pod is off and has no network volume: start it, or give it a volume' }
   const v = await volumeInfo(vid, client)
   if (!v) return { kind: 'none', reason: `The pod is off and its volume ${vid} is not on this account` }
@@ -317,6 +328,18 @@ export function streamsOf(local: string, remote: string, exclude: string[] = [])
     return [root, ...dirs.map((name) => ({ name, local: join(local, name) + '/', remote: remote + name + '/', shallow: false }))]
   } catch { return [{ ...root, shallow: false }] }
 }
+/** The files an rsync dry run (`-nv`) says it would send: its name lines, relative to the source; the header, the totals, folders, progress and warnings are not files. */
+export function parseFileList(lines: string[]): string[] {
+  const out: string[] = []
+  for (const raw of lines) {
+    const l = raw.replace(/\r/g, '')
+    if (!l || /^\s/.test(l) || l.endsWith('/') || /^(sending |sent |total size|building file list|Transfer starting|Number of|Total |rsync:|rsync error|skipping |created directory|\$ )/.test(l) || /bytes\/sec|speedup is/.test(l)) continue
+    out.push(l)
+  }
+  return out
+}
+/** A folder push over SSH has one stream per top-level folder; with fewer of those than the Parallel uploads setting, the files the dry run lists are split into that many chunks instead (the same excludes and skips, since the list IS the dry run's). */
+export const MIN_SPLIT_FILES = 2
 /** Up to n at a time, in order. */
 async function pool<T>(items: T[], n: number, fn: (item: T) => Promise<void>): Promise<void> {
   let i = 0
@@ -636,7 +659,28 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
           s.finish()
         })
       } else {
-        const streams = req.direction === 'push' && transport.kind === 'ssh' && !req.paths ? streamsOf(step.local, step.remote, exclude) : [{ name: '.', local: step.local, remote: step.remote, shallow: false } as Stream]
+        const folderSsh = req.direction === 'push' && transport.kind === 'ssh' && !req.paths
+        const streams = folderSsh ? streamsOf(step.local, step.remote, exclude) : [{ name: '.', local: step.local, remote: step.remote, shallow: false } as Stream]
+        let parts: string[][] | null = null
+        if (folderSsh && parallel > 1 && streams.length - 1 < parallel && !signal.aborted) {   // too few folders to keep the uplink full: split the files instead
+          const names: string[] = []
+          await exec(commandFor(req, transport, step, mountPath, { progress, verbose: true, dryRun: true, exclude }), (text) => { names.push(text) }, signal, env).catch(() => 1)
+          const list = parseFileList(names)
+          if (list.length >= MIN_SPLIT_FILES) parts = chunksOf(list, parallel)
+        }
+        if (parts && parts.length > 1) {
+          send({ kind: 'line', key: step.key, streams: Math.min(parts.length, parallel), text: `${parts.reduce((a, c) => a + c.length, 0)} files in ${parts.length} parallel streams (Parallel uploads: ${parallel})` })
+          await pool(parts.map((list, k) => ({ list, k })), parallel, async ({ list, k }) => {
+            if (signal.aborted) return
+            const filesFrom = await writeList(`${step.key}-f${k}`, list)
+            const cmd = commandFor(req, transport, step, mountPath, { progress, verbose: true, exclude, filesFrom })
+            send({ kind: 'line', key: step.key, stream: `f${k}`, text: '$ ' + cmd.map((c) => (/\s/.test(c) ? JSON.stringify(c) : c)).join(' ') })
+            const st = tally.stream(`f${k}`)
+            codes.push(await exec(cmd, (text) => { watch(text); st.line(text) }, signal, env))
+            st.finish()
+          })
+        } else {
+        if (folderSsh && !(parts && parts.length > 1)) send({ kind: 'line', key: step.key, streams: Math.max(1, Math.min(parallel, streams.length - 1 || 1)), text: `${streams.length} folder stream(s), up to ${parallel} at a time` })
         const one = async (u: Stream) => {
           if (signal.aborted) return
           const cmd = commandFor(req, transport, step, mountPath, { progress, verbose: true, exclude: u.name === '.' ? exclude : exclude.filter((e) => !e.startsWith('/')), shallow: u.shallow }, u.local, u.remote)
@@ -647,6 +691,7 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
         }
         await one(streams[0])   // the root first: the folder exists on the pod before the streams write into it
         await pool(streams.slice(1), parallel, one)
+        }
       }
       tally.close()
       const code = worstCode(codes)
