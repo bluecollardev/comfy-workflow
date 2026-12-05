@@ -83,7 +83,7 @@ export interface SyncEvent {
   /** delete: what is being removed from the volume (`state`: removing, removed, failed); totals: how much a removal frees */ state?: string; bytes?: number | null; would_delete_bytes?: number | null
   capacity_bytes?: number | null; free_bytes?: number | null; over_capacity?: boolean; /** warning `symlink`: where the link points */ target?: string; /** warning: why a step was skipped; error: the steps not started or unfinished */ reason?: string; not_done?: string[]
   total_files?: number; total_bytes?: number   // step: that folder's, from the listing; totals: the run's; line: openrsync's own count
-  file_percent?: number; bytes_done?: number; run_bytes_done?: number; rate_bps?: number; eta_s?: number   // progress
+  file_percent?: number; bytes_done?: number; run_bytes_done?: number; rate_bps?: number; eta_s?: number; /** progress over S3: aws's running estimate of this folder's bytes (the counted total can be stale: files appear while a push runs) */ step_total_bytes?: number   // progress
 }
 export interface SyncResult { steps: number; failed: number; warned: number; cancelled: boolean; /** `volume_full` (a push) or `disk_full` (a pull on this PC) when a disk filled, with the message */ code?: string; message?: string }
 export interface Counts { /** a push's room (docs/ADR-011): the volume's size and free space (null: unknown) and whether this much cannot fit */ capacity_bytes?: number | null; free_bytes?: number | null; over_capacity?: boolean; total_files?: number; total_bytes?: number; scanned_files?: number /* every file in scope, sent or not: the difference is what was skipped */ }
@@ -207,12 +207,12 @@ const num = (s: string) => Number(s.replace(/,/g, ''))
  *  a percentage is progress: rsync 3's progress2 line (with "(xfr#n, to-chk=…)") carries the folder's bytes so far,
  *  openrsync's and aws's carry the current file's, final when openrsync closes it with "(xfer#n, to-check=…)";
  *  an rsync complaint is a problem; openrsync's "Transfer starting: N files" is a line that knows the count. */
-export interface Parsed { kind: 'line' | 'file' | 'progress' | 'problem'; text: string; path?: string; bytes?: number; cumulative?: boolean; percent?: number; final?: boolean; total_files?: number }
+export interface Parsed { kind: 'line' | 'file' | 'progress' | 'problem'; text: string; path?: string; bytes?: number; cumulative?: boolean; percent?: number; final?: boolean; total_files?: number; /** aws's own estimate of what it will copy in this command (`Completed X/~Y`): it grows as aws finds more files */ total_bytes?: number }
 export function classify(line: string): Parsed {
   const aws = line.match(/^(upload|download|copy): (.+?) to (.+)$/)
   if (aws) { const key = [aws[2], aws[3]].find((x) => x.startsWith('s3://')) || aws[3]; return { kind: 'file', path: key.replace(/^s3:\/\/[^/]+\//, ''), text: line } }
   const done = line.match(/^Completed ([\d.]+) ([KMGT]iB)\/~?([\d.]+) ([KMGT]iB)/)
-  if (done) { const u: Record<string, number> = { KiB: 1024, MiB: 1024 ** 2, GiB: 1024 ** 3, TiB: 1024 ** 4 }; const a = Number(done[1]) * u[done[2]], b = Number(done[3]) * u[done[4]]; return { kind: 'progress', bytes: Math.round(a), cumulative: true, percent: b ? Math.min(100, Math.round((a / b) * 100)) : 0, text: line } }
+  if (done) { const u: Record<string, number> = { KiB: 1024, MiB: 1024 ** 2, GiB: 1024 ** 3, TiB: 1024 ** 4 }; const a = Number(done[1]) * u[done[2]], b = Number(done[3]) * u[done[4]]; return { kind: 'progress', bytes: Math.round(a), total_bytes: Math.round(b), cumulative: true, percent: b ? Math.min(100, Math.round((a / b) * 100)) : 0, text: line } }
   const starting = line.match(/^Transfer starting: (\d+) files?$/)
   if (starting) return { kind: 'line', text: line, total_files: Number(starting[1]) }
   const pct = line.match(/^\s*([\d,]+)\s+(\d{1,3})%/)
@@ -262,6 +262,7 @@ export class StepTally {
   private bytes = new Map<string, number>()
   private lastSent = -Infinity
   private filePercent?: number
+  private stepTotal?: number
   constructor(private key: string, private run: RunMeter, private send: (e: SyncEvent) => void, private now: () => number = Date.now) {}
   total(): number { let t = 0; for (const b of this.bytes.values()) t += b; return t }
   private emit(force: boolean) {
@@ -269,7 +270,7 @@ export class StepTally {
     if (!force && t - this.lastSent < PROGRESS_EVERY_MS) return
     this.lastSent = t
     const bytes = this.total()
-    this.send({ kind: 'progress', key: this.key, bytes_done: bytes, run_bytes_done: this.run.before + bytes, file_percent: this.filePercent, ...this.run.pace(this.run.before + bytes, t) })
+    this.send({ kind: 'progress', key: this.key, bytes_done: bytes, run_bytes_done: this.run.before + bytes, file_percent: this.filePercent, ...(this.stepTotal !== undefined ? { step_total_bytes: this.stepTotal } : {}), ...this.run.pace(this.run.before + bytes, t) })
   }
   stream(name = '.') {
     let fileBytes = 0, doneBytes = 0
@@ -280,6 +281,7 @@ export class StepTally {
         const p = classify(text)
         if (p.kind === 'file') { doneBytes += fileBytes; fileBytes = 0; this.filePercent = undefined; set(); this.send({ kind: 'file', key: this.key, stream, path: p.path, text }); return }
         if (p.kind === 'progress') {
+          if (p.total_bytes !== undefined) this.stepTotal = Math.max(this.stepTotal ?? 0, p.total_bytes)
           if (p.cumulative) { doneBytes = p.bytes ?? doneBytes; fileBytes = 0 }
           else if (p.final) { doneBytes += p.bytes ?? fileBytes; fileBytes = 0; this.filePercent = 100 }
           else { fileBytes = p.bytes ?? fileBytes; this.filePercent = p.percent }

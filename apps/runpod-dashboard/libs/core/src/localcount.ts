@@ -23,7 +23,9 @@ export async function countLocal(root: string, globs: string[], signal?: AbortSi
       if (signal?.aborted) return
       const r = rel ? `${rel}/${e.name}` : e.name
       if (e.isSymbolicLink()) continue
-      if (e.isDirectory()) dirs.push({ path: join(dir, e.name), rel: r }); else if (e.isFile()) files.push({ name: r, path: join(dir, e.name) })
+      let isDir = e.isDirectory(), isFile = e.isFile()
+      if (!isDir && !isFile) { try { const st = await lstat(join(dir, e.name)); if (st.isSymbolicLink()) continue; isDir = st.isDirectory(); isFile = st.isFile() } catch { continue } }   // some filesystems (exFAT, NTFS, network disks) give no entry type: ask, never skip
+      if (isDir) dirs.push({ path: join(dir, e.name), rel: r }); else if (isFile) files.push({ name: r, path: join(dir, e.name) })
     }
     for (let i = 0; i < files.length; i += 64) {
       await Promise.all(files.slice(i, i + 64).map(async (f) => {

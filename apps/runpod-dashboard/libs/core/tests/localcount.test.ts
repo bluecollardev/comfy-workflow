@@ -26,3 +26,13 @@ describe('a storage as the target of a push from this PC (ADR-080)', () => {
     expect(e).toMatchObject({ PATH: '/bin', AWS_ACCESS_KEY_ID: 'w', AWS_SECRET_ACCESS_KEY: 'x' }); expect(e.AWS_PROFILE).toBeUndefined(); expect(e.AWS_SESSION_TOKEN).toBeUndefined()
   })
 })
+
+describe('the total follows aws when the count was short (ADR-080)', () => {
+  it('aws\'s "Completed X/~Y" carries its own estimate, and the tally passes it on as step_total_bytes (the largest seen)', async () => {
+    const { classify, RunMeter, stepMeter } = await import('../src/syncrun.js')
+    expect(classify('Completed 1.0 GiB/~4.0 GiB (30.0 MiB/s) with ~5 file(s) remaining')).toMatchObject({ kind: 'progress', bytes: 1024 ** 3, total_bytes: 4 * 1024 ** 3 })
+    const sent: { kind: string; step_total_bytes?: number }[] = [], m = stepMeter('plates', new RunMeter(), (e) => sent.push(e), (() => { let t = 0; return () => (t += 1000) })())
+    m.line('Completed 1.0 GiB/~4.0 GiB (30.0 MiB/s) with ~5 file(s) remaining'); m.line('Completed 2.0 GiB/~6.0 GiB (30.0 MiB/s) with ~9 file(s) remaining'); m.line('Completed 3.0 GiB/~5.0 GiB (30.0 MiB/s) with ~3 file(s) remaining'); m.finish()
+    expect(sent.filter((e) => e.kind === 'progress').map((e) => e.step_total_bytes)).toEqual([4 * 1024 ** 3, 6 * 1024 ** 3, 6 * 1024 ** 3, 6 * 1024 ** 3])
+  })
+})
