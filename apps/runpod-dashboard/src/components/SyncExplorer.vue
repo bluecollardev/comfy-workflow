@@ -18,6 +18,9 @@
           <span class="text-nowrap" data-testid="syncs-percent">{{ runPercent(r) }}%</span>
         </div>
         <div class="text-body-secondary" data-testid="syncs-numbers">{{ numbers(r) }}</div>
+        <div v-if="r.listing && Object.keys(r.listing).length" class="text-body-secondary" data-testid="syncs-listing">
+          <div v-for="(text, key) in r.listing" :key="key" data-testid="syncs-listing-row" :data-key="key"><i class="fa-solid fa-magnifying-glass me-1"></i>{{ text }}</div>
+        </div>
         <div v-if="r.streams" class="text-body-secondary" data-testid="syncs-streams">{{ $t('syncs.streams', { n: r.streams }) }}</div>
         <div v-if="r.steps?.length" class="d-flex flex-wrap gap-1 mt-1">
           <span v-for="s in r.steps" :key="s.key" class="badge text-bg-dark fw-normal" data-testid="syncs-step" :data-key="s.key" :data-percent="runPercent(s)">{{ s.key }} {{ runPercent(s) }}%</span>

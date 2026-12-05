@@ -3,6 +3,12 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.21 (2026-12-05)
+
+- **fix(sync): an Auto Sync push shows what it is doing while it plans.** The folder lines ("Reading project on this PC: 12,000 file(s), 41 GB so far", "Listing what plates already has on the target…") only showed in an open Sync window; an Auto Sync push has none. They are now on the run's row in Queue > Syncs, and in its log every 15 s (the results, such as "plates: 0 file(s) to send, 10,207 already on the target", always).
+- **fix(sync): no "Totals: 0 files" while other folders are still being read.** The total is reported when the sum is above zero or every folder is planned.
+- Gate: not run (Lucas: quick patch). The core suite and `e2e/sync-explorer.spec.js` were.
+
 ## v1.9.20 (2026-12-05)
 
 - **feat(sync): a push over S3 reads every folder at once and says what it finds.** The window sat on "Listing project: counting the files to copy…" with nothing moving. Every mapped folder is now read on this PC and listed on the target in parallel (three at a time), each with its own line that keeps updating ("Reading plates on this PC: 12,000 file(s), 41 GB so far", then "plates: 3,100 file(s) to send, 18 GB, 8,500 already on the target"), and a folder's copy starts as soon as its own plan is ready instead of waiting for all of them. The run's total grows as each plan arrives. docs/ADR-081.

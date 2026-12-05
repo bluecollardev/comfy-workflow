@@ -27,11 +27,14 @@ export interface ActiveRun {
   run_id: string; pod_id: string; pod_name: string; direction: 'pull' | 'push'; trigger: Trigger; state: 'queued' | 'running'; started_at: string
   steps: StepView[]; files_done: number; files_total: number; bytes_done: number; bytes_total: number; rate_bps: number; eta_s: number | null; streams: number
   current_files: Flight[]; recent_files: string[]
+  /** while a push is planned: each folder's latest line ("Reading plates on this PC: 12,000 file(s) so far"); a folder's goes when its copy starts */
+  listing?: Record<string, string>
 }
 export interface FinishedRun { run_id: string; pod_id: string; pod_name: string; direction: 'pull' | 'push'; trigger: Trigger; state: 'done' | 'failed' | 'cancelled'; started_at: string; finished_at: string; files: number; bytes: number; failed: number; warned: number; summary: string; error: string }
 export interface LogPage { run_id: string; lines: Line[]; total: number; truncated: boolean }
 
 interface Run {
+  listingLogged?: Map<string, number>
   view: ActiveRun; head: Line[]; tail: Line[]; omitted: number; written: number; pending: Line[]; flushing: Promise<void>
   timer: ReturnType<typeof setTimeout> | null; perStream: Map<string, Flight>; sizes: Record<string, number>; stepNow: string; problems: number; failed: number; warned: number; ended: boolean
 }
@@ -108,10 +111,18 @@ export class Registry {
     if (v.state === 'queued') v.state = 'running'
     switch (e.kind) {
       case 'plan': v.steps = (e.steps ?? []).map((s) => ({ key: s.key, state: 'waiting', files_done: 0, files_total: 0, bytes_done: 0, bytes_total: 0 })); this.line(run, 'info', `Plan: ${v.steps.length} folder${v.steps.length === 1 ? '' : 's'} (${v.steps.map((s) => s.key).join(', ')})`); break
-      case 'listing': if (!e.text) this.line(run, 'info', `Counting what ${e.key ?? 'the folder'} would copy`); else if (!/so far$/.test(e.text)) this.line(run, 'info', e.text); break   // a folder's running count ("... so far") is for the window, not the log
+      case 'listing': {
+        if (!e.text) { this.line(run, 'info', `Counting what ${e.key ?? 'the folder'} would copy`); break }
+        const k = e.key ?? '', running = /so far$/.test(e.text)
+        v.listing = { ...(v.listing ?? {}), [k]: e.text }
+        const last = run.listingLogged?.get(k) ?? 0, now = this.now()
+        if (!running || now - last >= 15_000) { (run.listingLogged ??= new Map()).set(k, now); this.line(run, 'info', e.text) }   // the log keeps the results and a running count every 15 s
+        break
+      }
       case 'totals': if (e.total_files !== undefined) v.files_total = e.total_files; if (e.total_bytes !== undefined) v.bytes_total = e.total_bytes; this.line(run, 'info', `Totals: ${e.total_files ?? '?'} files, ${e.total_bytes !== undefined ? size(e.total_bytes) : 'size unknown'}`); break
       case 'step': {
         run.stepNow = e.key ?? ''
+        if (v.listing && e.key && e.key in v.listing) { const { [e.key]: _gone, ...rest } = v.listing; v.listing = Object.keys(rest).length ? rest : undefined }   // its copy begins: its planning line goes
         const s = v.steps.find((x) => x.key === e.key); if (s) { s.state = 'running'; if (e.total_files !== undefined) s.files_total = e.total_files; if (e.total_bytes !== undefined) s.bytes_total = e.total_bytes }
         if (e.streams) v.streams = e.streams
         this.line(run, 'info', `Folder ${e.key}: ${e.local ?? ''} -> ${e.remote ?? ''}${e.total_files !== undefined ? ` (${e.total_files} files${e.total_bytes !== undefined ? `, ${size(e.total_bytes)}` : ''})` : ''}`); break
