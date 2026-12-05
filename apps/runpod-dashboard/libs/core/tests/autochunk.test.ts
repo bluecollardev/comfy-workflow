@@ -131,6 +131,7 @@ describe('the entry points', () => {
     expect(readFileSync(join(__dirname, '..', '..', '..', 'electron', 'core.cjs'), 'utf8')).toMatch(/c\.runflows\.run\(podId, paths/)   // the window
     const rf = src('runflows.ts')
     expect(rf).toMatch(/return runChunked\(i, r, base, o, fetchFn, api, ui\)/)                                 // runOne hands every graph to the default path
-    expect((rf.match(/\/prompt`/g) ?? []).length).toBe(2)                                                      // /prompt is posted in exactly two places: runOne (the opt-out) and runChunked
+    expect((rf.match(/\/prompt`/g) ?? []).length).toBe(1)                                                      // /prompt is posted in one helper, postPrompt ...
+    expect((rf.match(/await postPrompt\(/g) ?? []).length).toBe(2)                                             // ... called from exactly two places: runOne (the opt-out) and runChunked
   })
 })
