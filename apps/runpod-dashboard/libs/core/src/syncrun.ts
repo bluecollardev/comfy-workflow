@@ -435,7 +435,28 @@ const s3EnvOf = (transport: Transport): NodeJS.ProcessEnv => {
 
 /** A push over S3: what is to be sent, counted on this PC and, unless `existing` is replace, set against what the target already has, so a file there with the same size is not sent again (docs/ADR-080, ADR-081). */
 export interface S3Plan { counts: Counts; skip?: s3skip.SkipPlan; note?: string }
-const LS_TIMEOUT_MS = 3 * 60_000
+const LS_TIMEOUT_MS = 60_000
+const LS_DIRS_MAX = 4000
+/** Steps whose whole-tree listing timed out: the next plan goes straight to listing the local folders one by one. */
+const slowListing = new Set<string>()
+/** List the target one folder level at a time, only the folders this PC has files in (a pod's renders and caches below the step are never read). null: too many folders or a listing failed. */
+async function listByDirs(transport: Transport, step: sync.Step, mountPath: string, files: { rel: string; size: number }[], signal: AbortSignal, exec: Exec, env: NodeJS.ProcessEnv, progress?: (text: string) => void): Promise<Map<string, number> | null> {
+  const dirs = [...new Set(files.map((f) => (f.rel.includes('/') ? f.rel.slice(0, f.rel.lastIndexOf('/')) : '')))]
+  if (dirs.length > LS_DIRS_MAX) return null
+  const out = new Map<string, number>(); let next = 0, done = 0, bad = false
+  const worker = async () => {
+    while (!bad && !signal.aborted) {
+      const dir = dirs[next++]; if (dir === undefined) return
+      const lines: string[] = []
+      const code = await exec(sync.s3LsDirCmd(transport.volume!, step.remote, dir, { mountPath }), (l) => lines.push(l), signal, env)
+      if (code !== 0 && !(code === 1 && !lines.some((l) => l.trim()))) { bad = true; return }
+      for (const [k, v] of s3skip.parseLs(lines, '')) out.set(dir ? `${dir}/${k}` : k, v)
+      if (progress && ++done % 20 === 0) progress(`Listing what ${step.key} already has on the target: folder ${done.toLocaleString('en-US')} of ${dirs.length.toLocaleString('en-US')}`)
+    }
+  }
+  await Promise.all(Array.from({ length: 8 }, worker))
+  return bad || signal.aborted ? null : out
+}
 export async function s3Plan(req: SyncRequest, transport: Transport, step: sync.Step, mountPath: string, exclude: string[], signal: AbortSignal, exec: Exec, env: NodeJS.ProcessEnv, progress?: (text: string) => void): Promise<S3Plan> {
   try {
     const n = (x: number) => x.toLocaleString('en-US')
@@ -443,13 +464,20 @@ export async function s3Plan(req: SyncRequest, transport: Transport, step: sync.
     const all: Counts = { total_files: files.length, total_bytes: files.reduce((a, f) => a + f.size, 0), scanned_files: scanned }
     if (signal.aborted) return { counts: {} }
     if (req.existing === 'replace' || !transport.volume) return { counts: all }
-    const lines: string[] = [], ac = new AbortController(), onAbort = () => ac.abort(), timer = setTimeout(() => ac.abort(), LS_TIMEOUT_MS)
-    signal.addEventListener('abort', onAbort, { once: true })
-    let code: number
-    try { code = await exec(sync.s3LsCmd(transport.volume, step.remote, { mountPath }), (l) => { lines.push(l); if (progress && lines.length % 500 === 0) progress(`Listing what ${step.key} already has on the target: ${n(lines.length)} file(s) so far`) }, ac.signal, env) } finally { clearTimeout(timer); signal.removeEventListener('abort', onAbort) }
-    if (signal.aborted) return { counts: {} }
-    if (ac.signal.aborted || (code !== 0 && !(code === 1 && !lines.some((l) => l.trim())))) return { counts: all, note: `${step.key}: the target's files could not be listed, so every file is sent` }   // an empty prefix answers 1 with no output
-    const sp = s3skip.plan(files, s3skip.parseLs(lines, sync.s3KeyPrefix(transport.volume, step.remote, { mountPath })))
+    const slowKey = `${transport.volume.id}|${transport.volume.prefix ?? ''}|${step.remote}`
+    let remote: Map<string, number> | null = null
+    if (!slowListing.has(slowKey)) {
+      const lines: string[] = [], ac = new AbortController(), onAbort = () => ac.abort(), timer = setTimeout(() => ac.abort(), LS_TIMEOUT_MS)
+      signal.addEventListener('abort', onAbort, { once: true })
+      let code: number
+      try { code = await exec(sync.s3LsCmd(transport.volume, step.remote, { mountPath }), (l) => { lines.push(l); if (progress && lines.length % 500 === 0) progress(`Listing what ${step.key} already has on the target: ${n(lines.length)} file(s) so far`) }, ac.signal, env) } finally { clearTimeout(timer); signal.removeEventListener('abort', onAbort) }
+      if (signal.aborted) return { counts: {} }
+      if (ac.signal.aborted) slowListing.add(slowKey)   // too slow: from now on list only the folders this PC has
+      else if (code === 0 || (code === 1 && !lines.some((l) => l.trim()))) remote = s3skip.parseLs(lines, sync.s3KeyPrefix(transport.volume, step.remote, { mountPath }))   // an empty prefix answers 1 with no output
+    }
+    if (!remote) { remote = await listByDirs(transport, step, mountPath, files, signal, exec, env, progress); if (signal.aborted) return { counts: {} } }
+    if (!remote) return { counts: all, note: `${step.key}: the target's files could not be listed, so every file is sent` }
+    const sp = s3skip.plan(files, remote)
     return { counts: sp.per_file ? { total_files: sp.send.length, total_bytes: sp.send.reduce((a, f) => a + f.size, 0), scanned_files: scanned } : all, skip: sp }
   } catch { return { counts: {} } }
 }

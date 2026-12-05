@@ -187,6 +187,8 @@ const bucketUrl = (volume: VolumeRef, remote: string, o: S3Options) => `s3://${v
 export const s3Cmd = (local: string, volume: VolumeRef, remote: string, o: S3Options = {}): string[] => [...s3Base(volume, { ...o, noFollow: true }), local, bucketUrl(volume, remote, o)]
 /** List what is on the target below a folder, with sizes (docs/ADR-081): the skip of a push over S3. */
 export const s3LsCmd = (volume: VolumeRef, remote: string, o: S3Options = {}): string[] => ['aws', 's3', 'ls', bucketUrl(volume, remote, o), '--recursive', '--endpoint-url', endpointOf(volume), '--region', volume.datacenter]
+/** The same, one folder level only (no `--recursive`): what is directly in `dir` below the step's folder. For a target whose whole-tree listing is too slow (renders and caches a pod wrote). */
+export const s3LsDirCmd = (volume: VolumeRef, remote: string, dir: string, o: S3Options = {}): string[] => { const c = s3LsCmd(volume, remote, o); c[3] = `${c[3]}${dir ? `${dir}/` : ''}`; c.splice(4, 1); return c }
 /** The key prefix the listing's lines start with. */
 export const s3KeyPrefix = (volume: VolumeRef, remote: string, o: S3Options = {}): string => `${volume.prefix ?? ''}${s3Key(remote, o.mountPath)}`
 /** Pull one folder off the volume. */
