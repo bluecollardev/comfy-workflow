@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.10.6 (2026-12-05)
+
+- **fix(queue): `handoff.json` is not a graph, and a graph the pod cannot convert falls back to its `api.json`.** The `qc72-v002` shots hold three files: `<shot>__qc72.json` (the UI graph), `api.json` (its API-format twin, which ComfyUI queues as it is) and `handoff.json` (a manifest naming both with checksums). The queue picked `handoff.json` for four shots and failed "is not a UI graph". It is now left out of a round's graphs, and when the pod's page cannot build the API graph from the UI graph ("the page returned no API graph", as on `archival-093`) the `api.json` beside it is queued instead. Tests: `runflows.test.ts`.
+
 ## v1.10.5 (2026-12-05)
 
 - **fix(queue): the import waits for a free GPU instead of failing at the account's limit** (ADR-084). Before it creates or resumes a pod, a run counts every running pod's GPUs on the account (a 2-GPU pod counts 2) against the plan's limit (16, learned from RunPod's message); when full it waits and asks again every minute. RunPod's own "plan allows N concurrent GPUs" and rate-limit (429) answers now wait too, where they failed the task.

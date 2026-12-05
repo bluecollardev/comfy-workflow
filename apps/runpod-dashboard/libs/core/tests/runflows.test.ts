@@ -17,11 +17,11 @@ const UI = { nodes: [{ id: 1 }], links: [] }
 const API = { '1': { class_type: 'LoadImage', inputs: { image: 'a.png' } } }
 
 /** A ComfyUI with a few graphs, a /prompt that can reject, and a /history that answers per prompt. */
-function fakeComfy(h: { reject?: unknown; history?: Record<string, unknown>; notUi?: boolean } = {}) {
+function fakeComfy(h: { reject?: unknown; history?: Record<string, unknown>; notUi?: boolean; files?: Record<string, unknown> } = {}) {
   const calls = { queued: [] as unknown[], interrupts: 0 }
   const fetchFn = (async (url: string, init?: { method?: string; body?: string }) => {
     const u = String(url), json = (status: number, body: unknown) => ({ status, ok: status === 200, json: async () => body })
-    if (u.includes('/api/userdata/')) return json(200, h.notUi ? { 1: {} } : UI)
+    if (u.includes('/api/userdata/')) { const hit = Object.entries(h.files ?? {}).find(([k]) => decodeURIComponent(u).endsWith(k)); return hit ? json(200, hit[1]) : json(200, h.notUi ? { 1: {} } : UI) }
     if (u.endsWith('/prompt') && init?.method === 'POST') { calls.queued.push(JSON.parse(init.body!)); return h.reject ? json(400, h.reject) : json(200, { prompt_id: `p${calls.queued.length}`, number: calls.queued.length }) }
     if (u.includes('/history/')) { const id = u.split('/history/')[1]; return json(200, h.history?.[id] ? { [id]: h.history[id] } : {}) }
     if (u.endsWith('/interrupt')) { calls.interrupts++; return json(200, {}) }
@@ -275,7 +275,20 @@ describe('running', () => {
     expect(j.results[0]).toMatchObject({ state: 'failed', error: 'page never loaded' }); expect(j.results[1].state).toBe('done')
     const c2 = fakeComfy({ notUi: true })
     const j2 = await finish((await runflows.run('pod1', ['a.json'], opts(c2))).id)
-    expect(j2.results[0].error).toMatch(/not a UI graph/)
+    expect(j2.results[0].error).toMatch(/is not a graph/)
+  })
+
+  it('a UI graph the pod cannot convert falls back to the api.json beside it; with no twin the failure stands; handoff.json and api.json are not graphs (ADR-084)', async () => {
+    const API1 = { '2': { class_type: 'OCIORead', inputs: {} }, '4': { class_type: 'OCIOColorSpace', inputs: {} } }
+    const ok = { history: { p1: { status: { status_str: 'success' }, outputs: {} } } }
+    const noApi = async () => { throw new Error('The pod could not convert the graph: the page returned no API graph') }
+    const j2 = await finish((await runflows.run('pod1', ['s/a.json'], opts(fakeComfy({ ...ok, files: { 's/api.json': API1 } }), { convert: noApi }))).id)
+    expect(j2.results[0].state).toBe('done')
+    const j3 = await finish((await runflows.run('pod1', ['s/a.json'], opts(fakeComfy(ok), { convert: noApi }))).id)
+    expect(j3.results[0]).toMatchObject({ state: 'failed' }); expect(j3.results[0].error).toMatch(/no API graph/)
+    await expect(runflows.run('pod1', ['s/handoff.json'], opts(fakeComfy(ok)))).rejects.toThrow(/Not a workflow path/)
+    expect(runflows.isApiFormat(API1)).toBe(true); expect(runflows.isApiFormat({ nodes: [] })).toBe(false); expect(runflows.isApiFormat({ gui: { path: 'x' } })).toBe(false)
+    expect(runflows.isHandoff('r/archival-071/handoff.json')).toBe(true); expect(runflows.isHandoff('r/a/my-handoff.json')).toBe(false)
   })
 
   it('a pod that is not running is refused, and cancelling skips what has not run and interrupts the one that has', async () => {

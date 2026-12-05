@@ -15,6 +15,8 @@ On Brynley's PC a `qc72-v002` import (pods at once: 6) failed task after task wi
 3. **RunPod's own refusal is a wait, not a failure.** "plan allows N concurrent GPUs" and "limiting requests / Too Many Requests" put the run back to `waiting` with a retry time. N is learned from the message, so a plan with another limit is followed after the first refusal.
 4. **API-format twins are not graphs.** `archival-083/api.json` was queued as a UI graph and failed "is not a UI graph". `api.json` (and `x_api.json`, `x-api.json`) are skipped when a round's graphs are listed.
 
+5. **`handoff.json` is a manifest, not a graph** (it names the shot's UI graph and its `api.json` with checksums): it is left out of a round's graphs. **A graph the pod cannot convert falls back to its API twin:** when the pod's page returns no API graph for `<shot>__qc72.json`, the `api.json` beside it is queued as it is (it is already what ComfyUI queues); with no twin the failure stands. The twin is never queued as a graph of its own, so a shot does not run twice. (`qc72-v002`: 071, 077, 083, 084 failed on `handoff.json`, 093 on the conversion.)
+
 ## Not done
 
 - A setting for the limit (it is learned from RunPod's message, 16 until then).

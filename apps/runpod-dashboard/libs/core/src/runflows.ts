@@ -42,9 +42,13 @@ export interface WorkflowFile {
 export interface WorkflowList { pod_id: string; pod_name: string; count: number; workflows: WorkflowFile[] }
 
 /** Not graphs: the inputs manifests ADR-033 writes, and API-format twins (`*_api.json`, `*-api.json`) which are already what ComfyUI queues. */
+/** A file that sits beside a shot's graph but is not one: the handoff manifest (it names the graph and its API twin with checksums). */
+export const isHandoff = (p: string) => /(^|\/)handoff\.json$/i.test(p)
+/** True for an API-format graph: every value is a node with a class_type (what ComfyUI queues as it is). */
+export const isApiFormat = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x) && !('nodes' in (x as object)) && Object.keys(x as object).length > 0 && Object.values(x as Record<string, unknown>).every((v) => !!v && typeof v === 'object' && typeof (v as { class_type?: unknown }).class_type === 'string')
 /** An API-format twin of a graph (`x_api.json`, `x-api.json`, or just `api.json`): already what ComfyUI queues, not a UI graph. */
 export const isApiTwin = (p: string) => /(^|[-_/])api\.json$/i.test(p)
-const isGraphPath = (p: string) => /\.json$/i.test(p) && !/-inputs-manifest\.json$/i.test(p) && !isApiTwin(p)
+const isGraphPath = (p: string) => /\.json$/i.test(p) && !/-inputs-manifest\.json$/i.test(p) && !isApiTwin(p) && !isHandoff(p)
 
 export function toFiles(raw: unknown): WorkflowFile[] {
   const rows = Array.isArray(raw) ? raw : []
@@ -255,13 +259,25 @@ export async function apiGraph(podId: string, path: string, base: string, o: Run
     }
   }
   const ui = await getJson(`${base}/api/userdata/${encodeURIComponent(`workflows/${path}`)}`)
-  if (!Array.isArray((ui as { nodes?: unknown }).nodes)) throw new CoreError(422, `${path} is not a UI graph (it has no nodes list).`)
-  // a fresh pod's ComfyUI page may need more than the converter's own 60 s to come up (Page.wait_for_function: Timeout): try the conversion again, a few times, before the graph is failed
-  let api: Record<string, unknown> = {}, tries = 0
-  for (;;) {
-    try { api = await (o.convert ?? defaultConvert)(ui, { base, podId }); break } catch (e) {
-      tries++; if (tries >= (o.convertTries ?? 8) || !/wait_for_function|Timeout \d+ms exceeded|net::ERR|Target (page|closed)/i.test((e as Error).message)) throw e
-      await new Promise((r) => setTimeout(r, o.convertWaitMs ?? 20_000))
+  let api: Record<string, unknown> = {}
+  if (!Array.isArray((ui as { nodes?: unknown }).nodes)) {
+    // not a UI graph: an API-format file (api.json) is what ComfyUI queues as it is, so run it without the converter; anything else (handoff.json, a manifest) is not a graph
+    if (isApiFormat(ui)) api = structuredClone(ui)
+    else throw new CoreError(422, `${path} is not a graph (it is neither a UI graph nor an API graph${isHandoff(path) ? ': it is the handoff manifest that names the graph' : ''}).`)
+  } else {
+    // a fresh pod's ComfyUI page may need more than the converter's own 60 s to come up (Page.wait_for_function: Timeout): try the conversion again, a few times, before the graph is failed
+    let tries = 0
+    for (;;) {
+      try { api = await (o.convert ?? defaultConvert)(ui, { base, podId }); break } catch (e) {
+        const msg = (e as Error).message
+        if (/no API graph/i.test(msg)) {   // the pod's page could not build the graph (a custom node it lacks, say): the API twin beside it, when there is one, is what ComfyUI queues as it is
+          const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : ''
+          const twin = await getJson(`${base}/api/userdata/${encodeURIComponent(`workflows/${dir}api.json`)}`).catch(() => null)
+          if (isApiFormat(twin)) { api = structuredClone(twin); break }
+        }
+        tries++; if (tries >= (o.convertTries ?? 8) || !/wait_for_function|Timeout \d+ms exceeded|net::ERR|Target (page|closed)/i.test(msg)) throw e
+        await new Promise((r) => setTimeout(r, o.convertWaitMs ?? 20_000))
+      }
     }
   }
   const chosen = podmodels.apply(api, podmodels.effective(podId))   // the pod's own VAE / diffusion model (ADR-042)
