@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.19 (2026-12-05)
+
+- **feat(sync): a push over S3 skips what is already on the target.** `aws s3 cp --recursive` sent every file again, so a stopped 18 GB push started over. The target is now listed once, a file there with the same size is not sent, and the count is what is left. Per file only when the skipped files are at least a tenth of the bytes (else the folder goes whole); a failed listing sends everything with a warning; "replace" sends everything. Volume over S3 and storage targets. Not tried on a real volume. docs/ADR-081.
+- Gate: not run (Lucas: quick patch). The core suite was.
+
 ## v1.9.18 (2026-12-05)
 
 - **fix(sync): the total of a push over S3 follows aws.** A push showed "22.4 GB of 18.2 GB" and "1285 of 11640 files" at 100%: more files turned up after the count. The run's total now follows aws's own running estimate (`Completed X/~Y`), the files in proportion, and the file total is a floor. The count's walker also asks the filesystem when it gives no entry type (exFAT, NTFS, network disks) instead of skipping the entry.

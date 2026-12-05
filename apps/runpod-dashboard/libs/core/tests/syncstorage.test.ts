@@ -1,0 +1,55 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import * as mounts from '../src/mounts.js'
+import * as storage from '../src/storage.js'
+import * as syncrun from '../src/syncrun.js'
+
+// From this PC straight to a storage (docs/ADR-080), skipping what is already there (docs/ADR-081): the run's commands, with a fake aws.
+let dir = ''
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'syncstorage-')); process.env.STORAGE_ADAPTERS_FILE = join(dir, 'storage-adapters.json'); process.env.SYNC_RULES_FILE = join(dir, 'sync-rules.json'); process.env.POD_MANAGER_CONFIG_DIR = dir })
+afterEach(() => { delete process.env.STORAGE_ADAPTERS_FILE; delete process.env.SYNC_RULES_FILE; rmSync(dir, { recursive: true, force: true }) })
+
+const tree = () => {
+  const p = join(dir, 'proj'); mkdirSync(join(p, 'shots'), { recursive: true })
+  for (const [n, c] of [['a.dpx', '1234'], ['shots/b.dpx', '12345678'], ['shots/c.dpx', '1'], ['shots/d.dpx', '12']]) writeFileSync(join(p, n), c)
+  return p
+}
+const setup = async () => {
+  await storage.save({ id: 'wasabi', bucket: 'bkt', region: 'eu-central-1', prefix: 'Brynley', access_key_id: 'WASABIKEY12345678', secret_access_key: 'wasabisecretwasabisecret1234', enabled: true })
+  const cfg = mounts.defaults(); cfg.folders.project = tree(); cfg.sync_folders = { project: true, 'comfy-shared': false }; mounts.save(cfg)
+}
+const exec = (listing: string[], seen: string[][]): syncrun.Exec => async (cmd, onLine) => {
+  seen.push(cmd)
+  if (cmd[2] === 'ls') { listing.forEach(onLine); return 0 }
+  if (cmd[2] === 'cp') { onLine(`upload: ${cmd[cmd.length - 2]} to ${cmd[cmd.length - 1]}`); return 0 }
+  return 0
+}
+
+describe('a push from this PC to a storage', () => {
+  it('lists the target, sends only what is not there at the same size, file by file, with the storage\'s endpoint, bucket and directory', async () => {
+    await setup()
+    const seen: string[][] = [], ev: syncrun.SyncEvent[] = []
+    const listing = ['2026-12-05 08:53:04          4 Brynley/project/a.dpx', '2026-12-05 08:53:04          8 Brynley/project/shots/b.dpx', '2026-12-05 08:53:04          9 Brynley/project/shots/c.dpx']   // c is there at another size
+    const r = await syncrun.run({ pod_id: 'storage:wasabi', direction: 'push', only: ['project'] }, (e) => ev.push(e), new AbortController().signal, undefined, exec(listing, seen))
+    expect(r).toMatchObject({ failed: 0, cancelled: false })
+    const ls = seen.find((c) => c[2] === 'ls')!
+    expect(ls).toContain('s3://bkt/Brynley/project/'); expect(ls[ls.indexOf('--endpoint-url') + 1]).toBe('https://s3.eu-central-1.wasabisys.com'); expect(ls).toContain('--recursive')
+    const cps = seen.filter((c) => c[2] === 'cp')
+    expect(cps.map((c) => c[c.length - 1]).sort()).toEqual(['s3://bkt/Brynley/project/shots/c.dpx', 's3://bkt/Brynley/project/shots/d.dpx'])
+    expect(cps.every((c) => !c.includes('--recursive'))).toBe(true)
+    expect(ev.find((e) => e.kind === 'totals')).toMatchObject({ total_files: 2, total_bytes: 3 })
+    expect(ev.some((e) => e.kind === 'line' && /already there/.test(e.text ?? ''))).toBe(true)
+  })
+  it('with nothing there it is one recursive copy, as before', async () => {
+    await setup()
+    const seen: string[][] = []
+    await syncrun.run({ pod_id: 'storage:wasabi', direction: 'push', only: ['project'] }, () => {}, new AbortController().signal, undefined, exec([], seen))
+    const cps = seen.filter((c) => c[2] === 'cp'); expect(cps).toHaveLength(1); expect(cps[0]).toContain('--recursive'); expect(cps[0].slice(-1)[0]).toBe('s3://bkt/Brynley/project/')
+  })
+  it('a storage takes a push only', async () => {
+    await setup()
+    await expect(syncrun.run({ pod_id: 'storage:wasabi', direction: 'pull' }, () => {}, new AbortController().signal, undefined, exec([], []))).rejects.toThrow(/push of the mapped folders/)
+  })
+})
