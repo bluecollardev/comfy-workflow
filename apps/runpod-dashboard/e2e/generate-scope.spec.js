@@ -22,7 +22,7 @@ const gen = (page) => page.getByTestId('pod-outputs-previews-modal')
 async function openGenerate(page, tab = 'Previews') { await page.getByTestId('pod-outputs-previews').click(); const g = gen(page); await expect(g.getByTestId('pod-outputs-generate-scope-alert')).toBeVisible(); await g.getByRole('tab', { name: tab }).click(); return g }   // two tabs: Previews and Render Sequences (the window opens on the second)
 const closeGenerate = async (page) => { await gen(page).locator('.modal-footer button').click(); await expect(gen(page)).toBeHidden() }
 /** Generate has no scope choice of its own: it uses what the Outputs window has selected. Close Generate, flip the Outputs window's toggle, reopen. */
-const outputsScope = async (page, m, which) => { await closeGenerate(page); await m.getByTestId(`pod-outputs-scope-${which}`).click() }
+const outputsScope = async (page, m, which) => { await closeGenerate(page); await (which === 'folder' ? m.getByTestId('pod-outputs-crumb').last() : m.getByTestId(`pod-outputs-scope-${which}`)).click() }   // the folder scope is entered by clicking the folder shown (ADR-082)
 async function intoFolder(m, ...names) { for (const n of names) await m.locator(`[data-testid="pod-outputs-folder"][data-name="${n}"]`).click() }
 
 test('at the volume root: Generate covers All outputs, and the alert lists what it covers', async ({ page, api }) => {

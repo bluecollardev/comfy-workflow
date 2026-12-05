@@ -70,10 +70,10 @@
       <div class="d-flex align-items-center gap-2 flex-wrap small mb-2" data-testid="pod-outputs-scope">
         <span class="text-body-secondary row-label">{{ $t('outputs.scope') }}</span>
         <div class="btn-group btn-group-sm" role="group">
+          <button v-if="pod.round" type="button" class="btn btn-outline-light" :class="{ active: scope === 'round' }" data-testid="pod-outputs-scope-round" :title="$t('outputs.scopeRoundTitle')" @click="setScope('round')">{{ $t('outputs.scopeRound', { round: pod.round }) }}</button>
           <button type="button" class="btn btn-outline-light" :class="{ active: scope === 'all' }" data-testid="pod-outputs-scope-all" :title="$t('outputs.scopeAllTitle')" @click="setScope('all')">{{ $t('outputs.scopeAll') }}</button>
-          <button type="button" class="btn btn-outline-light" :class="{ active: scope === 'folder' }" data-testid="pod-outputs-scope-folder" :title="$t('outputs.scopeFolderTitle')" @click="setScope('folder')">{{ vol.prefix ? $t('outputs.scopeFolder', { path: vol.prefix }) : $t('outputs.scopeFolderRoot') }}</button>
         </div>
-        <span v-if="!(scope === 'all' && volAll.running)" class="text-body-secondary" data-testid="pod-outputs-scope-count">{{ $t('outputs.scopeCount', { n: all.length, files: fileCount(all), total: fileCount(mergeWithVolume(shotRuns, vol.runs)) }) }}<template v-if="scope === 'folder' && hiddenByFolder"> · {{ $t('outputs.scopeHidden', { n: hiddenByFolder }) }}</template></span>
+        <span v-if="!(scope === 'all' && volAll.running)" class="text-body-secondary" data-testid="pod-outputs-scope-count">{{ $t('outputs.scopeCount', { n: all.length, files: fileCount(all), total: fileCount(mergeWithVolume(shotRuns, vol.runs)) }) }}<template v-if="(scope === 'folder' || scope === 'round') && hiddenByFolder"> · {{ $t('outputs.scopeHidden', { n: hiddenByFolder }) }}</template></span>
       </div>
       <nav class="d-flex align-items-center gap-1 flex-wrap small mb-1" :class="{ 'opacity-50': allActive }" :title="allActive ? $t('outputs.all.crumbNote') : ''" :aria-label="$t('outputs.volumeBreadcrumb')" data-testid="pod-outputs-breadcrumb">
         <i class="fa-solid fa-hard-drive text-body-secondary me-1"></i>
@@ -84,6 +84,7 @@
       <div v-else-if="scope === 'all' && volAll.stopped" class="text-warning small mb-1" data-testid="pod-outputs-all-stopped">{{ $t('outputs.all.stopped') }}</div>
       <div v-else-if="scope === 'all' && volAll.error" class="alert alert-warning py-1 px-2 small d-flex align-items-center gap-2 mb-1" data-testid="pod-outputs-all-error"><span data-testid="pod-outputs-all-error-text">{{ volAll.error }}</span><BButton size="sm" variant="outline-primary" data-testid="pod-outputs-all-retry" @click="ensureAll(true)">{{ $t('outputs.all.retry') }}</BButton></div>
       <div v-if="vol.loading" class="text-body-secondary small" data-testid="pod-outputs-volume-loading"><BSpinner small class="me-2" />{{ $t('outputs.volumeLoading', { path: `output/${vol.prefix}`.replace(/\/$/, '') }) }}</div>
+      <div v-else-if="roundMissing" class="alert alert-info py-2 small mb-1" data-testid="pod-outputs-round-none"><i class="fa-solid fa-circle-info me-1"></i>{{ $t('outputs.roundNone', { round: pod.round }) }}</div>
       <div v-else>
         <div class="d-flex align-items-center gap-3 small mb-1" data-testid="pod-outputs-stereo-toggle-row"><label class="mb-0"><input v-model="showStereo" type="checkbox" class="form-check-input me-1" data-testid="pod-outputs-show-stereo" />{{ $t('outputs.showStereo') }}</label></div>
         <div class="d-flex align-items-center gap-3 small mb-1" data-testid="pod-outputs-empty-toggle-row"><label class="mb-0"><input v-model="hideEmpty" type="checkbox" class="form-check-input me-1" data-testid="pod-outputs-hide-empty" />{{ $t('outputs.hideEmpty') }}</label><span v-if="hideEmpty && emptyHidden" class="text-body-secondary" data-testid="pod-outputs-empty-hidden">{{ $t('outputs.emptyHidden', { n: emptyHidden }) }}</span></div>
@@ -256,7 +257,7 @@ import { groupView, setShowIncomplete } from '../utils/dpxcollapse'
 import { runContent, tileName } from '../utils/incomplete'
 import { ensureMatch, expectedFramesOf } from '../utils/edlexpect'
 import { galleryTiles as tilesOf } from '../utils/outputs'
-import { kindOf, viewUrl, galleryTiles, runName, runsForShot, inFolder, narrowToFolder, filterByName, volumeAsRuns, mergeWithVolume, s3Base, sizeText } from '../utils/outputs'
+import { kindOf, viewUrl, galleryTiles, runName, runsForShot, runsForRound, inFolder, narrowToFolder, filterByName, volumeAsRuns, mergeWithVolume, s3Base, sizeText } from '../utils/outputs'
 import { errorText } from '../stores/toast'
 import { sharedImages } from '../utils/imgcache'
 import { sharedThumbs, thumbTimeouts, withTimeout, thumbKey, appReader, createLimiter } from '../utils/thumbs'
@@ -339,17 +340,20 @@ const canZip = !!core?.files?.downloadZip, zipping = ref(false)
 const shot = computed(() => (props.pod.shot && props.pod.shot !== 'All Shots' ? props.pod.shot : ''))
 const onlyShot = ref(true)
 // The folder chosen in the volume browser narrows the pod's own and the saved runs too (Lucas: 'an option to view all or just in the folder selection'): scope 'folder' keeps the runs with files in it, 'all' shows every run of the pod and the volume folder listed.
-const scope = ref((typeof window !== 'undefined' && window.__e2eOutputsScope) || (ui.openFolder ? 'folder' : 'all'))   // All Outputs, unless a folder was opened from elsewhere   // (a browser test seam starts in the folder scope)  // All outputs is the starting scope (the whole tree, one listing); 'Just in the folder I pick' is one click away, from the cache
-const inScope = (rs) => (scope.value === 'folder' && vol.prefix ? rs.map((r) => narrowToFolder(r, vol.prefix)).filter((r) => r.files.length) : rs)
-const shotRuns = computed(() => (shot.value && onlyShot.value ? runsForShot(props.runs, shot.value) : props.runs))
+const scope = ref((typeof window !== 'undefined' && window.__e2eOutputsScope) || (ui.openFolder ? 'folder' : props.pod.round ? 'round' : 'all'))   // ADR-082: a pod with a round opens on This Round   // All Outputs, unless a folder was opened from elsewhere   // (a browser test seam starts in the folder scope)  // All outputs is the starting scope (the whole tree, one listing); 'Just in the folder I pick' is one click away, from the cache
+const inScope = (rs) => ((scope.value === 'folder' || scope.value === 'round') && vol.prefix ? rs.map((r) => narrowToFolder(r, vol.prefix)).filter((r) => r.files.length) : rs)
+const baseRuns = computed(() => (scope.value === 'round' ? runsForRound(props.runs, props.pod.round, shot.value) : props.runs))   // ADR-082
+const shotRuns = computed(() => (shot.value && onlyShot.value ? runsForShot(baseRuns.value, shot.value) : baseRuns.value))
 const shown = computed(() => inScope(shotRuns.value))
-const hidden = computed(() => props.runs.length - shotRuns.value.length)
+const hidden = computed(() => baseRuns.value.length - shotRuns.value.length)
 const hiddenByFolder = computed(() => shotRuns.value.length - shown.value.length)
 const fileCount = (rs) => rs.reduce((n, r) => n + (r.files || []).length, 0)
 
 // The volume source: one prefix at a time (the whole tree takes minutes to list), starting in the pod's shot folder when there is one.
 const vol = reactive({ info: {}, failed: false, restart: false, loaded: false, loading: false, ok: false, reason: '', keysMissing: false, runs: [], folders: [], prefix: '', capped: false, total: 0, shownCount: 0, note: '' })
 let seq = 0
+const roundRoot = ref(null)   // null: not looked up yet; '': the volume has no folder for the pod's round; else its prefix (ADR-082)
+const roundMissing = computed(() => scope.value === 'round' && roundRoot.value === '')
 const VIEW_KEYS = ['ok', 'reason', 'keysMissing', 'runs', 'folders', 'info', 'capped', 'total', 'shownCount', 'note']
 const snapOf = (a, prefix) => {
   const st = (a.sources || []).find((x) => x.id === 'volume-s3') || { ok: false, reason: '' }, runs = volumeAsRuns(a.runs)
@@ -371,6 +375,10 @@ async function loadVolume(prefix, fresh = false) {
     if (mine !== seq) return
     const sn = snapOf(a, prefix)
     folderSnap.value = sn; folderCache.set(sn.prefix, sn); vol.prefix = sn.prefix
+    if (prefix === undefined && props.pod.round) {
+      roundRoot.value = /pod's round/.test(a.start_note || '') ? sn.prefix : ''   // ADR-082: where the core found the round ('' = no folder for it on the volume yet)
+      if (!roundRoot.value && scope.value === 'round' && !scopeTouched) { applyOk(sn); setScope('all', true); return }   // no folder for the round: the window opens as it always did (All Outputs); This Round stays one click away
+    }
     if (allMode.value) applyOk(sn); else showSnap(sn)
   } catch (e) { if (mine === seq) { vol.ok = false; vol.failed = true; vol.runs = []; vol.folders = []; vol.reason = errorText(e); vol.restart = /no core call/i.test(vol.reason); vol.keysMissing = !vol.restart && /S3_ACCESS_KEY|S3 keys/.test(vol.reason) } } finally { if (mine === seq) { vol.loading = false; vol.loaded = true } }
 }
@@ -421,9 +429,12 @@ function stopAll() {
   if (allJobId) historyAPI.outputsCancel?.(allJobId)?.catch?.(() => {})
   if (folderSnap.value) showSnap(folderSnap.value)   // keeps what is loaded: the top level
 }
-function setScope(v) {
+let scopeTouched = false   // the user chose (a button, a folder): the window no longer changes the scope by itself
+function setScope(v, auto = false) {
+  if (!auto) scopeTouched = true
   scope.value = v
   if (v === 'all') { ensureAll(); return }
+  if (v === 'round') { loadVolume(roundRoot.value === null ? undefined : roundRoot.value); return }   // ADR-082: back into the round's folder
   if (folderSnap.value) showSnap(folderSnap.value)   // the folder listing comes back from the cache at once
 }
 // The Outputs window opens at the output folder itself, unless the pod has a round selected (then the core starts in that round's shot folder)
@@ -459,7 +470,7 @@ const batchTotal = computed(() => previewsStore.batch?.total || 0)
 /** What this window generates for (docs/ADR-051): "This folder" (the volume folder that is open: the runs' files in it or inside it, the same rule as the Outputs window's folder scope) or "All outputs" (every run and folder loaded here).
  * It is this window's own choice (it follows the Outputs window's toggle until chosen) and never changes that toggle; the preview batch and the render plan are for exactly these sequences. */
 /** What the window generates for: what the Outputs window has selected (the open folder, or All outputs). No second choice to make; the banner above says which. */
-const genEffective = computed(() => (scope.value === 'folder' && vol.prefix ? 'folder' : 'all'))
+const genEffective = computed(() => ((scope.value === 'folder' || scope.value === 'round') && vol.prefix ? 'folder' : 'all'))
 const runsFor = (which) => (which === 'folder' && vol.prefix ? mergeWithVolume(shotRuns.value.map((r) => narrowToFolder(r, vol.prefix)).filter((r) => r.files.length), folderSnap.value?.runs || vol.runs) : mergeWithVolume(shotRuns.value, which === 'all' && allSnap.value ? allSnap.value.runs : folderSnap.value?.runs || vol.runs))
 const genRuns = computed(() => runsFor(genEffective.value))
 const dpxTiles = (runs) => runs.flatMap((r) => galleryTiles(r.files).filter((tl) => tl.kind === 'dpx'))
@@ -554,7 +565,12 @@ const videoDirs = computed(() => [...new Set(genRuns.value.flatMap((r) => r.file
 function generateFrames() { startJob({ podId: props.pod.id, items: [...frameSeqs.value.map((q) => ({ src_dir: q.src_dir, frames: q.frames, stem: q.stem })), ...videoDirs.value.map((d) => ({ src_dir: d, kind: 'posters' }))], skipExisting: skipExisting.value }) }
 async function clearPreviews() { if (!(await confirm.ask(t('outputs.dpx.clearConfirm', { n: cachedCount.value }), { okLabel: t('outputs.dpx.clearCache') }))) return; try { await sharedThumbs().clear(); await sharedImages().clear(); previewsStore.clearResults(); probeGen++; for (const k of Object.keys(probeMap)) delete probeMap[k]; previewBus.resetTick++; probe(previewItems.value) } finally { cachedCount.value = 0 } }
 const volumeId_ = computed(() => props.volumeId)
-const go = (prefix) => { if (allActive.value || (scope.value === 'all' && volAll.running)) setScope('folder'); return loadVolume(prefix) }
+const inRound = (prefix) => !!roundRoot.value && (prefix === roundRoot.value || String(prefix).startsWith(`${roundRoot.value}/`))
+const go = (prefix) => {
+  if (scope.value === 'round' && inRound(prefix)) return loadVolume(prefix)   // inside the round: stays This Round
+  if (scope.value !== 'folder' && prefix === vol.prefix && folderSnap.value) { setScope('folder'); return Promise.resolve() }   // the folder shown is clicked: "just this folder", from the cached listing
+  if (allActive.value || (scope.value === 'all' && volAll.running) || (scope.value === 'round' && !inRound(prefix))) setScope('folder'); return loadVolume(prefix)
+}   // leaving the round's folder leaves This Round
 /** Folders the volume says are empty (folder_info): greyed with (empty), and hidden by default. */
 let hideTouched = false
 const STEREO_KEY = 'outputs.showStereo'
@@ -608,7 +624,7 @@ function pickSource(o) {
   if (o.kind === 'local') return useStorage(LOCAL)
   if (o.kind === 'filter') {
     srcStorage.value = ''; sourceFilter.value = o.id
-    if (o.id === 'volume' && activeVolumeId.value && scope.value !== 'folder') setScope('folder')   // a big volume cannot be listed whole (hundreds of thousands of frames): its folders are opened one at a time
+    if (o.id === 'volume' && activeVolumeId.value && scope.value === 'all') setScope('folder')   // a big volume cannot be listed whole (hundreds of thousands of frames): its folders are opened one at a time
   } else if (o.kind === 'volume' || o.kind === 'thisvolume') useVolume(o.kind === 'volume' ? o.id : '')
   else useStorage(o.id)
 }

@@ -153,7 +153,6 @@ test('the x button clears the Source back to All Sources (and is absent by defau
 test('with no round or shot on the card the window starts in All Outputs; with a round it starts in the folder scope', async ({ page, api }) => {
   const m = await open(page, api)
   await expect(m.getByTestId('pod-outputs-scope-all')).toHaveClass(/active/)
-  await expect(m.getByTestId('pod-outputs-scope-folder')).not.toHaveClass(/active/)
 })
 
 test('the window opens at the output folder itself (prefix empty) when no round is selected', async ({ page, api }) => {

@@ -30,7 +30,7 @@ test.describe('Auto-publish rows: View In Outputs', () => {
     }
     await expect(page.getByTestId('autopublish-row').first().getByTestId('autopublish-outputs-wrap')).toHaveAttribute('title', 'Open the Outputs window in deliver/archival-087/v002')
     await link.click()
-    await expect(page.getByTestId('pod-outputs-scope-folder')).toHaveClass(/active/)
+    await expect(page.getByTestId('pod-outputs-scope-all')).not.toHaveClass(/active/)   // the folder scope: opened in a folder, no button is lit
   })
   test('the recent and held lists carry the link too (a failed row with no files is disabled)', async ({ page, api }) => {
     on(api, { require_approval: true }); api.state.autopublish = { pending: [], recent: [{ id: 'r1', shot: 'archival-085', version: 2, files: 3, bytes: 1e6, state: 'done', done_at: new Date().toISOString() }, { id: 'r2', shot: 'archival-086', version: 1, files: 0, bytes: 0, state: 'failed', reason: 'x' }] }

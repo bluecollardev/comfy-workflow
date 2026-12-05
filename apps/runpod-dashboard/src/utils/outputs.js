@@ -37,6 +37,18 @@ export function runsWithOutputs(runs) {
 /** The runs of one shot: the workflow's path or the guessed shot contains the shot's name. */
 export const runsForShot = (runs, shot) => (shot ? (runs || []).filter((r) => `${r.workflow || ''} ${r.guess || ''}`.toLowerCase().includes(String(shot).toLowerCase())) : runs || [])
 
+/** The runs of one round (ADR-082): the workflow's path or any file's folder holds the round as whole path segments (`.../<round>/<shot>/...`), so `v001` never matches `v0010`; with a shot, that shot's name too. */
+export const runsForRound = (runs, round, shot) => {
+  const r = String(round || '').trim().toLowerCase()
+  if (!r) return runs || []
+  const esc = r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), re = new RegExp(`(^|[^\\w.-])${esc}($|[^\\w.-])`)
+  const s = shot && shot !== 'All Shots' ? String(shot).toLowerCase() : ''
+  return (runs || []).filter((x) => {
+    const hay = [`${x.workflow || ''} ${x.guess || ''}`, ...(x.files || []).map((f) => f.subfolder || ''), x.folder || ''].join(' ').toLowerCase()
+    return re.test(hay) && (!s || hay.includes(s))
+  })
+}
+
 /** DPX frames: the browser cannot decode them (src/utils/dpx.js does), so the gallery shows a sequence as ONE tile. A frame is `<name>.<number>.dpx` (or `_`/`-`/none before the number); frames differ only by that number. */
 const DPX_FRAME = /^(.*?)([._-]?)(\d+)\.dpx$/i
 export const isDpx = (filename) => /\.dpx$/i.test(String(filename))

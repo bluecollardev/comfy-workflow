@@ -1073,8 +1073,10 @@ export async function mockApi(page, state) {
       let prefix = query.prefix, note
       if (prefix === undefined) {
         prefix = ''
-        const sh = query.shot
-        const hit = sh && [...new Set(s3.files.map((f) => f.key.split('/').slice(0, 2).join('/')))].find((p) => p.endsWith(`/${sh}`))
+        const sh = query.shot, rd = query.round
+        const rhit = rd && [...new Set(s3.files.map((f) => f.key.split('/').slice(0, 2).join('/')))].find((p) => p.endsWith(`/${rd}`))   // ADR-082: output/<top>/<round>/ (the pod's round)
+        if (rhit) { const both = sh && sh !== 'All Shots' && s3.files.some((f) => f.key.startsWith(`${rhit}/${sh}/`)); prefix = both ? `${rhit}/${sh}` : rhit; note = `Started in ${prefix}, the pod's round.` }
+        const hit = !rhit && sh && [...new Set(s3.files.map((f) => f.key.split('/').slice(0, 2).join('/')))].find((p) => p.endsWith(`/${sh}`))
         if (hit) { prefix = hit; note = `Started in ${hit}, the pod's shot.` }
       }
       const under = s3.files.filter((f) => !prefix || f.key.startsWith(`${prefix}/`)), rel = (f) => (prefix ? f.key.slice(prefix.length + 1) : f.key)

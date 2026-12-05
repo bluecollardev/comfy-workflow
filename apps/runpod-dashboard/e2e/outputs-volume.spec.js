@@ -61,7 +61,7 @@ test('with a shot on the pod the folder scope starts in output/*/<shot>/ (the wi
   await expect(m.getByTestId('pod-outputs-scope-all')).toHaveClass(/active/)   // All outputs is the default
   await expect(m.getByTestId('pod-outputs-crumb')).toHaveText(['output', 'proxy_v004', 'archival-084'])
   await expect(m.getByTestId('pod-outputs-run')).toHaveCount(5)   // every folder
-  await m.getByTestId('pod-outputs-scope-folder').click()
+  await m.getByTestId('pod-outputs-crumb').last().click()
   await expect(m.getByTestId('pod-outputs-run')).toHaveCount(1)
   expect(api.state.outputCalls.find((c) => !c.all).shot).toBe('archival-084')
 })
