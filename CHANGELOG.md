@@ -6,6 +6,7 @@ completed items move here. Commit hashes are on `develop`.
 ## v1.9.14 (2026-12-05)
 
 - **feat(volumes): the file explorer shows Size, Date Created and Date Modified for every row, folders included** (headed columns, nothing behind a menu). S3 gives a folder none of them, so the files in it are listed (three folders at a time, at most 60 rows, two levels down) and added up: Size is their total (`≥` when some folders inside were not opened), Date Modified the newest file, Date Created the oldest. S3 keeps no creation time, so for a file Date Created is when it was written; the column's tooltip says so.
+- **Released without the gate** (Lucas: "skip tests and release quick"). Only `e2e/volumes.spec.js` (12 tests) was run on this change, and it passed.
 
 ## v1.9.13 (2026-12-05)
 
