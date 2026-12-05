@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.10.7 (2026-12-05)
+
+- **feat(queue): Dismiss "Not A Graph" in the Failures list.** One click (after a confirm with the count) hides every failure that only says a file is not a graph (`handoff.json`, `api.json`), the noise an older version left beside real graphs (126 entries on one PC); failures of real graphs stay, and Show Dismissed brings them back. Spec in `queue-failures.spec.js`.
+
 ## v1.10.6 (2026-12-05)
 
 - **fix(queue): `handoff.json` is not a graph, and a graph the pod cannot convert falls back to its `api.json`.** The `qc72-v002` shots hold three files: `<shot>__qc72.json` (the UI graph), `api.json` (its API-format twin, which ComfyUI queues as it is) and `handoff.json` (a manifest naming both with checksums). The queue picked `handoff.json` for four shots and failed "is not a UI graph". It is now left out of a round's graphs, and when the pod's page cannot build the API graph from the UI graph ("the page returned no API graph", as on `archival-093`) the `api.json` beside it is queued instead. A task whose only failures are "is not a graph" files (what the older version listed beside the real graph) is now **done**, not failed: Imports said failed while Generations said done for the same shot. Tests: `runflows.test.ts`, `queue.test.ts`.

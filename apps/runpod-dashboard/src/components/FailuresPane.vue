@@ -4,6 +4,7 @@
       <h6 class="mb-0">{{ $t('queue.fail.title', { n: fl.count }) }}</h6>
       <span class="ms-auto d-inline-flex gap-2">
         <BButton v-if="fl.items.length" size="sm" variant="outline-light" :disabled="bulk" data-testid="failures-dismiss-all" @click="dismissAll">{{ $t('queue.fail.dismissAll') }}</BButton>
+        <BButton v-if="notGraph.length" size="sm" variant="outline-light" :disabled="bulk" data-testid="failures-dismiss-notgraph" @click="dismissNotGraph">{{ $t('queue.fail.dismissNotGraph', { n: notGraph.length }) }}</BButton>
         <BButton v-if="fl.dismissedCount || fl.showDismissed" size="sm" variant="outline-secondary" :pressed="fl.showDismissed" data-testid="failures-show-dismissed" @click="fl.toggleDismissed()">{{ $t('queue.fail.showDismissed', { n: fl.dismissedCount }) }}</BButton>
       </span>
     </div>
@@ -77,6 +78,17 @@ async function dismissAll() {
     if (!plan?.count) return
     if (!(await confirm.ask(t('queue.fail.dismissAllMessage', { n: plan.count }), { title: t('queue.fail.dismissAllTitle'), okLabel: t('queue.fail.dismissAll'), danger: false }))) return
     await fl.dismissAll()
+  } catch (e) { bulkError.value = errorText(e) } finally { bulk.value = false }
+}
+/** Files that are not graphs (handoff.json, api.json) that an older version queued beside the real graph: their failures are noise, and one click hides them all. */
+const notGraph = computed(() => fl.items.filter((f) => /is not a (UI )?graph/i.test(f.message || '')))
+async function dismissNotGraph() {
+  bulk.value = true; bulkError.value = ''
+  try {
+    const ids = notGraph.value.map((f) => f.id)
+    if (!ids.length) return
+    if (!(await confirm.ask(t('queue.fail.dismissNotGraphMessage', { n: ids.length }), { title: t('queue.fail.dismissNotGraphTitle'), okLabel: t('queue.fail.dismissNotGraphOk'), danger: false }))) return
+    await fl.dismiss(ids)
   } catch (e) { bulkError.value = errorText(e) } finally { bulk.value = false }
 }
 async function restoreAll() { bulk.value = true; bulkError.value = ''; try { await fl.restoreAll() } catch (e) { bulkError.value = errorText(e) } finally { bulk.value = false } }
