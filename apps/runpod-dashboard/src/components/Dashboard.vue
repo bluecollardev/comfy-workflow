@@ -166,7 +166,9 @@ async function deletePicked() {
   const message = [t('dashboard.confirmDeleteMany', { n: ids.length }), '', ...lines, '', t('dashboard.confirmDeleteManyNote'), ...(logNote ? [logNote] : [])].join('\n')
   if (!(await confirm.ask(message, { okLabel: t('dashboard.deleteManyOk', { n: ids.length }) }))) return
   const failed = []
-  for (const id of ids) { const r = await pods.remove(id); if (!r?.ok) failed.push(id) }
+  let next = 0   // eight deletes at a time, the list reloaded once at the end
+  await Promise.all(Array.from({ length: Math.min(8, ids.length) }, async () => { while (next < ids.length) { const id = ids[next++]; const r = await pods.remove(id, { noLoad: true }); if (!r?.ok) failed.push(id) } }))
+  await pods.load()
   picked.value = new Set(failed)
   if (!failed.length) endSelecting()
 }

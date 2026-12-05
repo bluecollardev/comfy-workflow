@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.24 (2026-12-05)
+
+- **perf(pods): Delete Selected runs eight deletes at a time** (it was one after another) and reloads the pod list once at the end instead of after each. A failed one stays ticked, as before.
+- Gate: not run (quick patch). `e2e/dashboard.spec.js` passed.
+
 ## v1.9.23 (2026-12-05)
 
 - **fix(sync): Auto Sync no longer re-sends a folder whose target listing is slow.** The whole-tree listing of a folder (`aws s3 ls --recursive`) timed out after 3 minutes on `project` (the target holds a pod's renders and caches), and the push then sent every file again, each pass. The listing now gets 60 s; if it fails or times out, only the folders this PC has are listed, one level at a time, 8 at once (more than 4,000 folders: every file is sent, with the warning as before), and a folder that timed out goes straight to that on the next pass.
