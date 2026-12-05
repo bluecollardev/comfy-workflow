@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.10.0 (2026-12-05)
+
+- Rolls up v1.9.16–v1.9.24: Local PC to volume and to a storage in Sync (ADR-080), skipping what the target already has (ADR-081), progressive parallel planning, the slow-listing fallback, Purge Failed, and parallel pod delete.
+- Gate: passed in full (core 1755, browser 1076, real app 36). One browser test, `outputs-collapse.spec.js:113` (362-frame paging), timed out twice under load and passed on the third try; flaky, not caused by this release.
+
 ## v1.9.24 (2026-12-05)
 
 - **perf(pods): Delete Selected runs eight deletes at a time** (it was one after another) and reloads the pod list once at the end instead of after each. A failed one stays ticked, as before.
