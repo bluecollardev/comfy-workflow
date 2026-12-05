@@ -337,6 +337,8 @@
     "defaultDiffusion": "Default diffusion model file",
     "modelsHelp": "Put into every graph a pod runs that has exactly one such loader; a pod can choose its own. Blank: the graph keeps its own.",
     "idleHelp": "Stop a pod after this long with nothing queued. 0 = never.",
+    "s3SinglePart": "Upload each file in one request (S3)",
+    "s3SinglePartHint": "Fallback: turn on if uploads over RunPod's S3 fail with SignatureDoesNotMatch on CreateMultipartUpload. Files over 5 GB then cannot be uploaded this way.",
     "syncParallel": "Parallel uploads",
     "syncParallelHelp": "rsync streams at a time on a push over SSH, 1 to 16: one per top-level folder, or, when a folder has fewer of those than this, the files themselves split into this many streams. The uplink is the limit; streams keep it full across thousands of files.",
     "folders": "Folders",

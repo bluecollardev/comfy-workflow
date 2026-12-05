@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as mounts from '../src/mounts.js'
@@ -111,6 +111,8 @@ describe('the S3 transport', () => {
     const env = sync.s3ProcessEnv((n) => ({ RUNPOD_S3_ACCESS_KEY: 'k', RUNPOD_S3_SECRET_KEY: 's' } as Record<string, string>)[n] ?? '', base)
     expect(env.AWS_REQUEST_CHECKSUM_CALCULATION).toBe('when_required'); expect(env.AWS_RESPONSE_CHECKSUM_VALIDATION).toBe('when_required')
     expect(env).toEqual({ PATH: '/bin', AWS_ACCESS_KEY_ID: 'k', AWS_SECRET_ACCESS_KEY: 's', ...sync.AWS_CHECKSUM_ENV })
+    const one = sync.s3ProcessEnv((n) => ({ RUNPOD_S3_ACCESS_KEY: 'k', RUNPOD_S3_SECRET_KEY: 's' } as Record<string, string>)[n] ?? '', base, true)
+    expect(readFileSync(one.AWS_CONFIG_FILE!, 'utf8')).toMatch(/multipart_threshold = 5GB/); expect(env.AWS_CONFIG_FILE).toBeUndefined()
   })
 })
 

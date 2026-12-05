@@ -182,6 +182,9 @@
           </BFormGroup>
         </BCol>
       </BRow>
+      <BFormCheckbox v-if="!forPod" v-model="cfg.s3_single_part" :value="true" :unchecked-value="false" switch class="mb-2" data-testid="cfg-s3-single-part">
+        {{ $t('config.s3SinglePart') }} <span class="text-body-secondary">{{ $t('config.s3SinglePartHint') }}</span>
+      </BFormCheckbox>
       <BFormCheckbox v-if="!forPod" v-model="cfg.apply_by_default" :value="true" :unchecked-value="false" switch class="mb-2" data-testid="cfg-apply-default">
         {{ $t('config.applyDefault') }} <span class="text-body-secondary">{{ $t('config.applyDefaultHint') }}</span>
       </BFormCheckbox>
