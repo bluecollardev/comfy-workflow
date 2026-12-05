@@ -107,6 +107,9 @@ test.describe('volumes: browse and erase', () => {
     const dialog = await openVolumes(page)
     await dialog.locator('[data-testid="volume"][data-id="vol2"]').getByTestId('volume-browse').click()
     const files = page.getByTestId('volume-files-modal')
+    // a folder row shows its size and last modified in the row itself, no click: the files in it are listed and added up (README.md, 611 B, is in comfy-shared)
+    const row = files.locator('[data-testid="volume-level-row"][data-name="comfy-shared"]')
+    await expect(row).toContainText('611 B'); await expect(row.getByTestId('volume-level-modified')).toContainText('2026-11-18 22:01'); await expect(row.getByTestId('volume-level-created')).toContainText('2026-11-18 22:01'); await expect(files.getByTestId('volume-level-head')).toContainText('Date Created')
     await files.locator('[data-testid="volume-level-folder"]', { hasText: 'comfy-shared' }).click()
     await expect(files.getByTestId('volume-level-current')).toHaveAttribute('data-path', '/workspace/comfy-shared')
     await expect(files.getByTestId('volume-level-row')).toHaveCount(3)   // models, workflows and README.md: this folder only
@@ -115,7 +118,7 @@ test.describe('volumes: browse and erase', () => {
     await expect(files.getByTestId('volume-level-folder')).toHaveText(['proxy_v005'])
     await files.locator('[data-testid="volume-level-crumb"][data-path="/workspace"]').click()
     await expect(files.getByTestId('volume-level-folder')).toHaveText(['comfy-shared', 'plates'])
-    expect(api.state.levelCalls).toEqual(['/workspace', '/workspace/comfy-shared', '/workspace/comfy-shared/workflows', '/workspace'])   // one call per click
+    expect(api.state.levelCalls).toEqual(expect.arrayContaining(['/workspace', '/workspace/comfy-shared', '/workspace/comfy-shared/workflows']))   // a call per click, plus the folder rows' own size and date (one folder at a time)
     expect(api.state.browsed || []).toEqual([])   // no pod listing job
     await files.getByTestId('volume-level-filter').fill('zzz')
     await expect(files.getByTestId('volume-level-nomatch')).toBeVisible()
