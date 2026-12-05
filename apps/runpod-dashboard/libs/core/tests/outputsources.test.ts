@@ -94,6 +94,7 @@ describe('volume-s3 source', () => {
       [`${P}/canalv2-non-nf-qc72-v0010/archival-071/c.mp4`]: [10, '2026-12-05 18:02:00'],
       [`${P}/canalv2-non-nf-qc72-v002/archival-102/d.png`]: [10, '2026-12-05 18:03:00'],
     })
+    for (let i = 0; i < 40; i++) TREE[`${O}/zz-other-${String(i).padStart(2, '0')}/x/f.png`] = [1, '2026-12-01 10:00:00']   // dozens of other top folders sort after it: the round's folder must still be found
     const r = await outputsources.volumeS3.list({ volume_id: VOL, shot: 'All Shots', round: 'canalv2-non-nf-qc72-v001' }, opts())
     expect(r.prefix).toBe('canalv2-production/canalv2-non-nf-qc72-v001'); expect(r.start_note).toMatch(/pod's round/)
     expect(r.runs.map((x) => x.folder).sort()).toEqual(['canalv2-production/canalv2-non-nf-qc72-v001/archival-071', 'canalv2-production/canalv2-non-nf-qc72-v001/archival-087'])

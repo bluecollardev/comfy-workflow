@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.10.3 (2026-12-05)
+
+- **fix(outputs): This Round finds the round's folder on a volume with many top folders.** The lookup read only 12 of the ~80 top folders of the output tree (the ones named like the round first, the rest in reverse order), so a round under `canalv2-production` was "not found" and the window fell back to All Outputs. It now checks every top folder, eight at a time, stopping at the first hit. Core test with 40 extra folders (fails on the old code).
+
 ## v1.10.2 (2026-12-05)
 
 - **fix(outputs): a saved run of another pod now plays from the volume (PNGs and videos).** `archival-071…mp4` and `archival-102…png` were written by a stopped sibling pod, and the viewer asked the pod you opened for it: 404 (that was the real cause of the "codec" message, and of Make Preview's ffmpeg 404). Saved runs of a different pod read through the volume (`s3file://`), and their `workspace/comfy-shared/output/` folder prefix is stripped from the key. Spec in `outputs-saved.spec.js`.
