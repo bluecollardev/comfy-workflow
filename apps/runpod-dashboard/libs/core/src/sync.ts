@@ -147,10 +147,13 @@ export function s3Env(lookup: (name: string) => string = settings.lookup): Recor
   return { AWS_ACCESS_KEY_ID: access, AWS_SECRET_ACCESS_KEY: secret }
 }
 
+/** AWS CLI 2.23+ adds a CRC checksum to every upload by default; RunPod's S3 API does not take it and answers SignatureDoesNotMatch on CreateMultipartUpload (every file over 8 MiB; small files, sent as one PutObject, went through: Binc's log, 2026-12-05, aws-cli 2.40.3). `when_required` sends the checksum only where an operation demands it. */
+export const AWS_CHECKSUM_ENV = { AWS_REQUEST_CHECKSUM_CALCULATION: 'when_required', AWS_RESPONSE_CHECKSUM_VALIDATION: 'when_required' } as const
+
 /** The whole environment an `aws` call to RunPod's S3 runs in: the app's keys over the shell's. A profile or session token left in the shell (AWS_PROFILE, AWS_DEFAULT_PROFILE, AWS_SESSION_TOKEN) would sign with the wrong credentials (SignatureDoesNotMatch on CreateMultipartUpload), so they are dropped, as panama.ts does. */
 export function s3ProcessEnv(lookup: (name: string) => string = settings.lookup, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const { AWS_PROFILE: _p, AWS_DEFAULT_PROFILE: _d, AWS_SESSION_TOKEN: _t, ...rest } = base
-  return { ...rest, ...s3Env(lookup) }
+  return { ...rest, ...AWS_CHECKSUM_ENV, ...s3Env(lookup) }
 }
 
 export interface S3Options { mountPath?: string; dryRun?: boolean; exclude?: string[]; /** a push over S3 skips symbolic links (`--no-follow-symlinks`): following one is how a 2.1 TB tree fills a volume; rsync copies a link as a link, so the two transports agree that the contents are not sent */ noFollow?: boolean }

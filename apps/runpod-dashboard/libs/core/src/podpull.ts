@@ -1171,7 +1171,7 @@ export function withAwsRetry(inner: AwsRunner): AwsRunner {
 }
 const realAws: AwsRunner = withAwsRetry((args, env, o) => spawnAws(args, env, o))
 const spawnAws: AwsRunner = (args, env, o = {}) => new Promise((res) => {
-  const c = spawn('aws', args, { env: { ...process.env, ...env, AWS_EC2_METADATA_DISABLED: 'true' } })
+  const c = spawn('aws', args, { env: { ...process.env, AWS_REQUEST_CHECKSUM_CALCULATION: 'when_required', AWS_RESPONSE_CHECKSUM_VALIDATION: 'when_required', ...env, AWS_EC2_METADATA_DISABLED: 'true' } })
   let stdout = '', stderr = '', stalled = false, lines = 0, timer: NodeJS.Timeout | null = null
   const stop = () => { if (timer) clearTimeout(timer); o.signal?.removeEventListener('abort', onAbort) }
   const arm = () => { if (!o.stallMs) return; if (timer) clearTimeout(timer); timer = setTimeout(() => { stalled = true; c.kill('SIGKILL') }, o.stallMs) }
