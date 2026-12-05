@@ -2649,6 +2649,8 @@
     "recentlyCopied": "Recently copied ({n})",
     "logs": "Logs",
     "watching": "Watching",
+    "watchingCollapse": "Hide what is being watched",
+    "watchingExpand": "Show what is being watched",
     "watchingNone": "Nothing is being watched. Turn on Auto sync in a pod's Sync window.",
     "paused": "Auto sync is paused",
     "resume": "Resume",

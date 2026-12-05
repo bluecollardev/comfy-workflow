@@ -3,6 +3,12 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.18 (2026-12-05)
+
+- **fix(sync): the total of a push over S3 follows aws.** A push showed "22.4 GB of 18.2 GB" and "1285 of 11640 files" at 100%: more files turned up after the count. The run's total now follows aws's own running estimate (`Completed X/~Y`), the files in proportion, and the file total is a floor. The count's walker also asks the filesystem when it gives no entry type (exFAT, NTFS, network disks) instead of skipping the entry.
+- **feat(queue): Syncs > Watching collapses** to its heading and count, and stays as it was left.
+- Gate: not run (Lucas: quick patch). The core suite and `e2e/sync-explorer.spec.js` were.
+
 ## v1.9.17 (2026-12-05)
 
 - **feat(sync): Local PC syncs to a storage.** The Sync window From "Local PC and this volume over S3 (no pod)" now offers the volume and each storage (Wasabi or your own) as targets, one at a time; the Local PC row of Network Volumes has a Sync button. A storage target is `storage:<id>` (push only, the storage's own keys, no pod); the MCP `sync` tool takes it as `pod_id`. Not tried against a real bucket. docs/ADR-080.

@@ -267,6 +267,21 @@ test.describe('Sync explorer', () => {
     await expect(q.getByTestId('syncs-finished-empty')).toBeVisible()
   })
 
+  test('Watching can be collapsed to its heading and count, and stays as it was left', async ({ page, api }) => {
+    setSyncs(api, { watch: watchState() })
+    await page.goto('/')
+    const q = await openQueue(page)
+    await expect(q.getByTestId('syncs-watching-count')).toHaveText('2')
+    await expect(q.getByTestId('syncs-pull-row')).toBeVisible()
+    await q.getByTestId('syncs-watching-toggle').click()
+    await expect(q.getByTestId('syncs-pull-row')).toBeHidden(); await expect(q.getByTestId('syncs-push-row')).toBeHidden()
+    await expect(q.getByTestId('syncs-watching-toggle')).toHaveAttribute('aria-expanded', 'false'); await expect(q.getByTestId('syncs-watching-count')).toBeVisible()
+    await page.reload(); const q2 = await openQueue(page)
+    await expect(q2.getByTestId('syncs-pull-row')).toBeHidden()
+    await q2.getByTestId('syncs-watching-toggle').click()
+    await expect(q2.getByTestId('syncs-pull-row')).toBeVisible()
+  })
+
   test('Watching: pull rows with state, reconcile times, cursor and pending; push rows with folders, debounce and times', async ({ page, api }) => {
     setSyncs(api, { watch: watchState() })
     await page.goto('/')
