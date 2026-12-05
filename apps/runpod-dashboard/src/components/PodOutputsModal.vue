@@ -454,12 +454,14 @@ const previewsOpen = ref(false)
 const graphFails = ref([])
 onMounted(async () => { try { const r = await failuresAPI.list(); graphFails.value = r.old ? [] : r.items } catch { graphFails.value = [] } })
 const when = (v) => { const d = v ? new Date(v) : null; return !d || Number.isNaN(d.getTime()) ? '' : d.toLocaleString() }
+/** "X is not a UI graph": a manifest or API twin that an older version queued as a graph. It produced nothing to fix, and the shot's real output is fine, so it is no Generation Error. */
+const NOT_A_GRAPH = /is not a (UI )?graph/i
 const genErrors = computed(() => {
   const out = [], j = fpState.job && fpState.job.pod_id === props.pod.id ? fpState.job : null
   if (j?.error) out.push({ id: `job|${j.id}`, kind: 'frames', what: j.current || j.items?.[0]?.src_dir || '', reason: j.error, time: when(j.finished_at || j.started_at) })
   for (const f of j?.failed || []) out.push({ id: `fr|${j.id}|${f.src_dir}|${f.frame}`, kind: 'frame', what: `${f.src_dir}/${f.frame}`, reason: f.reason, time: when(j.finished_at || j.started_at) })
   for (const [k, r] of Object.entries(previewsStore.results || {})) if (r?.status === 'error') out.push({ id: `pv|${k}`, kind: 'sequence', what: k.split('|').filter(Boolean).slice(1).join('/') || k, reason: r.reason || '', time: '' })
-  for (const f of graphFails.value) if (f.pod_id === props.pod.id) out.push({ id: `gf|${f.id}`, kind: 'graph', what: [f.shot, f.graph].filter(Boolean).join(' / '), reason: f.message || f.error || '', time: when(f.time) })
+  for (const f of graphFails.value) if (f.pod_id === props.pod.id && !NOT_A_GRAPH.test(f.message || f.error || '')) out.push({ id: `gf|${f.id}`, kind: 'graph', what: [f.shot, f.graph].filter(Boolean).join(' / '), reason: f.message || f.error || '', time: when(f.time) })
   return out
 })
 // The batch is the app's job (stores/previews.js): it goes on when this window is closed and shows in the Queue's Generations.
