@@ -28,7 +28,7 @@ const dirs = (m) => m.getByTestId('pod-outputs-folder-name')
 test.describe('All outputs', () => {
   test('All outputs is the default: opening asks for the whole tree at once (all=1, no prefix, whatever folder the pod\'s shot pre-selected), with the loader and live counts, then lists every folder; the header and folder buttons come from the full listing', async ({ page, api }) => {
     const m = await open(page, api, { allJob: true, allSteps: 3, folderInfo: { zzz_empty: { empty: true } } })
-    await expect(m.getByTestId('pod-outputs-scope-all')).toHaveClass(/active/); await expect(m.getByTestId('pod-outputs-scope-folder')).not.toHaveClass(/active/)
+    await expect(m.getByTestId('pod-outputs-scope-all')).toHaveClass(/active/)
     await expect(m.getByTestId('pod-outputs-all-loading')).toBeVisible()
     await expect(m.getByTestId('pod-outputs-run')).toHaveCount(0)   // nothing of the one-folder listing leaks in while the full one runs
     await expect(m.getByTestId('pod-outputs-scope-count')).toHaveCount(0)
@@ -49,7 +49,7 @@ test.describe('All outputs', () => {
     const m = await open(page, api, { allJob: true, allSteps: 1 })
     await expect(m.getByTestId('pod-outputs-run')).toHaveCount(4, { timeout: 8000 })
     const n = api.state.outputCalls.length
-    await m.getByTestId('pod-outputs-scope-folder').click()
+    await m.getByTestId('pod-outputs-crumb').last().click()
     await expect(m.getByTestId('pod-outputs-run')).toHaveCount(1); await expect(m.getByTestId('pod-outputs-breadcrumb')).not.toHaveClass(/opacity-50/)
     await m.getByTestId('pod-outputs-scope-all').click()
     await expect(m.getByTestId('pod-outputs-run')).toHaveCount(4); await expect(m.getByTestId('pod-outputs-all-loading')).toHaveCount(0)
@@ -80,7 +80,7 @@ test.describe('All outputs', () => {
     await expect.poll(() => api.state.allCancels).toEqual(['olist-1'])
     expect(allCalls(api)).toHaveLength(1)
     api.state.s3Outputs.allHang = false; api.state.s3Outputs.allSteps = 1
-    await m.getByTestId('pod-outputs-scope-folder').click(); await m.getByTestId('pod-outputs-scope-all').click()
+    await m.getByTestId('pod-outputs-crumb').last().click(); await m.getByTestId('pod-outputs-scope-all').click()
     await expect(m.getByTestId('pod-outputs-all-loading')).toBeVisible()   // not stuck on the stopped state
     await expect(m.getByTestId('pod-outputs-run')).toHaveCount(4, { timeout: 8000 }); expect(allCalls(api)).toHaveLength(2)
     await expect(m.getByTestId('pod-outputs-all-stopped')).toHaveCount(0)
@@ -123,7 +123,7 @@ test.describe('All outputs', () => {
   })
   test('an older core that ignores all falls back to the folder scope (the old behaviour): no loader, no error, one request for all', async ({ page, api }) => {
     const m = await open(page, api, { noAll: true })
-    await expect(m.getByTestId('pod-outputs-scope-folder')).toHaveClass(/active/, { timeout: 6000 }); await expect(m.getByTestId('pod-outputs-all-loading')).toHaveCount(0); await expect(m.getByTestId('pod-outputs-all-error')).toHaveCount(0)
+    await expect(m.getByTestId('pod-outputs-scope-all')).not.toHaveClass(/active/, { timeout: 6000 }); await expect(m.getByTestId('pod-outputs-all-loading')).toHaveCount(0); await expect(m.getByTestId('pod-outputs-all-error')).toHaveCount(0)
     await expect(m.getByTestId('pod-outputs-run')).toHaveCount(1)
     await m.getByTestId('pod-outputs-scope-all').click(); expect(allCalls(api)).toHaveLength(1)   // not asked again and again
   })

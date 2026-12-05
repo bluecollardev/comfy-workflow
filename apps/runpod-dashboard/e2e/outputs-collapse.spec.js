@@ -275,7 +275,7 @@ test('Outputs: the list of runs is paged: 10 a page by default, Next goes to pag
   await expect(rows).toHaveCount(20)
   await expect(m.getByTestId('outputs-pager-next')).toBeDisabled()
   const scope = m.getByTestId('pod-outputs-scope-all')
-  if (await scope.count()) { await m.getByTestId('pod-outputs-scope-folder').click().catch(() => {}); await scope.click().catch(() => {}); await expect(m.getByTestId('outputs-pager-page')).toHaveText(/Page 1 of/) }
+  if (await scope.count()) { await scope.click().catch(() => {}); await expect(m.getByTestId('outputs-pager-page')).toHaveText(/Page 1 of/) }
 })
 
 test('Names are shortened in the MIDDLE so tiles stay distinguishable; the full name is in the tooltip', async ({ page, api }) => {

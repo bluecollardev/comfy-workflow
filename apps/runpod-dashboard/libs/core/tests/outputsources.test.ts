@@ -86,6 +86,22 @@ describe('volume-s3 source', () => {
     const rnd = await outputsources.volumeS3.list({ volume_id: VOL, shot: 'archival-080', round: 'proxy_v005' }, opts())
     expect(rnd.prefix).toBe('proxy_v005/archival-080')
   })
+  it('starts in output/<top>/<round>/ for a pod with a round and no shot, or <round>/<shot>/ with one (ADR-082), never a round that only shares a prefix', async () => {
+    const P = `${O}/canalv2-production`
+    Object.assign(TREE, {
+      [`${P}/canalv2-non-nf-qc72-v001/archival-071/a.mp4`]: [10, '2026-12-05 18:00:00'],
+      [`${P}/canalv2-non-nf-qc72-v001/archival-087/b.mp4`]: [10, '2026-12-05 18:01:00'],
+      [`${P}/canalv2-non-nf-qc72-v0010/archival-071/c.mp4`]: [10, '2026-12-05 18:02:00'],
+      [`${P}/canalv2-non-nf-qc72-v002/archival-102/d.png`]: [10, '2026-12-05 18:03:00'],
+    })
+    const r = await outputsources.volumeS3.list({ volume_id: VOL, shot: 'All Shots', round: 'canalv2-non-nf-qc72-v001' }, opts())
+    expect(r.prefix).toBe('canalv2-production/canalv2-non-nf-qc72-v001'); expect(r.start_note).toMatch(/pod's round/)
+    expect(r.runs.map((x) => x.folder).sort()).toEqual(['canalv2-production/canalv2-non-nf-qc72-v001/archival-071', 'canalv2-production/canalv2-non-nf-qc72-v001/archival-087'])
+    const s = await outputsources.volumeS3.list({ volume_id: VOL, shot: 'archival-087', round: 'canalv2-non-nf-qc72-v001' }, opts())
+    expect(s.prefix).toBe('canalv2-production/canalv2-non-nf-qc72-v001/archival-087')
+    const none = await outputsources.volumeS3.list({ volume_id: VOL, round: 'canalv2-nothing-v009' }, opts())
+    expect(none.prefix).toBe(''); expect(none.start_note).toMatch(/canalv2-nothing-v009/)
+  })
   it('is unavailable with the reason when the S3 keys are missing, and starts nothing', async () => {
     delete process.env.RUNPOD_S3_ACCESS_KEY
     const a = await outputsources.volumeS3.available({ volume_id: VOL }, opts())

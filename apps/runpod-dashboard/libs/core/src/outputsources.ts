@@ -107,16 +107,26 @@ async function volumeOfCtx(ctx: OutputCtx, opts: ListOpts): Promise<string> {
 const baseName = (k: string) => k.slice(k.lastIndexOf('/') + 1)
 const dirName = (k: string) => (k.includes('/') ? k.slice(0, k.lastIndexOf('/')) : '')
 
-/** Where a pod's shot lives: the first output/<top>/<shot>/ (the pod's round's folder first, then the highest-sorted top folder). */
-async function startPrefix(volumeId: string, ctx: OutputCtx, opts: ListOpts): Promise<{ prefix: string; note?: string }> {
-  const shot = (ctx.shot || '').trim()
-  if (!shot || shot === 'All Shots' || !/^[\w.-]{1,80}$/.test(shot)) return { prefix: '' }
+/** Where a pod's work lives (ADR-082): output/<top>/<round>/<shot>/ or <round>/ when the pod has a round (the folder is named exactly like the round), else the first output/<top>/<shot>/ (the pod's round's folder first, then the highest-sorted top folder). */
+export async function startPrefix(volumeId: string, ctx: OutputCtx, opts: ListOpts): Promise<{ prefix: string; note?: string }> {
+  const ok = (s: string) => !!s && /^[\w.\/-]{1,120}$/.test(s) && !s.includes('..')
+  const shot = (ctx.shot || '').trim(), round = (ctx.round || '').trim()
+  const hasShot = !!shot && shot !== 'All Shots' && ok(shot) && !shot.includes('/'), hasRound = ok(round) && !round.startsWith('/')
+  if (!hasShot && !hasRound) return { prefix: '' }
   const top = (await volumeround.listPrefix(volumeId, OUTPUT_ROOT, { recursive: false }, opts)).filter((k) => k.key.endsWith('/')).map((k) => k.key.slice(OUTPUT_ROOT.length + 1, -1)).sort()
-  const ordered = [...top.filter((t) => ctx.round && t.includes(ctx.round)), ...top.filter((t) => !(ctx.round && t.includes(ctx.round))).reverse()].slice(0, 12)
-  for (const t of ordered) {
-    const sub = await volumeround.listPrefix(volumeId, `${OUTPUT_ROOT}/${t}`, { recursive: false }, opts)
-    if (sub.some((k) => k.key === `${OUTPUT_ROOT}/${t}/${shot}/`)) return { prefix: `${t}/${shot}`, note: `Started in ${t}/${shot}, the pod's shot.` }
+  const ordered = [...top.filter((t) => round && t.includes(round)), ...top.filter((t) => !(round && t.includes(round))).reverse()].slice(0, 12)
+  const subs = new Map<string, string[]>()
+  const subOf = async (t: string) => { if (!subs.has(t)) subs.set(t, (await volumeround.listPrefix(volumeId, `${OUTPUT_ROOT}/${t}`, { recursive: false }, opts)).map((k) => k.key)); return subs.get(t)! }
+  if (hasRound) for (const t of ordered) {
+    if (!(await subOf(t)).includes(`${OUTPUT_ROOT}/${t}/${round}/`)) continue
+    if (hasShot) {
+      const inner = (await volumeround.listPrefix(volumeId, `${OUTPUT_ROOT}/${t}/${round}`, { recursive: false }, opts)).map((k) => k.key)
+      if (inner.includes(`${OUTPUT_ROOT}/${t}/${round}/${shot}/`)) return { prefix: `${t}/${round}/${shot}`, note: `Started in ${t}/${round}/${shot}, the pod's round and shot.` }
+    }
+    return { prefix: `${t}/${round}`, note: `Started in ${t}/${round}, the pod's round.` }
   }
+  if (!hasShot) return { prefix: '', note: `No output folder for the round ${round} yet: showing the top level.` }
+  for (const t of ordered) if ((await subOf(t)).includes(`${OUTPUT_ROOT}/${t}/${shot}/`)) return { prefix: `${t}/${shot}`, note: `Started in ${t}/${shot}, the pod's shot.` }
   return { prefix: '', note: `No output folder for the shot ${shot}: showing the top level.` }
 }
 
