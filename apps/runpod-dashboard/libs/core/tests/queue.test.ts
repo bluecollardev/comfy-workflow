@@ -246,6 +246,31 @@ describe('the pool default card shows in the queue too', () => {
   })
 })
 
+describe("the account's GPU limit (ADR-084)", () => {
+  it('a run waits while the account has no GPU free (other pods count), and starts when one stops', async () => {
+    queue.resetGpuLimit()
+    let used = 16
+    const w = world([], 4, { gpuBudget: async () => ({ used, limit: 16, ids: ['other1'] }) }) as any
+    w.clock = Date.parse('2026-12-05T12:00:00Z')
+    await queue.importRound(ROUND, { shots: ['cgi-042'], approved_by: 'L' })
+    w.pull.state = 'done'; await queue.tick(); await queue.tick()
+    let t = tasks().find((x) => x.shot === 'cgi-042')!
+    expect(t.state).toBe('waiting'); expect(w.created).toEqual([]); expect(t.stage).toMatch(/waiting for GPU capacity: 16 of 16/)
+    used = 15; w.clock += queue.CARD_RETRY_MS + 1; await queue.tick()
+    t = tasks().find((x) => x.shot === 'cgi-042')!
+    expect(t.state).toBe('running'); expect(w.created).toHaveLength(1)
+  })
+  it.each([["This account's plan allows 16 concurrent GPUs across Pods and Serverless; 16 are in use.", /GPU limit/], ['RunPod is limiting requests: retrying at 18:04', /limiting requests/]])("RunPod's own answer %s waits instead of failing", async (msg, stage) => {
+    queue.resetGpuLimit()
+    const w = world([], 4, { createPod: async () => { throw new Error(msg) } }) as any
+    w.clock = Date.parse('2026-12-05T12:00:00Z')
+    await queue.importRound(ROUND, { shots: ['cgi-042'], cards: { 'cgi-042': 'rtxpro6000' }, approved_by: 'L' })
+    w.pull.state = 'done'; await queue.tick(); await queue.tick()
+    const t = tasks().find((x) => x.shot === 'cgi-042')!
+    expect(t.state).toBe('waiting'); expect(t.attempts).toBe(1); expect(t.stage).toMatch(stage)
+  })
+})
+
 describe('no card free', () => {
   it('a run waits and asks again later instead of failing', async () => {
     const w = world() as any

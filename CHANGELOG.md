@@ -3,6 +3,12 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.10.5 (2026-12-05)
+
+- **fix(queue): the import waits for a free GPU instead of failing at the account's limit** (ADR-084). Before it creates or resumes a pod, a run counts every running pod's GPUs on the account (a 2-GPU pod counts 2) against the plan's limit (16, learned from RunPod's message); when full it waits and asks again every minute. RunPod's own "plan allows N concurrent GPUs" and rate-limit (429) answers now wait too, where they failed the task.
+- **fix(queue): `api.json` is not a graph.** A round's API-format twin was queued and failed "is not a UI graph".
+- Tests: core `queue.test.ts` (3 new).
+
 ## v1.10.4 (2026-12-05)
 
 - **fix(outputs): no whole-volume listing unless All Outputs is picked.** When a pod's round had no folder on the volume the window jumped to All Outputs by itself and started "Listing every folder on the volume…". It now stays on This Round, says there is no folder for it yet and shows the top level; All Outputs lists the tree only when you pick it. Spec in `outputs-volume.spec.js`.
