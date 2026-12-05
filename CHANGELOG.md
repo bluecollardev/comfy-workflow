@@ -3,6 +3,13 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.10.11 (2026-12-05)
+
+- **fix(run): a timed-out /prompt no longer queues the graph twice.** `cgi-072` (v022) failed with "The operation was aborted due to timeout" while the pod went on to run it, and the retry would have queued it again. After an abort the run now looks in the pod's own queue for its prompt (it carries `extra_data.pod_manager.workflow`) and adopts it; the wait is 120 s, not 60.
+- **fix(run): outputs ComfyUI ignores are no longer silent.** An accepted prompt can still carry `node_errors` (here `rife_v4.26.safetensors` missing from a loader's list, ten outputs dropped). The run log now warns with the count, the first node and the reason.
+- **fix(run): `<shot>/references/*.json` are not graphs.** `creature-266_..._editorial_reference.json` was queued and failed "is not a graph"; references are left out of the workflow list and of an import's graphs.
+- Not fixed: graphs with several Writes cannot be chunked and run out of RAM on pods of 175 and 264 GiB (`creature-266`, `archival-083` repair, `cgi-042b`, `archival-071`). `promptsafety.test.ts` covers the three above.
+
 ## v1.10.10 (2026-12-05)
 
 - **fix(outputs): "is not a UI graph" is no Generation Error.** The Outputs window's Generation Errors banner listed the old `handoff.json` / `api.json` "is not a UI graph" failures beside a shot that had produced all 72 frames (archival-104). Those failures made nothing to fix, so the banner skips them (the Queue's Failures list keeps them, with Dismiss "Not A Graph").

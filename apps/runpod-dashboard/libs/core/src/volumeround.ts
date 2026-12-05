@@ -143,7 +143,7 @@ export async function describeRound(volumeId: string, round: string, opts: Volum
       if (d.graphs.length) break
     }
   }
-  d.graphs = d.graphs.filter((g) => !/(^|[-_/])api\.json$/i.test(g.path) && !/(^|\/)handoff\.json$/i.test(g.path))   // API-format twins (api.json, x_api.json) are not UI graphs: running one failed with "is not a UI graph"
+  d.graphs = d.graphs.filter((g) => !/(^|[-_/])api\.json$/i.test(g.path) && !/(^|\/)handoff\.json$/i.test(g.path) && !/(^|\/)references\//i.test(g.path))   // API-format twins (api.json, x_api.json) are not UI graphs: running one failed with "is not a UI graph"
   d.round = round   // the id the window knows it by (with its folder, when it has one)
   // a graph's path is as the pod's Workflows panel names it, relative to workflows/: under the rounds folder when there is one (whichever adapter wrote it)
   if (root) for (const g of d.graphs) g.path = `${root}/${g.path.startsWith(`${root}/`) ? g.path.slice(root.length + 1) : g.path}`
