@@ -7,6 +7,7 @@ completed items move here. Commit hashes are on `develop`.
 
 - **fix(sync): uploads over RunPod's S3 no longer fail with SignatureDoesNotMatch on large files.** Binc's log (aws-cli 2.40.3): small files went up, every file over 8 MiB failed at `CreateMultipartUpload`. AWS CLI 2.23+ adds a checksum to uploads by default and RunPod's S3 API rejects the signature; every `aws` call the app makes now sets `AWS_REQUEST_CHECKSUM_CALCULATION` and `AWS_RESPONSE_CHECKSUM_VALIDATION` to `when_required`. Not confirmed against a real volume yet.
 - **feat(config): fallback "Upload each file in one request (S3)"** in the Default Configuration (`s3_single_part`, default off). If the checksum fix is not enough, it raises the CLI's multipart threshold to 5 GB through a private AWS config file, so no file uses multipart; a file over 5 GB then cannot be uploaded this way.
+- **fix(autosync): "Map ComfyUI-Shared first" for a pod whose own configuration has no ComfyUI-Shared folder** now falls back to the Default Configuration's folder. Not reproduced on a real pod; found by reading the code.
 
 ## v1.9.15 (2026-12-05)
 
