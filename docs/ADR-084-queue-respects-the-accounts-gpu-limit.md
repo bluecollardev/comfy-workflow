@@ -17,6 +17,8 @@ On Brynley's PC a `qc72-v002` import (pods at once: 6) failed task after task wi
 
 5. **`handoff.json` is a manifest, not a graph** (it names the shot's UI graph and its `api.json` with checksums): it is left out of a round's graphs. **A graph the pod cannot convert falls back to its API twin:** when the pod's page returns no API graph for `<shot>__qc72.json`, the `api.json` beside it is queued as it is (it is already what ComfyUI queues); with no twin the failure stands. The twin is never queued as a graph of its own, so a shot does not run twice. (`qc72-v002`: 071, 077, 083, 084 failed on `handoff.json`, 093 on the conversion.)
 
+6. **A file that is not a graph does not fail a task.** The older version queued `handoff.json` and `api.json` beside the real graph: the graph ran (Generations: done) while the task counted the extra files as failed (Imports: failed). Failures that say "is not a (UI) graph" are now left out of the failed count, so such a task is done, with the note in its events.
+
 ## Not done
 
 - A setting for the limit (it is learned from RunPod's message, 16 until then).

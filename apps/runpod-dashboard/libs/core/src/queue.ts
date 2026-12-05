@@ -534,13 +534,16 @@ async function follow(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> 
   const j = t.job_id ? deps.runJob(t.job_id) : null
   if (!j) { finish(t, imp, 'failed', 'The run job is gone (the app restarted?).'); return true }
   if (j.state === 'running') { const stage = `running ${j.ok + j.failed}/${j.results.length} graphs${j.failed ? `, ${j.failed} failed` : ''}`; if (t.stage !== stage) { t.stage = stage; return true } return false }
-  ev(t, `finished: ${j.ok} ok, ${j.failed} failed of ${j.results.length}`)
+  // a file that is not a graph (handoff.json, api.json listed beside the real graph by an older version) is not a failed graph: when nothing else failed the task is done
+  const notGraph = j.results.filter((r) => r.state === 'failed' && /is not a (UI )?graph/i.test(r.error ?? '')).length
+  const failedN = j.failed - notGraph
+  ev(t, `finished: ${j.ok} ok, ${failedN} failed of ${j.results.length}${notGraph ? ` (${notGraph} file${notGraph === 1 ? '' : 's'} that ${notGraph === 1 ? 'is' : 'are'} not a graph left out)` : ''}`)
   const hours = (deps.now().getTime() - new Date(t.started_at!).getTime()) / 3_600_000
   imp.spent_usd = Math.round((imp.spent_usd + (t.price ?? imp.price_per_hour ?? 0) * hours) * 100) / 100
-  t.detail = `${j.ok} ok, ${j.failed} failed of ${j.results.length}`
+  t.detail = `${j.ok} ok, ${failedN} failed of ${j.results.length}`
   if (j.state !== 'cancelled' && j.results.some((r) => r.state === 'failed' && r.oom) && await escalateTask(t, imp, j)) return true   // out of memory: on to a bigger card, no person needed
-  const firstErr = j.results.find((r) => r.error)
-  finish(t, imp, j.state === 'cancelled' ? 'cancelled' : j.failed ? 'failed' : 'done', j.failed ? `${firstErr?.path}: ${firstErr?.error}` : undefined)
+  const firstErr = j.results.find((r) => r.error && !/is not a (UI )?graph/i.test(r.error))
+  finish(t, imp, j.state === 'cancelled' ? 'cancelled' : failedN > 0 ? 'failed' : 'done', failedN > 0 ? `${firstErr?.path}: ${firstErr?.error}` : undefined)
   if (t.state === 'done' && imp.generate_outputs) await startOutputs(t, imp)   // the completion hook: Generate Outputs (then Publish) on this pod
   return true
 }

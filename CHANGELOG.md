@@ -5,7 +5,7 @@ completed items move here. Commit hashes are on `develop`.
 
 ## v1.10.6 (2026-12-05)
 
-- **fix(queue): `handoff.json` is not a graph, and a graph the pod cannot convert falls back to its `api.json`.** The `qc72-v002` shots hold three files: `<shot>__qc72.json` (the UI graph), `api.json` (its API-format twin, which ComfyUI queues as it is) and `handoff.json` (a manifest naming both with checksums). The queue picked `handoff.json` for four shots and failed "is not a UI graph". It is now left out of a round's graphs, and when the pod's page cannot build the API graph from the UI graph ("the page returned no API graph", as on `archival-093`) the `api.json` beside it is queued instead. Tests: `runflows.test.ts`.
+- **fix(queue): `handoff.json` is not a graph, and a graph the pod cannot convert falls back to its `api.json`.** The `qc72-v002` shots hold three files: `<shot>__qc72.json` (the UI graph), `api.json` (its API-format twin, which ComfyUI queues as it is) and `handoff.json` (a manifest naming both with checksums). The queue picked `handoff.json` for four shots and failed "is not a UI graph". It is now left out of a round's graphs, and when the pod's page cannot build the API graph from the UI graph ("the page returned no API graph", as on `archival-093`) the `api.json` beside it is queued instead. A task whose only failures are "is not a graph" files (what the older version listed beside the real graph) is now **done**, not failed: Imports said failed while Generations said done for the same shot. Tests: `runflows.test.ts`, `queue.test.ts`.
 
 ## v1.10.5 (2026-12-05)
 

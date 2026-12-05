@@ -271,6 +271,16 @@ describe("the account's GPU limit (ADR-084)", () => {
   })
 })
 
+describe('a file that is not a graph', () => {
+  it('does not fail a task: only "is not a UI graph" failures beside a graph that ran leave it done', async () => {
+    const w = world([{ id: 'p1', name: 'h100-1', state: 'running' }])
+    await queue.importRound(ROUND, { approved_by: 'Lucas', shots: ['cgi-042'] })
+    await queue.tick(); w.pull.state = 'done'; await queue.tick(); await queue.tick(); await queue.tick()
+    const r = w.runs.get('rj1')!; r.state = 'failed'; r.err = 'r/cgi-042/handoff.json: r/cgi-042/handoff.json is not a UI graph (it has no nodes list).'; await queue.tick()
+    const t = tasks()[1]; expect(t.state).toBe('done'); expect(t.detail).toMatch(/0 failed/)
+  })
+})
+
 describe('no card free', () => {
   it('a run waits and asks again later instead of failing', async () => {
     const w = world() as any
