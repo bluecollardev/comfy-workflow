@@ -73,12 +73,12 @@ export const usePodsStore = defineStore('pods', () => {
 
   const LABEL = { Stop: 'toast.stopPod', Resume: 'toast.resumePod', Delete: 'toast.deletePod' }
   const DONE = { Stop: 'toast.podStopped', Resume: 'toast.podResumed', Delete: 'toast.podDeleted' }
-  async function act(podId, action, label) {
+  async function act(podId, action, label, o = {}) {
     busyPodId.value = podId
     pending.value = { ...pending.value, [podId]: label.toLowerCase() }
     actionError.value = null
     const r = await toast.run(t(LABEL[label]), () => action(podId), { ok: t(DONE[label]), onError: (msg) => (actionError.value = msg) })
-    if (r.ok) await load()   // the list and the stats
+    if (r.ok && !o.noLoad) await load()   // the list and the stats (a batch loads once at the end)
     busyPodId.value = null
     const { [podId]: _done, ...rest } = pending.value; pending.value = rest
     return r
@@ -195,7 +195,7 @@ export const usePodsStore = defineStore('pods', () => {
 
   /** The pod as RunPod describes it, for the card's details panel. */
   const details = (id) => podsAPI.details(id)
-  const remove = (id) => act(id, podsAPI.deletePod, 'Delete')
+  const remove = (id, o) => act(id, podsAPI.deletePod, 'Delete', o)
 
   return { sync, syncStarted, syncEnded, syncEvent, syncRecover, stats, pods, dryRun, initialLoading, refreshing, loadError, actionError, busyPodId, pending, load, rename, setRound, setShot, renameRound, deleteRound, refreshList, startAutoRefresh, stopAutoRefresh, create, stop, stopAll, resume, remove, details, recreate, hostFull, setIdle, config, setConfig }
 })
