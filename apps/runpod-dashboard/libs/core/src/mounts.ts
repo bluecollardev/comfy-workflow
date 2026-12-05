@@ -253,6 +253,8 @@ export interface MountsConfig {
   /** The VAE and diffusion model a pod's workflows use unless the pod has its own choice (ADR-042); '' = the graph's own */
   models: { vae: string; diffusion_model: string }
   pull_shared: string[]      // which ComfyUI-Shared subfolders a pull brings back down (default: output)
+  /** Per mapped folder (project, plates, custom names): an explicit on or off for Sync and Auto Sync, set on the Local PC card. A folder not listed keeps its usual default (the project and ComfyUI-Shared on; plates only with a named yes; custom folders only when asked). */
+  sync_folders: Record<string, boolean>
   sync_shared: string[]      // which ComfyUI-Shared subfolders a push carries: input, models, output, workflows (a pod's own configuration can differ from the default)
   sync_parallel: number      // rsync streams at a time on a push (1..16); the uplink is the limit, streams keep it full across small files
   /** Auto sync for each pod created under this configuration (default off; Pull on, Push off); enabled needs approved_by */
@@ -346,6 +348,7 @@ export function defaults(): MountsConfig {
     models: { vae: '', diffusion_model: '' },
     sync_parallel: 8,   // streams at a time: the uplink is the limit and more streams keep it full across many small files (was 4)
     sync_shared: [...SYNC_SHARED_DEFAULT],
+    sync_folders: {},
     pull_shared: [...PULL_SHARED_DEFAULT],
     auto_sync: { ...AUTO_SYNC_DEFAULT },
     auto_publish: { ...AUTO_PUBLISH_DEFAULT },
@@ -402,6 +405,7 @@ export function normalize(data: Partial<MountsConfig>): MountsConfig {
     sync_parallel: data.sync_parallel ?? d.sync_parallel,
     pull_shared: Array.isArray(data.pull_shared) ? SYNC_SHARED.filter((x) => data.pull_shared!.includes(x)) : d.pull_shared,
     sync_shared: Array.isArray(data.sync_shared) ? SYNC_SHARED.filter((x) => data.sync_shared!.includes(x)) : d.sync_shared,
+    sync_folders: data.sync_folders && typeof data.sync_folders === 'object' && !Array.isArray(data.sync_folders) ? Object.fromEntries(Object.entries(data.sync_folders as Record<string, unknown>).filter(([k, v]) => k.trim() && typeof v === 'boolean').map(([k, v]) => [k.trim(), v as boolean])) : {},
     pull_any_card: data.pull_any_card !== false,   // absent means on
     default_gpu: typeof data.default_gpu === 'string' && data.default_gpu.trim() ? data.default_gpu.trim() : d.default_gpu,   // absent or empty: the default; an unknown card is refused by validate
     auto_cards: Array.isArray(data.auto_cards) ? [...new Set(data.auto_cards.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean))] : [],   // unknown keys are refused by validate

@@ -230,3 +230,21 @@ test('An older core ("no core call autosync.*"): defaults, no banner, and saving
   await expect(sec.getByTestId('volume-autosync-error')).toContainText('Restart the app')
   expect(errors).toEqual([])
 })
+
+test('Banner: many quiet rows collapse into one summary; Show Details opens them; Hide takes one away; an error is never grouped', async ({ page, api }) => {
+  const pods = ['aaaaaaaa1', 'bbbbbbbb2', 'cccccccc3', 'dddddddd4'].map((id, i) => item({ pod_id: id, pod_name: `pod-${i}`, state: 'syncing', files_done: 5 }))
+  setStatus(api, [...pods, item({ pod_id: 'eeeeeeee5', pod_name: 'pod-bad', state: 'error', error: 'boom' })])
+  await page.goto('/')
+  await expect(page.getByTestId('autosync-summary')).toContainText('4 pods syncing')
+  await expect(page.getByTestId('autosync-item')).toHaveCount(1)   // only the error shows on its own
+  await expect(page.getByTestId('autosync-item')).toHaveAttribute('data-state', 'error')
+  await expect(page.getByTestId('autosync-hide')).toHaveCount(0)   // an error is dismissed, not hidden
+  await page.getByTestId('autosync-expand').click()
+  await expect(page.getByTestId('autosync-item')).toHaveCount(5); await expect(page.getByTestId('autosync-summary')).toHaveCount(0)
+  await page.getByTestId('autosync-hide').first().click()
+  await expect(page.getByTestId('autosync-item')).toHaveCount(4)
+  await page.getByTestId('autosync-collapse').click()   // 3 quiet rows are still more than two
+  await page.getByTestId('autosync-hide-all').click()
+  await expect(page.getByTestId('autosync-summary')).toHaveCount(0)
+  await expect(page.getByTestId('autosync-item')).toHaveCount(1)   // the error stays
+})

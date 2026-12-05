@@ -1,0 +1,58 @@
+<template>
+  <div class="mt-2 border rounded p-2" data-testid="local-folders">
+    <div class="fw-semibold small">{{ $t('volumes.foldersTitle') }}</div>
+    <div class="form-text mt-0 mb-2">{{ $t('volumes.foldersHelp2') }}</div>
+    <div v-if="error" class="text-danger small mb-2" data-testid="local-folders-error">{{ error }}</div>
+    <div v-if="!rows.length" class="small text-body-secondary" data-testid="local-folders-none">{{ $t('volumes.localNotMapped') }}</div>
+    <template v-for="r in rows" :key="r.key">
+      <div class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0 py-1" data-testid="local-folder" :data-key="r.key">
+        <input :id="`lf-${r.key}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="on(r)" :disabled="busy || !r.local" data-testid="local-folder-switch" @change="setFolder(r, $event.target.checked)" />
+        <label class="mb-0 fw-semibold" :for="`lf-${r.key}`">{{ label(r) }}</label>
+        <code class="text-body-secondary text-break">{{ r.local || $t('volumes.localNotMapped') }}</code>
+        <span v-if="r.key === 'plates'" class="text-warning">{{ $t('volumes.platesNeedYes') }}</span>
+      </div>
+      <div v-if="r.key === 'comfy-shared'" class="ms-4" data-testid="local-shared-folders">
+        <div v-for="d in SHARED" :key="d" class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0 py-1" data-testid="local-shared-folder" :data-key="d">
+          <input :id="`lfs-${d}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="shared.includes(d)" :disabled="busy || !on(r)" data-testid="local-shared-switch" @change="setShared(d, $event.target.checked)" />
+          <label class="mb-0" :for="`lfs-${d}`">{{ d }}</label>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup>
+/**
+ * LocalFolders: the Local PC card's folders, each with a switch (Sync and Auto Sync). ComfyUI-Shared sits in the list with its own subfolders under it (input, models, node-packs, output, workflows: the
+ * config's `sync_shared`); every other mapped folder (project, plates, custom ones) is `sync_folders[key]`. A folder with no entry keeps its default. The whole saved configuration is put back with the one
+ * change (a partial put would reset the blocks it leaves out).
+ */
+import { onMounted, ref } from 'vue'
+import { mountsAPI } from '../api/mounts'
+import { errorText } from '../stores/toast'
+import { t } from '../i18n'
+
+const SHARED = ['input', 'models', 'node-packs', 'output', 'workflows']
+const DEFAULT_ON = new Set(['project', 'comfy-shared'])
+const rows = ref([]), cfg = ref({}), shared = ref([]), error = ref(''), busy = ref(false)
+const emit = defineEmits(['changed'])
+const label = (r) => (r.key === 'comfy-shared' ? 'ComfyUI-Shared' : r.key === 'project' ? t('volumes.folderProject') : r.key === 'plates' ? t('volumes.folderPlates') : r.key)
+const on = (r) => { const v = (cfg.value.sync_folders || {})[r.key]; return v === undefined ? DEFAULT_ON.has(r.key) : v }
+
+async function load() {
+  try {
+    const res = await mountsAPI.get()
+    cfg.value = res?.config || {}; shared.value = [...(cfg.value.sync_shared || [])]
+    rows.value = (res?.folders || []).filter((r) => r.key !== 'workflows' && (r.local || r.key === 'project' || r.key === 'plates' || r.key === 'comfy-shared') && !(r.custom && !r.local))
+    error.value = ''
+  } catch (e) { error.value = errorText(e) }
+}
+async function save(next) {
+  busy.value = true
+  try { await mountsAPI.save({ ...cfg.value, ...next }); error.value = ''; await load(); emit('changed') } catch (e) { error.value = errorText(e); await load() } finally { busy.value = false }
+}
+const setFolder = (r, v) => save({ sync_folders: { ...(cfg.value.sync_folders || {}), [r.key]: v } })
+const setShared = (d, v) => save({ sync_shared: SHARED.filter((x) => (x === d ? v : shared.value.includes(x))) })
+onMounted(load)
+defineExpose({ load })
+</script>

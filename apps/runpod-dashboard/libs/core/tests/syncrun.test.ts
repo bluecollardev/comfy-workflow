@@ -117,6 +117,27 @@ describe('sync from the app', () => {
     expect((await syncrun.countFor({ pod_id: 'p1', direction: 'pull' })).without_renders).toBeUndefined()   // a pull brings the renders back: one figure
   })
 
+  it('a sync can name a volume with no pod (volume:<id>): the volume id, the default folders, and no pod lookup', async () => {
+    expect(syncrun.volumeOnlyId('volume:abc123')).toBe('abc123'); expect(syncrun.volumeOnlyId('p1')).toBe(''); expect(syncrun.volumeOnlyId('volume:')).toBe('')
+    expect(syncrun.volumeIdFor('volume:abc123')).toBe('abc123')
+    const cfg = mounts.defaults(); cfg.dry_run = true; cfg.folders.project = fakeTree(dir); mounts.save(cfg)
+    expect((await syncrun.transportFor('volume:abc123')).reason).toMatch(/no-spend mode/)
+    const events: syncrun.SyncEvent[] = []
+    expect(await syncrun.run({ pod_id: 'volume:abc123', direction: 'push' }, (e) => events.push(e), new AbortController().signal)).toMatchObject({ failed: 0, cancelled: false })
+  })
+
+  it('sync_folders (the Local PC card switches): off drops a folder from a push, on adds a custom one; ComfyUI-Shared off takes the graphs with it; a named request still wins', () => {
+    const cfg = mounts.defaults(); cfg.folders.project = fakeTree(dir); cfg.folders['comfy-shared'] = fakeTree(dir); cfg.custom = [{ name: 'extras', local: dir, mode: 'rw' } as never]; mounts.save(cfg)
+    const keys = (c: Partial<typeof cfg>, extra: object = {}) => { mounts.save({ ...cfg, ...c }); return syncrun.planFor({ pod_id: 'p1', direction: 'push', ...extra }).map((x) => x.key) }
+    expect(keys({})).toEqual(expect.arrayContaining(['project', 'comfy-shared']))
+    expect(keys({ sync_folders: { project: false } })).not.toContain('project')
+    expect(keys({ sync_folders: { 'comfy-shared': false } })).not.toEqual(expect.arrayContaining(['comfy-shared']))
+    expect(keys({ sync_folders: { 'comfy-shared': false } })).not.toContain('workflows')
+    expect(keys({ sync_folders: { extras: true } })).toContain('extras')
+    expect(keys({})).not.toContain('extras')
+    expect(keys({ sync_folders: { project: false } }, { only: ['project'] })).toContain('project')
+  })
+
   it('over SSH: a listing per folder, the root stream first, then up to sync_parallel streams; rsync 23 and 24 are warnings, any other code a failure; the next folder starts either way', async () => {
     const cfg = mounts.defaults(); cfg.folders.project = fakeTree(dir); cfg.folders.plates = dir; cfg.sync_parallel = 2; mounts.save(cfg)
     const copies: string[][] = []; const listings: string[][] = []

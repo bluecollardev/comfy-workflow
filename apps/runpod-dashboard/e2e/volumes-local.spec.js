@@ -13,7 +13,7 @@ test('the This PC row is built in, present even with no volumes (after the volum
   const d = modalOf(page), row = d.getByTestId('volume-local')
   await expect(row).toBeVisible()
   const order = await d.getByTestId('volumes-list').locator(':scope > .list-group-item').evaluateAll((els) => els.map((e) => e.dataset.testid)); expect(order.indexOf('volume-local')).toBeGreaterThanOrEqual(0); expect(order.at(-1)).toBe('volume-bh'); expect(order.indexOf('volume-local')).toBe(order.length - 2)   // before BH (last), after any volumes and storages
-  await expect(row.getByTestId('volume-local-name')).toHaveText('ComfyUI-Shared'); await expect(row.getByTestId('volume-local-id')).toHaveText('This PC')
+  await expect(row.getByTestId('volume-local-name')).toHaveText('Local PC'); await expect(row.getByTestId('volume-local-id')).toHaveText('Mapped folders')
   await expect(row.getByTestId('volume-local-badge')).toHaveText('Local'); await expect(row.getByTestId('volume-local-builtin')).toHaveText(t('storage.builtin'))
   await expect(row.getByTestId('volume-local-facts')).toContainText(SHARED); await expect(row.getByTestId('volume-local-facts')).toContainText('250 GB free')
   for (const id of ['volume-delete', 'volume-resize', 'volume-clone', 'volume-erase', 'volume-use-default', 'volume-sync-btn', 'volume-browse']) await expect(row.getByTestId(id)).toHaveCount(0)

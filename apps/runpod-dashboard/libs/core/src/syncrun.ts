@@ -101,10 +101,13 @@ export const TEST_DIR = '80_TEST-BUCKET'
 
 /** The effective configuration for a pod: its own, else the default. */
 const configFor = (podId: string) => podconfigs.get(podId) ?? mounts.load()
+/** A sync can name a VOLUME instead of a pod: `volume:<id>` (no pod, over RunPod's S3 API, the Default Configuration's folders). It is what "This PC and this volume, no pod" sends. */
+export const VOLUME_ONLY = 'volume:'
+export const volumeOnlyId = (podId: string): string => (String(podId ?? '').startsWith(VOLUME_ONLY) ? String(podId).slice(VOLUME_ONLY.length).trim() : '')
 
 /** The volume this pod's sync reaches, for the journal: its own configuration's, else the Default Configuration's network or Shared volume. */
 /** The pod's volume: its own saved configuration, else the volume last seen while it ran (a STOPPED pod has none in the RunPod API), else the Default Configuration's. */
-export const volumeIdFor = (podId: string): string => { const own = podconfigs.get(podId)?.network_volume_id, d = mounts.load(); return (own || podvolume.recall(podId) || d.network_volume_id || d.shared_volume_id || '').trim() }
+export const volumeIdFor = (podId: string): string => { const only = volumeOnlyId(podId); if (only) return only; const own = podconfigs.get(podId)?.network_volume_id, d = mounts.load(); return (own || podvolume.recall(podId) || d.network_volume_id || d.shared_volume_id || '').trim() }
 
 export const DEFAULT_PARALLEL = 8, MAX_PARALLEL = 32
 /** How many files are copied at once for a `paths` sync (and the auto pull): the pod's own configuration's sync_parallel, else the Default Configuration's, else 8; clamped 1..32. */
@@ -158,7 +161,13 @@ export function planFor(request: SyncRequest, warn: (msg: string) => void = () =
   }
   if (req.direction === 'pull') return sync.pullPlan(cfg, sync.listShots(cfg.folders.project || ''), only)
   if (req.plates && !req.approved_by?.trim()) throw bad('Plates leaving this PC need a named yes: give approved_by (shared/governance/policy/agent-permissions.md)')
-  const steps = sync.plan(cfg, only, !!req.plates, warn)
+  let steps = sync.plan(cfg, only, !!req.plates, warn)
+  if (!only.size) {   // no folders named in the request: the Local PC card's switches decide (sync_folders; a folder not listed keeps its default)
+    const sf = cfg.sync_folders ?? {}, on = (k: string) => sf[k] !== false
+    steps = steps.filter((s) => on(s.key === 'workflows' ? 'comfy-shared' : s.key))
+    const extra = mounts.folderRows(cfg).filter((r) => r.custom && sf[r.key] === true).map((r) => r.key)
+    if (extra.length) steps = [...steps, ...sync.plan(cfg, new Set(extra), false, warn).filter((s) => extra.includes(s.key))]
+  }
   // the graphs step puts the repo's workflows into ComfyUI-Shared/workflows: unchecked, it goes too
   return req.shared && !req.shared.includes('workflows') ? steps.filter((s) => s.key !== 'workflows') : steps
 }
@@ -290,13 +299,15 @@ export interface Transport { kind: 'ssh' | 's3' | 'none'; reason: string; volume
 export async function transportFor(podId: string, client?: rp.RunPodClient): Promise<Transport> {
   const cfg = configFor(podId)
   if (mounts.dryRun(mounts.load())) return { kind: 'ssh', reason: `no-spend mode: the copy is simulated, up to ${cfg.sync_parallel} streams` }
-  const raw = await rp.getPod(podId, client)
-  if (!raw) return { kind: 'none', reason: `No pod ${podId}` }
-  if ((raw.runtime?.uptimeInSeconds ?? 0) > 0) {
+  const only = volumeOnlyId(podId)
+  if (String(podId ?? '').startsWith(VOLUME_ONLY) && !only) return { kind: 'none', reason: 'Which volume? (volume:<id>)' }
+  const raw = only ? null : await rp.getPod(podId, client)
+  if (!only && !raw) return { kind: 'none', reason: `No pod ${podId}` }
+  if (raw && (raw.runtime?.uptimeInSeconds ?? 0) > 0) {
     try { const { host, port } = sync.sshTarget(raw); return { kind: 'ssh', reason: `over SSH into the running pod (${host}:${port}), up to ${cfg.sync_parallel} rsync streams at a time`, host, port } }
     catch (e) { return { kind: 'none', reason: (e as Error).message } }
   }
-  const vid = raw.networkVolumeId || cfg.network_volume_id
+  const vid = only || raw?.networkVolumeId || cfg.network_volume_id
   if (!vid) return { kind: 'none', reason: 'The pod is off and has no network volume: start it, or give it a volume' }
   const v = await volumeInfo(vid, client)
   if (!v) return { kind: 'none', reason: `The pod is off and its volume ${vid} is not on this account` }

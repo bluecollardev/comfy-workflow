@@ -126,7 +126,7 @@ const realDeps = (): Deps => ({
   tail: (vol) => journal.tail(vol),
   files: remoteFiles,
   localRoot: (id) => mounts.folderRows(cfgOf(id)).find((r) => r.key === 'comfy-shared')?.local || null,
-  mappedFolders: (id) => mounts.folderRows(cfgOf(id)).filter((r) => r.local && r.exists && r.key !== 'comfy-shared' && r.key !== 'workflows').map((r) => ({ key: r.key, local: r.local })),
+  mappedFolders: (id) => mounts.folderRows(cfgOf(id)).filter((r) => r.local && r.exists && r.key !== 'comfy-shared' && r.key !== 'workflows' && cfgOf(id).sync_folders?.[r.key] !== false).map((r) => ({ key: r.key, local: r.local })),   // the Local PC card's switch: off = not pushed
   stat: async (abs) => { try { const s = await fsStat(abs); return s.isFile() ? { size: s.size, mtimeMs: s.mtimeMs } : null } catch { return null } },
   run: (req, send, signal) => syncrun.run(req, send, signal),
   reconcile: (vol, extra) => changes.reconcile(vol, { extra }),

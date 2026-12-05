@@ -152,7 +152,7 @@
     <BAlert v-if="volumesError" :model-value="true" variant="warning" class="small py-2" data-testid="sync-volumes-error"><i class="fa-solid fa-triangle-exclamation me-2"></i>{{ volumesError }}</BAlert>
     <BAlert v-for="(m, i) in targetErrors" :key="`te-${i}`" :model-value="true" variant="danger" class="small py-2" data-testid="sync-target-start-error"><i class="fa-solid fa-circle-xmark me-2"></i>{{ m }}</BAlert>
     <template v-if="!jobsCount && opened">
-      <template v-if="from.type === 'pod' && pod.id && !podRunShown">
+      <template v-if="from.type === 'pod' && pod.id && !pod.id.startsWith('volume:') && !podRunShown">
         <SyncPlanCard v-for="id in to.storages" :key="`vs:${id}:${cardGen}`" kind="volumesync" :card-key="`vs:${id}`" :title="$t('syncTargets.storageTarget', { name: storageName(id) })" :request="{ volume_id: volumeId, storage_id: id, pod_id: pod.id }" @state="onCard(`vs:${id}`, $event)" />
       </template>
       <template v-if="runOn">
@@ -210,7 +210,7 @@ const targetErrors = ref([])
 const jobsRef = ref(null), jobsRunning = ref(false), jobsCount = ref(0), cardGen = ref(0)
 const opened = ref(false)             // From is settled (the pod or the volume): sections plan only after that
 const podId = ref('')               // the running pod on this volume that a pod sync uses (the From's dropdown)
-const pod = computed(() => pods.pods.find((p) => p.id === podId.value) || { id: '', name: '' })
+const pod = computed(() => pods.pods.find((p) => p.id === podId.value) || (podId.value.startsWith('volume:') ? { id: podId.value, name: props.volumeName || podId.value.slice(7) } : { id: '', name: '' }))   // volume:<id> = this PC and the volume over S3, no pod
 /** The running pods on this volume that have SSH: the volume's own list (RunPod), else the pods that say they are on it. */
 const runningPods = computed(() => {
   if (!props.volumeId) return []
@@ -233,7 +233,7 @@ const onLoaded = (l) => { lists.value = { ...lists.value, storages: l.storages }
 watch(from, (f) => { if (f.type === 'pod') podId.value = f.id }, { deep: true })
 function onCard(key, st) { if (st) cards.value = { ...cards.value, [key]: st }; else { const { [key]: _gone, ...rest } = cards.value; cards.value = rest } }
 const bsKey = (id) => `bs:${from.value.type}:${from.value.id}:${id}`
-const activeKeys = computed(() => new Set([...(from.value.type === 'pod' && pod.value.id ? to.value.storages.map((id) => `vs:${id}`) : []), ...(runOn.value ? bucketTargets.value.map(bsKey) : []), ...(downloadOn.value ? [`ss:${from.value.type}:${from.value.id}`] : [])]))
+const activeKeys = computed(() => new Set([...(from.value.type === 'pod' && pod.value.id && !pod.value.id.startsWith('volume:') ? to.value.storages.map((id) => `vs:${id}`) : []), ...(runOn.value ? bucketTargets.value.map(bsKey) : []), ...(downloadOn.value ? [`ss:${from.value.type}:${from.value.id}`] : [])]))
 const openCards = computed(() => Object.entries(cards.value).filter(([k]) => activeKeys.value.has(k) && !startedKeys.value.includes(k)))
 const readyCards = computed(() => openCards.value.filter(([, c]) => c.ready))
 const anyListing = computed(() => openCards.value.some(([, c]) => c.phase === 'listing'))
