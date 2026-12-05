@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.13 (2026-12-05)
+
+- **fix(activity): the log reader takes up to 100 pods** (it stopped at 20: "Showing the logs of 20 of the 54 selected pods"), reading 8 at a time so a big selection is not one burst of RunPod and SSH calls.
+
 ## v1.9.12 (2026-12-05)
 
 - **fix(images): a pod is not created on an image tag that was never pushed.** Latest chose `nf-v019`, a Blackwell card boots its `-cu13` twin, `nf-v019-cu13` was never built, and RunPod exited every such pod with "manifest unknown". `imagelatest.missingTag()` now checks our registry before the spend and says which `-cu13` build to push; it stays quiet for digests, other images and when the registry cannot be read.
