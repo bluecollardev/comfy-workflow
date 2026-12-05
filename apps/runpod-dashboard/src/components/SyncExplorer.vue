@@ -36,7 +36,11 @@
         </details>
       </div>
 
-      <h6 class="mt-3 mb-2">{{ $t('syncs.watching') }}</h6>
+      <h6 class="mt-3 mb-2">
+        <button type="button" class="btn btn-link p-0 text-reset text-decoration-none fw-semibold" :aria-expanded="watchOpen" aria-controls="syncs-watching-body" data-testid="syncs-watching-toggle" :title="$t(watchOpen ? 'syncs.watchingCollapse' : 'syncs.watchingExpand')" @click="toggleWatching"><i class="fa-solid fa-chevron-right small me-2" :style="{ transform: watchOpen ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }"></i>{{ $t('syncs.watching') }}</button>
+        <span class="badge text-bg-secondary fw-normal ms-2" data-testid="syncs-watching-count">{{ syncs.watch.pull.length + syncs.watch.push.length }}</span>
+      </h6>
+      <div v-show="watchOpen" id="syncs-watching-body" data-testid="syncs-watching-body">
       <div v-if="syncs.watch.paused" class="alert alert-secondary small py-2" data-testid="syncs-paused"><i class="fa-solid fa-circle-pause me-1"></i>{{ $t('syncs.paused') }}
         <a href="#" class="ms-2" data-testid="syncs-resume" @click.prevent="auto.pause(false)">{{ $t('syncs.resume') }}</a>
       </div>
@@ -67,6 +71,7 @@
             {{ f.path }}<span v-if="f.pending" class="text-warning ms-1" data-testid="syncs-folder-pending">{{ $t('syncs.folderPending', { n: f.pending }) }}</span>
           </span>
         </div>
+      </div>
       </div>
 
       <h6 class="mt-3 mb-2">{{ $t('syncs.feed') }}</h6>
@@ -117,6 +122,8 @@ import SyncLogsModal from './SyncLogsModal.vue'
 const { t, te } = useI18n()
 const syncs = useSyncsStore()
 const auto = useAutosyncStore()
+const watchOpen = ref((() => { try { return localStorage.getItem('runpod-manager.syncs-watching-open') !== 'false' } catch { return true } })())   // the Watching section stays as it was left
+const toggleWatching = () => { watchOpen.value = !watchOpen.value; try { localStorage.setItem('runpod-manager.syncs-watching-open', String(watchOpen.value)) } catch { /* storage blocked */ } }
 const logs = ref(null)
 const logsOpen = computed({ get: () => !!logs.value, set: (v) => { if (!v) logs.value = null } })
 const openLogs = (r) => { logs.value = { run_id: r.run_id, pod_id: r.pod_id, pod_name: r.pod_name } }
