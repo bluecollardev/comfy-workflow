@@ -83,8 +83,10 @@ export interface ImportRec {
 }
 interface QueueFile { version: 1; imports: ImportRec[]; tasks: Task[] }
 
-export interface VolPod { id: string; name: string; state: 'running' | 'starting' | 'off'; price: number | null; gpu?: string }
+export interface VolPod { id: string; name: string; state: 'running' | 'starting' | 'off'; price: number | null; gpu?: string; gpu_count?: number }
 export interface Deps {
+  /** GPUs the whole account has in use (every running or starting pod, whoever started it) and the plan's limit (RunPod: concurrent GPUs across Pods and Serverless); absent: not checked. docs/ADR-084 */
+  gpuBudget?: () => Promise<{ used: number; limit: number; ids: string[] }>
   shotsOf: (round: string) => Promise<string[]>
   volumePods: () => Promise<VolPod[]>
   podReady: (id: string) => Promise<{ ready: boolean; price: number | null }>
@@ -132,10 +134,15 @@ export const RUN_ESTIMATE_H = 0.5
 
 const realDeps: Deps = {
   shotsOf: async (round) => panama.shotDirsOf((await panama.filesAsync(round)).entries),   // the shot folders (with their own MANIFEST.json), not templates/
+  gpuBudget: async () => {
+    const all = await rp.listPods()
+    const live = all.filter((p) => p.desiredStatus !== 'EXITED')
+    return { used: live.reduce((n, p) => n + (p.gpuCount ?? 1), 0), limit: accountGpuLimit, ids: live.map((p) => p.id) }
+  },
   volumePods: async () => {
     const vol = (mounts.load().network_volume_id || '').trim()
     return (await rp.listPods()).filter((p) => (p.networkVolumeId || '') === vol && !(p.name || '').startsWith(podpull.POD_PREFIX)).map((p) => ({
-      id: p.id, name: p.name || p.id, price: p.costPerHr ?? null, gpu: p.machine?.gpuDisplayName,
+      id: p.id, name: p.name || p.id, price: p.costPerHr ?? null, gpu: p.machine?.gpuDisplayName, gpu_count: p.gpuCount ?? 1,
       state: p.desiredStatus === 'EXITED' ? 'off' : (p.runtime?.uptimeInSeconds ?? 0) > 0 ? 'running' : 'starting',
     }) as VolPod)
   },
@@ -433,6 +440,22 @@ export async function importRounds(items: RoundItem[], o: Omit<ImportOpts, 'shot
 // ----- the scheduler -----
 /** Waiting for a card to be free again: ask again every minute, for half an hour. */
 export const CARD_RETRY_MS = 60_000
+/** RunPod's default plan allows 16 concurrent GPUs across Pods and Serverless; the real figure is learned from its own error message ("allows N concurrent GPUs"). docs/ADR-084 */
+export const DEFAULT_ACCOUNT_GPU_LIMIT = 16
+let accountGpuLimit = DEFAULT_ACCOUNT_GPU_LIMIT
+export const learnGpuLimit = (msg: string) => { const m = /allows (\d+) concurrent GPUs/i.exec(msg); if (m) accountGpuLimit = Number(m[1]); return accountGpuLimit }
+export const resetGpuLimit = () => { accountGpuLimit = DEFAULT_ACCOUNT_GPU_LIMIT; justStarted.clear() }
+/** Pods this process started a moment ago that RunPod's list may not show yet: their GPUs count against the budget until the list has them. */
+const justStarted = new Map<string, { at: number; gpus: number }>()
+const GPU_LIST_LAG_MS = 90_000
+/** Free GPUs on the account right now (null: not checked). */
+async function gpuRoom(): Promise<{ free: number; used: number; limit: number } | null> {
+  if (!deps.gpuBudget) return null
+  const b = await deps.gpuBudget().catch(() => null); if (!b) return null
+  const now = deps.now().getTime(); let used = b.used
+  for (const [id, j] of justStarted) { if (now - j.at > GPU_LIST_LAG_MS || b.ids.includes(id)) justStarted.delete(id); else used += j.gpus }
+  return { free: b.limit - used, used, limit: b.limit }
+}
 export const MAX_CARD_WAITS = 720   // one try a minute: 12 hours (the same give-up as Retry Later)
 /** A run that never started because its pull did not finish says so, and why. */
 const NOT_STARTED = 'Not started: its pull did not finish'
@@ -659,6 +682,14 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
     if (t.state !== 'held') { t.state = 'held'; t.held_reason = `cap: spent about $${imp.spent_usd} of $${imp.cost_cap_usd}`; return true }
     return false
   }
+  const need = t.gpu_count ?? 1
+  const room = await gpuRoom()
+  if (room && room.free < need) {   // the account's GPU limit: wait for a pod to stop (not an error), as for a card that is not free
+    t.attempts = (t.attempts ?? 0) + 1; t.retry_at = new Date(deps.now().getTime() + CARD_RETRY_MS).toISOString()
+    t.stage = `waiting for GPU capacity: ${room.used} of ${room.limit} GPUs in use on the account, this run needs ${need} (try ${t.attempts}, next at ${t.retry_at.slice(11, 19)} UTC)`
+    if (t.attempts === 1) ev(t, `${room.used} of ${room.limit} GPUs are in use on the account (the plan's limit): waiting for a pod to stop, asking again every minute.`)
+    return t.attempts <= MAX_CARD_WAITS ? true : (finish(t, imp, 'failed', t.stage), true)
+  }
   try {
     const busy = new Set(q().tasks.filter((x) => x.state === 'running' && x.pod_id).map((x) => x.pod_id))
     const pool = (await deps.volumePods()).filter((p) => !busy.has(p.id))
@@ -686,16 +717,17 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
         }
       }
       if (!c) throw noCard
-      podId = c.id; podName = c.name; t.card = got; imp.started_pods.push(c.id); ev(t, `created pod ${c.name} (${t.gpu_count && t.gpu_count > 1 ? `${t.gpu_count}x ` : ''}${got}) in round ${imp.round}`)
+      justStarted.set(c.id, { at: deps.now().getTime(), gpus: need }); podId = c.id; podName = c.name; t.card = got; imp.started_pods.push(c.id); ev(t, `created pod ${c.name} (${t.gpu_count && t.gpu_count > 1 ? `${t.gpu_count}x ` : ''}${got}) in round ${imp.round}`)
       if (imp.auto_sync) { try { if (deps.autoSync(c.id, imp.approved_by, imp.auto_sync)) ev(t, 'Auto sync on for this pod (pull' + (imp.auto_sync.push ? ' and push' : '') + `), named yes: ${imp.approved_by}`) } catch { /* never fails a run */ } }
     }
     if (t.shot) { try { deps.assignShot(podId, imp.round, t.shot); ev(t, `pod card: round ${imp.round}, shot ${t.shot}`) } catch { /* the card label is ours only: never fail a run over it */ } }
     t.pod_id = podId; t.pod_name = podName; t.phase = 'pod'; t.state = 'running'; t.retry_at = undefined; t.attempts = undefined; t.stage = undefined; t.started_at = deps.now().toISOString(); delete t.held_reason
   } catch (e) {
     const msg = (e as Error).message
-    if (/No card available/.test(msg) && (t.attempts ?? 0) < MAX_CARD_WAITS) {   // RunPod has none free right now: wait and ask again, as the datacenter table says "if we have to wait we have to wait"
+    if (/concurrent GPUs/i.test(msg)) learnGpuLimit(msg)
+    if (/No card available|concurrent GPUs|limiting requests|Too Many Requests/i.test(msg) && (t.attempts ?? 0) < MAX_CARD_WAITS) {   // RunPod has none free right now: wait and ask again, as the datacenter table says "if we have to wait we have to wait"
       t.attempts = (t.attempts ?? 0) + 1; t.retry_at = new Date(deps.now().getTime() + CARD_RETRY_MS).toISOString()
-      t.stage = `waiting for a free ${t.gpus && t.gpus.length > 1 ? t.gpus.join(' or ') : t.gpu || poolGpu()}${t.gpu ? '' : ' (the pool default: no card was chosen for this shot)'} (try ${t.attempts} of ${MAX_CARD_WAITS}, next at ${t.retry_at.slice(11, 19)} UTC)`
+      t.stage = /concurrent GPUs/i.test(msg) ? `waiting: the account's GPU limit is reached (${msg.slice(0, 90)}); next at ${t.retry_at.slice(11, 19)} UTC` : /limiting requests|Too Many Requests/i.test(msg) ? `waiting: RunPod is limiting requests; next at ${t.retry_at.slice(11, 19)} UTC` : `waiting for a free ${t.gpus && t.gpus.length > 1 ? t.gpus.join(' or ') : t.gpu || poolGpu()}${t.gpu ? '' : ' (the pool default: no card was chosen for this shot)'} (try ${t.attempts} of ${MAX_CARD_WAITS}, next at ${t.retry_at.slice(11, 19)} UTC)`
       if (t.attempts === 1) ev(t, `no card free right now: ${msg.slice(0, 160)}. Waiting and asking again every minute.`)
       return true
     }

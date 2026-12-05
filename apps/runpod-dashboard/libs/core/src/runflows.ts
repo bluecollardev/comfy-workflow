@@ -42,7 +42,9 @@ export interface WorkflowFile {
 export interface WorkflowList { pod_id: string; pod_name: string; count: number; workflows: WorkflowFile[] }
 
 /** Not graphs: the inputs manifests ADR-033 writes, and API-format twins (`*_api.json`, `*-api.json`) which are already what ComfyUI queues. */
-const isGraphPath = (p: string) => /\.json$/i.test(p) && !/-inputs-manifest\.json$/i.test(p) && !/[-_]api\.json$/i.test(p)
+/** An API-format twin of a graph (`x_api.json`, `x-api.json`, or just `api.json`): already what ComfyUI queues, not a UI graph. */
+export const isApiTwin = (p: string) => /(^|[-_/])api\.json$/i.test(p)
+const isGraphPath = (p: string) => /\.json$/i.test(p) && !/-inputs-manifest\.json$/i.test(p) && !isApiTwin(p)
 
 export function toFiles(raw: unknown): WorkflowFile[] {
   const rows = Array.isArray(raw) ? raw : []

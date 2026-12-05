@@ -1,0 +1,22 @@
+# ADR-084: The queue respects the account's GPU limit
+
+**Date:** 2026-12-05
+**Status:** Accepted; built the same day (`libs/core/src/queue.ts`).
+**Related:** ADR-038 (the round-import queue), ADR-056 (GPU count and RAM).
+
+## Context
+
+On Brynley's PC a `qc72-v002` import (pods at once: 6) failed task after task with "This account's plan allows 16 concurrent GPUs across Pods and Serverless; 16 are in use", and one with "RunPod is limiting requests" (HTTP 429). The import's own limit (`max_pods`) counts only its own runs, and counts a pod as one even when it has two GPUs. Other running pods (a 4090 and an A100 left idle, a 2-GPU pod) used the rest of the 16. A failed task is a task nobody reruns until they look.
+
+## Decision
+
+1. **Count GPUs account-wide before starting a pod.** Before a run creates or resumes a pod, the queue reads every running or starting pod on the account (`gpuCount` each, whoever started it) and the plan's limit (16 by default). If the run's GPUs do not fit, the run **waits**: state `waiting`, the stage says "waiting for GPU capacity: 16 of 16 GPUs in use on the account", and it asks again every minute, up to the same 12 hours as a card that is not free. The import is never stopped or failed for the limit.
+2. **Pods just created count at once.** RunPod's list can lag, so a pod this process started less than 90 seconds ago counts until the list shows it; six runs in one tick do not all pass the check together.
+3. **RunPod's own refusal is a wait, not a failure.** "plan allows N concurrent GPUs" and "limiting requests / Too Many Requests" put the run back to `waiting` with a retry time. N is learned from the message, so a plan with another limit is followed after the first refusal.
+4. **API-format twins are not graphs.** `archival-083/api.json` was queued as a UI graph and failed "is not a UI graph". `api.json` (and `x_api.json`, `x-api.json`) are skipped when a round's graphs are listed.
+
+## Not done
+
+- A setting for the limit (it is learned from RunPod's message, 16 until then).
+- Counting serverless GPUs (the account API does not list them here).
+- Stopping idle pods to make room: the person decides that.
