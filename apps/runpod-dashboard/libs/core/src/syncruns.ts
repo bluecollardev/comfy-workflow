@@ -108,7 +108,7 @@ export class Registry {
     if (v.state === 'queued') v.state = 'running'
     switch (e.kind) {
       case 'plan': v.steps = (e.steps ?? []).map((s) => ({ key: s.key, state: 'waiting', files_done: 0, files_total: 0, bytes_done: 0, bytes_total: 0 })); this.line(run, 'info', `Plan: ${v.steps.length} folder${v.steps.length === 1 ? '' : 's'} (${v.steps.map((s) => s.key).join(', ')})`); break
-      case 'listing': this.line(run, 'info', `Counting what ${e.key ?? 'the folder'} would copy`); break
+      case 'listing': if (!e.text) this.line(run, 'info', `Counting what ${e.key ?? 'the folder'} would copy`); else if (!/so far$/.test(e.text)) this.line(run, 'info', e.text); break   // a folder's running count ("... so far") is for the window, not the log
       case 'totals': if (e.total_files !== undefined) v.files_total = e.total_files; if (e.total_bytes !== undefined) v.bytes_total = e.total_bytes; this.line(run, 'info', `Totals: ${e.total_files ?? '?'} files, ${e.total_bytes !== undefined ? size(e.total_bytes) : 'size unknown'}`); break
       case 'step': {
         run.stepNow = e.key ?? ''

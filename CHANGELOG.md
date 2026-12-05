@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.20 (2026-12-05)
+
+- **feat(sync): a push over S3 reads every folder at once and says what it finds.** The window sat on "Listing project: counting the files to copy…" with nothing moving. Every mapped folder is now read on this PC and listed on the target in parallel (three at a time), each with its own line that keeps updating ("Reading plates on this PC: 12,000 file(s), 41 GB so far", then "plates: 3,100 file(s) to send, 18 GB, 8,500 already on the target"), and a folder's copy starts as soon as its own plan is ready instead of waiting for all of them. The run's total grows as each plan arrives. docs/ADR-081.
+- Gate: not run (Lucas: quick patch). The core suite and the sync e2e specs (sync-targets, sync-explorer) were.
+
 ## v1.9.19 (2026-12-05)
 
 - **feat(sync): a push over S3 skips what is already on the target.** `aws s3 cp --recursive` sent every file again, so a stopped 18 GB push started over. The target is now listed once, a file there with the same size is not sent, and the count is what is left. Per file only when the skipped files are at least a tenth of the bytes (else the folder goes whole); a failed listing sends everything with a warning; "replace" sends everything. Volume over S3 and storage targets. Not tried on a real volume. docs/ADR-081.

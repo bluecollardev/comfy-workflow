@@ -39,7 +39,7 @@ describe('a push from this PC to a storage', () => {
     const cps = seen.filter((c) => c[2] === 'cp')
     expect(cps.map((c) => c[c.length - 1]).sort()).toEqual(['s3://bkt/Brynley/project/shots/c.dpx', 's3://bkt/Brynley/project/shots/d.dpx'])
     expect(cps.every((c) => !c.includes('--recursive'))).toBe(true)
-    expect(ev.find((e) => e.kind === 'totals')).toMatchObject({ total_files: 2, total_bytes: 3 })
+    expect(ev.filter((e) => e.kind === 'totals').at(-1)).toMatchObject({ total_files: 2, total_bytes: 3 })
     expect(ev.some((e) => e.kind === 'line' && /already there/.test(e.text ?? ''))).toBe(true)
   })
   it('with nothing there it is one recursive copy, as before', async () => {
@@ -47,6 +47,17 @@ describe('a push from this PC to a storage', () => {
     const seen: string[][] = []
     await syncrun.run({ pod_id: 'storage:wasabi', direction: 'push', only: ['project'] }, () => {}, new AbortController().signal, undefined, exec([], seen))
     const cps = seen.filter((c) => c[2] === 'cp'); expect(cps).toHaveLength(1); expect(cps[0]).toContain('--recursive'); expect(cps[0].slice(-1)[0]).toBe('s3://bkt/Brynley/project/')
+  })
+  it('every folder is read at once and says what it found; the run total grows as each plan arrives and ends as the sum (ADR-081)', async () => {
+    await setup()
+    const extra = join(dir, 'extra'); mkdirSync(extra, { recursive: true }); writeFileSync(join(extra, 'x.bin'), '123456'); writeFileSync(join(extra, 'y.bin'), '1')
+    const cfg = mounts.load(); cfg.custom = [{ name: 'extras', local: extra, mode: 'rw' } as never]; cfg.sync_folders = { project: true, 'comfy-shared': false, extras: true }; mounts.save(cfg)
+    const ev: syncrun.SyncEvent[] = [], seen: string[][] = []
+    await syncrun.run({ pod_id: 'storage:wasabi', direction: 'push' }, (e) => ev.push(e), new AbortController().signal, undefined, exec([], seen))
+    const says = ev.filter((e) => e.kind === 'listing' && e.text).map((e) => `${e.key}: ${e.text}`)
+    expect(says.some((t) => /^project: project: 4 file\(s\) to send/.test(t))).toBe(true); expect(says.some((t) => /^extras: extras: 2 file\(s\) to send/.test(t))).toBe(true); expect(says.some((t) => /Reading extras on this PC: 2 file\(s\)/.test(t))).toBe(true)
+    const totals = ev.filter((e) => e.kind === 'totals'); expect(totals.at(-1)).toMatchObject({ total_files: 6, total_bytes: 22 })
+    const order = ev.filter((e) => e.kind === 'step').map((e) => e.key); expect(order).toEqual(['project', 'extras'])
   })
   it('a storage takes a push only', async () => {
     await setup()

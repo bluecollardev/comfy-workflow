@@ -114,6 +114,9 @@
         <BSpinner v-if="running" small />
         <span data-testid="sync-status">{{ status }}</span>
       </div>
+      <div v-if="Object.keys(listingBy).length" class="small text-body-secondary mb-2" data-testid="sync-listing-detail">
+        <div v-for="(text, key) in listingBy" :key="key" data-testid="sync-listing-row" :data-key="key"><i class="fa-solid fa-magnifying-glass me-1"></i>{{ text }}</div>
+      </div>
       <BProgress :value="progress.value" :max="100" height="8px" variant="warning" :striped="running || progress.indeterminate" :animated="running || progress.indeterminate" class="mb-2" data-testid="sync-bar" :data-indeterminate="progress.indeterminate ? 'true' : undefined" />
       <div v-if="detail" class="small text-body-secondary mb-2 text-break" data-testid="sync-detail">{{ detail }}</div>
       <div class="d-flex gap-3 small mb-2" data-testid="sync-counts">
@@ -347,7 +350,8 @@ const fullError = ref(null)    // an error event with code volume_full or disk_f
 const skippedSteps = ref([])   // steps skipped with a warning (their local source is missing), { key, reason }
 const local = ref(fresh())     // the progress state, when the store has none for this pod (a run started elsewhere)
 let n = 0
-function reset() { symlinks.value = []; deleteEvents.value = []; files.value = []; fileCount.value = 0; problems.value = []; lines.value = []; last.value = null; fullError.value = null; skippedSteps.value = []; local.value = fresh(); n = 0 }
+const listingBy = ref({})   // what each folder is being read for, while the push is planned (folder -> its latest line)
+function reset() { listingBy.value = {}; symlinks.value = []; deleteEvents.value = []; files.value = []; fileCount.value = 0; problems.value = []; lines.value = []; last.value = null; fullError.value = null; skippedSteps.value = []; local.value = fresh(); n = 0 }
 let scrollQueued = false
 function ingest(ev) {
   if (ev.kind === 'result') { last.value = ev; running.value = false; pods.syncEnded(pod.value.id); return }
@@ -369,11 +373,13 @@ function ingest(ev) {
   }
   fold(local.value, ev)
   if (ev.kind === 'error' && (ev.code === 'volume_full' || ev.code === 'disk_full')) fullError.value = ev
+  if (ev.kind === 'listing' && ev.text) listingBy.value = { ...listingBy.value, [ev.key]: ev.text }
+  if (ev.kind === 'step' && listingBy.value[ev.key] !== undefined) { const { [ev.key]: _done, ...rest } = listingBy.value; listingBy.value = rest }   // its copy begins: its line goes
   if (ev.kind === 'step' || ev.kind === 'listing' || ev.kind === 'error') last.value = ev
   if (ev.kind === 'error') { running.value = false; pods.syncEnded(pod.value.id) }
   if (ev.kind === 'file') { fileCount.value += 1; files.value.push({ n: ++n, key: ev.key, path: ev.path }); if (files.value.length > KEEP_FILES) files.value.shift() }
   if (ev.kind === 'problem' || ev.kind === 'error') problems.value.push({ key: ev.key, text: ev.text })
-  const text = ev.kind === 'listing' ? `== listing ${ev.key}` : ev.kind === 'step' ? `== ${ev.key}: ${ev.local} -> ${ev.remote}` : ev.kind === 'step-done' ? `== ${ev.key}: ${ev.code === 0 ? 'done' : 'exit ' + ev.code}` : ev.text
+  const text = ev.kind === 'listing' ? (ev.text ? (/so far$/.test(ev.text) ? null : ev.text) : `== listing ${ev.key}`) : ev.kind === 'step' ? `== ${ev.key}: ${ev.local} -> ${ev.remote}` : ev.kind === 'step-done' ? `== ${ev.key}: ${ev.code === 0 ? 'done' : 'exit ' + ev.code}` : ev.text
   if (text != null) { lines.value.push({ n: ++n, text }); if (lines.value.length > KEEP_LINES) lines.value.shift() }
   if (!scrollQueued) { scrollQueued = true; nextTick(() => { scrollQueued = false; for (const el of [out.value, fileList.value]) if (el) el.scrollTop = el.scrollHeight }) }
 }
