@@ -70,6 +70,20 @@ test.describe('Queue > Generations > Failures', () => {
     await expect(page.getByTestId('failures-show-dismissed')).toHaveText('Show Dismissed (0)')   // the toggle stays while it is open, so the list can be closed
     await page.getByTestId('failures-show-dismissed').click(); await expect(page.getByTestId('failures-dismissed')).toHaveCount(0); await expect(page.getByTestId('failures-show-dismissed')).toHaveCount(0)
   })
+  test('Dismiss "Not A Graph" hides only the failures that say a file is not a graph (handoff.json, api.json), asks first with the count, keeps the real failures; no button when there are none', async ({ page, api }) => {
+    const NG = 'canalv2-non-nf-qc72-v002/archival-084/handoff.json is not a UI graph (it has no nodes list).'
+    api.state.failures = [REC(), REC({ id: 'f2', shot: 'archival-084', message: NG }), REC({ id: 'f3', shot: 'archival-071', message: NG })]
+    await page.goto('/'); await queueTab(page, 'generations')
+    const head = page.getByTestId('queue-failures').locator('h6').first()
+    await expect(head).toHaveText('Failures (3)')
+    await expect(page.getByTestId('failures-dismiss-notgraph')).toHaveText('Dismiss "Not A Graph" (2)')
+    await page.getByTestId('failures-dismiss-notgraph').click()
+    await expect(page.getByTestId('confirm-message')).toContainText('Hide 2 failures'); await expect(page.getByTestId('confirm-message')).toContainText('Failures of real graphs stay')
+    await page.getByTestId('confirm-cancel').click(); await expect(head).toHaveText('Failures (3)'); expect(api.state.failureDismisses || []).toHaveLength(0)
+    await page.getByTestId('failures-dismiss-notgraph').click(); await page.getByTestId('confirm-ok').click()
+    await expect(head).toHaveText('Failures (1)'); expect(api.state.failureDismisses).toEqual([{ ids: ['f2', 'f3'] }])
+    await expect(page.locator('[data-testid="failure-row"][data-id="f1"]')).toBeVisible(); await expect(page.getByTestId('failures-dismiss-notgraph')).toHaveCount(0)
+  })
   test('empty state; a failed job links to its failure row; the Overview shows the count; an older core hides all of it', async ({ page, api }) => {
     await page.goto('/'); await queueTab(page, 'generations'); await expect(page.getByTestId('failures-none')).toHaveText('No graph failures')
     api.state.failures = [REC()]
