@@ -291,6 +291,18 @@ describe('mapped folders ride with Push (ADR-074)', () => {
     expect(fr[0]).toMatchObject({ pod_id: POD, direction: 'push', plates: true, approved_by: 'Lucas', existing: 'size', trigger: 'auto-sync:folders' })
     expect(fr[0].only).toEqual(expect.arrayContaining(['plates', 'project'])); expect(fr[0].paths).toBeUndefined(); expect(fr[0].delete_excluded).toBeUndefined()
   })
+  it('two pods on one volume do not push the same folders at once: the second waits (-1) until the first is done', async () => {
+    mapAll(); const POD2 = 'pod2'
+    store.setPodVolume(POD, VOL); store.setPodVolume(POD2, VOL)
+    enable({ push: true }); store.set(POD2, { enabled: true, pull: true, push: true, folders: true, approved_by: 'Lucas' })
+    let release: () => void = () => undefined; const gate = new Promise<void>((r) => { release = r }); const fr: string[] = []
+    autosync.setDeps({ run: async (req) => { fr.push(req.pod_id); await gate; return { steps: 1, failed: 0, warned: 0, cancelled: false } } })
+    expect(await autosync.pushFolders(POD)).toBe(1)
+    expect(await autosync.pushFolders(POD2)).toBe(-1)   // same volume, one push already running
+    release(); await autosync.settle(); await new Promise((r) => setTimeout(r, 20))
+    expect(await autosync.pushFolders(POD2)).toBe(1)
+    await autosync.settle(); expect(fr).toEqual([POD, POD2])
+  })
   it('Folders off, Push off, paused or nothing mapped: no watcher, no push', async () => {
     const { plates } = mapAll(); const cbs: string[] = []; autosync.setDeps({ watch: (d) => { cbs.push(d); return { close() {} } } })
     enable({ push: true, folders: false }); await autosync.tick(); await autosync.settle(); expect(cbs).not.toContain(plates); expect(await autosync.pushFolders(POD)).toBe(0)

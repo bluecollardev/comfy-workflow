@@ -138,6 +138,25 @@ describe('sync from the app', () => {
     expect(keys({ sync_folders: { project: false } }, { only: ['project'] })).toContain('project')
   })
 
+  it('over SSH, a folder with fewer top-level folders than Parallel uploads is split by files: the dry run\'s list in sync_parallel chunks, each its own rsync --files-from; parseFileList keeps only file names', async () => {
+    expect(syncrun.parseFileList(['sending incremental file list', 'a/', 'a/f1.exr', '  50 100% 1MB/s 0:00:01', 'f2.exr', 'sent 10 bytes  received 5 bytes', 'total size is 100  speedup is 1.0', ''])).toEqual(['a/f1.exr', 'f2.exr'])
+    const cfg = mounts.defaults(); cfg.folders.project = join(dir, 'flat'); cfg.sync_parallel = 3; mkdirSync(cfg.folders.project, { recursive: true }); mounts.save(cfg)
+    const names = Array.from({ length: 7 }, (_, i) => `frame${i}.exr`)
+    const copies: string[][] = []; let inFlight = 0, most = 0
+    const exec: syncrun.Exec = async (cmd, onLine) => {
+      if (cmd[0] === 'ssh') return 0
+      if (cmd.includes('-n') && !cmd.includes('--stats')) { for (const l of ['sending incremental file list', ...names]) onLine(l); return 0 }
+      if (cmd.includes('-n')) { for (const l of ['Number of files transferred: 7', 'Total transferred file size: 700 B']) onLine(l); return 0 }
+      copies.push(cmd); inFlight++; most = Math.max(most, inFlight); await new Promise((r) => setTimeout(r, 5)); inFlight--; return 0
+    }
+    const r = await syncrun.run({ pod_id: 'p1', direction: 'push', only: ['project'] }, () => undefined, new AbortController().signal, client, exec)
+    expect(r).toMatchObject({ failed: 0, cancelled: false })
+    const parts = copies.filter((c) => c.includes('--files-from'))
+    expect(parts).toHaveLength(3); expect(most).toBe(3)   // sync_parallel at once
+    expect(parts.every((c) => c.includes('-rlt') && c[c.length - 1] === 'root@5.6.7.8:/workspace/project/')).toBe(true)
+    expect(copies.some((c) => c.includes('-d'))).toBe(false)   // no root-only stream: the chunks carry every file
+  })
+
   it('over SSH: a listing per folder, the root stream first, then up to sync_parallel streams; rsync 23 and 24 are warnings, any other code a failure; the next folder starts either way', async () => {
     const cfg = mounts.defaults(); cfg.folders.project = fakeTree(dir); cfg.folders.plates = dir; cfg.sync_parallel = 2; mounts.save(cfg)
     const copies: string[][] = []; const listings: string[][] = []
@@ -146,6 +165,7 @@ describe('sync from the app', () => {
       if (cmd[0] === 'ssh') return 0   // the preflight's df: no answer, the free space is unknown
 
       const remote = cmd[cmd.length - 1]
+      if (cmd.includes('-n') && !cmd.includes('--stats')) return 0   // the file-name listing that splits a folder with few top-level folders: nothing listed here
       if (cmd.includes('-n')) { listings.push(cmd); for (const l of ['Transfer starting: 3 files', 'a.png', 'b.png', 'Number of files transferred: 2', 'Total transferred file size: 300 B']) onLine(l); return 0 }
       copies.push(cmd); inFlight++; most = Math.max(most, inFlight)
       await new Promise((r) => setTimeout(r, 5))

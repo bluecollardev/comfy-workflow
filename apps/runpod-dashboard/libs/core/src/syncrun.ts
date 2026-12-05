@@ -328,6 +328,18 @@ export function streamsOf(local: string, remote: string, exclude: string[] = [])
     return [root, ...dirs.map((name) => ({ name, local: join(local, name) + '/', remote: remote + name + '/', shallow: false }))]
   } catch { return [{ ...root, shallow: false }] }
 }
+/** The files an rsync dry run (`-nv`) says it would send: its name lines, relative to the source; the header, the totals, folders, progress and warnings are not files. */
+export function parseFileList(lines: string[]): string[] {
+  const out: string[] = []
+  for (const raw of lines) {
+    const l = raw.replace(/\r/g, '')
+    if (!l || /^\s/.test(l) || l.endsWith('/') || /^(sending |sent |total size|building file list|Transfer starting|Number of|Total |rsync:|rsync error|skipping |created directory|\$ )/.test(l) || /bytes\/sec|speedup is/.test(l)) continue
+    out.push(l)
+  }
+  return out
+}
+/** A folder push over SSH has one stream per top-level folder; with fewer of those than the Parallel uploads setting, the files the dry run lists are split into that many chunks instead (the same excludes and skips, since the list IS the dry run's). */
+export const MIN_SPLIT_FILES = 2
 /** Up to n at a time, in order. */
 async function pool<T>(items: T[], n: number, fn: (item: T) => Promise<void>): Promise<void> {
   let i = 0
@@ -647,7 +659,28 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
           s.finish()
         })
       } else {
-        const streams = req.direction === 'push' && transport.kind === 'ssh' && !req.paths ? streamsOf(step.local, step.remote, exclude) : [{ name: '.', local: step.local, remote: step.remote, shallow: false } as Stream]
+        const folderSsh = req.direction === 'push' && transport.kind === 'ssh' && !req.paths
+        const streams = folderSsh ? streamsOf(step.local, step.remote, exclude) : [{ name: '.', local: step.local, remote: step.remote, shallow: false } as Stream]
+        let parts: string[][] | null = null
+        if (folderSsh && parallel > 1 && streams.length - 1 < parallel && !signal.aborted) {   // too few folders to keep the uplink full: split the files instead
+          const names: string[] = []
+          await exec(commandFor(req, transport, step, mountPath, { progress, verbose: true, dryRun: true, exclude }), (text) => { names.push(text) }, signal, env).catch(() => 1)
+          const list = parseFileList(names)
+          if (list.length >= MIN_SPLIT_FILES) parts = chunksOf(list, parallel)
+        }
+        if (parts && parts.length > 1) {
+          send({ kind: 'line', key: step.key, streams: Math.min(parts.length, parallel), text: `${parts.reduce((a, c) => a + c.length, 0)} files in ${parts.length} parallel streams (Parallel uploads: ${parallel})` })
+          await pool(parts.map((list, k) => ({ list, k })), parallel, async ({ list, k }) => {
+            if (signal.aborted) return
+            const filesFrom = await writeList(`${step.key}-f${k}`, list)
+            const cmd = commandFor(req, transport, step, mountPath, { progress, verbose: true, exclude, filesFrom })
+            send({ kind: 'line', key: step.key, stream: `f${k}`, text: '$ ' + cmd.map((c) => (/\s/.test(c) ? JSON.stringify(c) : c)).join(' ') })
+            const st = tally.stream(`f${k}`)
+            codes.push(await exec(cmd, (text) => { watch(text); st.line(text) }, signal, env))
+            st.finish()
+          })
+        } else {
+        if (folderSsh && !(parts && parts.length > 1)) send({ kind: 'line', key: step.key, streams: Math.max(1, Math.min(parallel, streams.length - 1 || 1)), text: `${streams.length} folder stream(s), up to ${parallel} at a time` })
         const one = async (u: Stream) => {
           if (signal.aborted) return
           const cmd = commandFor(req, transport, step, mountPath, { progress, verbose: true, exclude: u.name === '.' ? exclude : exclude.filter((e) => !e.startsWith('/')), shallow: u.shallow }, u.local, u.remote)
@@ -658,6 +691,7 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
         }
         await one(streams[0])   // the root first: the folder exists on the pod before the streams write into it
         await pool(streams.slice(1), parallel, one)
+        }
       }
       tally.close()
       const code = worstCode(codes)
