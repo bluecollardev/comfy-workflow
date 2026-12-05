@@ -42,7 +42,7 @@ const named = (w: Width): boolean => w === 'source' || w === 'tunnel'
 export const PROXIES = '.proxies'
 export const MAX_SEQUENCES = 200, KEEP_JOBS = 20, LISTING_MS = 60_000
 
-export interface Sequence { /** the start timecode of a Tunnel proxy, HH:MM:SS:FF non-drop (else the DPX header's, else the EDL's source-in; never a default) */ start_timecode?: string; /** what the DPX frames are, for the Tunnel proxy's converted Rec.709 view (no default: chosen per sequence) */ colour_in?: tunnelj.ColourIn; /** the clip name outputs carry (the EDL's), default the frames' stem; never used for the frames themselves */ clip_name?: string; dir: string; name: string; first: number; last: number; frames: number; pad: number; fps?: number }
+export interface Sequence { /** the frames' file type: DPX (default) or PNG (the qc72 graphs write PNG: no DPX header, so the colour comes from the OCIO record or a stated colour, never from the file) */ ext?: 'png'; /** the start timecode of a Tunnel proxy, HH:MM:SS:FF non-drop (else the DPX header's, else the EDL's source-in; never a default) */ start_timecode?: string; /** what the DPX frames are, for the Tunnel proxy's converted Rec.709 view (no default: chosen per sequence) */ colour_in?: tunnelj.ColourIn; /** the clip name outputs carry (the EDL's), default the frames' stem; never used for the frames themselves */ clip_name?: string; dir: string; name: string; first: number; last: number; frames: number; pad: number; fps?: number }
 export type Where = 'auto' | 'pod' | 'local'
 export interface Range { from: number; to: number }
 export interface PlannedSequence extends Omit<Sequence, 'start_timecode'> { /** where the colour used for this sequence came from when nobody stated it for the run (configuration format or a guess), and the assumption of a guess */ colour_source?: 'configuration' | 'guess' | 'ocio-record'; colour_assumption?: string; /** ADR-048 'The OCIO record': what the writer ComfyUI-OCIO recorded next to the sequence, and that the DPX header says something else */ ocio?: OcioInfo; header_disagrees?: boolean; /** what the DPX header says about the transfer, reported next to a stated colour (policy/colour.md) */ header_transfer?: string | null; /** the start timecode this sequence would carry (field, DPX header, EDL), null when none: it is flagged */ start_timecode?: string | null; timecode_source?: tunnelj.TimecodeSource | null; /** ADR-050 (EDL): what the plan says about this sequence for the Tunnel preset and the return */ flags?: tunnelj.Flag[]; blocked?: boolean; expected_frames?: number | null; edl_element?: tunnelj.EdlRow | null; edl_match?: tunnelj.Assessment['edl_match']; edl_candidates?: string[]; suggested_colour?: tunnelj.ColourIn | null; /** whether this run would skip it (with the given skip_existing): 'already rendered' (a proxy), 'already has review vNNN', else null */ skip?: string | null; /** ADR-048 "Colour details in the plan": the first frame's DPX header, decoded; null when it could not be read */ colour?: ColourDetails | null; clip_name: string; source?: { width: number; height: number; bits: number } | null; estimate?: { frames: number; note: string; output_gb: number }; colour_refusal?: string | null; shot?: string; next_version?: number; out: string; exists_remote: boolean; exists_local: boolean; gaps: number; where: 'pod' | 'local'; complete: boolean; missing: Range[]; partial: boolean }
@@ -76,6 +76,8 @@ export function validateTimecode(v: unknown, fps = 24): string {
   if (Number(m[1]) > 23 || Number(m[2]) > 59 || Number(m[3]) > 59 || Number(m[4]) >= Math.ceil(fps)) throw bad(`start_timecode ${m[0]} is not a valid time at ${fps} fps (hours 0-23, minutes and seconds 0-59, frames below ${Math.ceil(fps)})`)
   return m[0]
 }
+/** The file extension of a sequence's frames. */
+export const extOf = (s: Pick<Sequence, 'ext'>): 'dpx' | 'png' => (s.ext === 'png' ? 'png' : 'dpx')
 export function validateSequence(s: unknown): Sequence {
   const o = s as Partial<Sequence> | null
   if (!o || typeof o !== 'object') throw bad('A sequence is { dir, name, first, last, frames, pad }')
@@ -88,8 +90,9 @@ export function validateSequence(s: unknown): Sequence {
   if (o.fps !== undefined && !(typeof o.fps === 'number' && o.fps >= 1 && o.fps <= 240)) throw bad('fps is a number from 1 to 240')
   const clip = o.clip_name === undefined || o.clip_name === null ? undefined : validateClipName(o.clip_name)
   const tc = o.start_timecode === undefined || o.start_timecode === null || o.start_timecode === '' ? undefined : validateTimecode(o.start_timecode, o.fps ?? Number(fpsOf(name)))
+  if (o.ext !== undefined && o.ext !== 'png' && (o.ext as string) !== 'dpx') throw bad('ext is dpx or png')
   const colourIn = tunnelj.validateColourIn(o.colour_in)
-  return { ...(tc ? { start_timecode: tc } : {}), ...(colourIn ? { colour_in: colourIn } : {}), ...(clip ? { clip_name: clip } : {}), dir, name, first: o.first!, last: o.last!, frames: o.frames!, pad: o.pad!, ...(o.fps !== undefined ? { fps: o.fps } : {}) }
+  return { ...(o.ext === 'png' ? { ext: 'png' as const } : {}), ...(tc ? { start_timecode: tc } : {}), ...(colourIn ? { colour_in: colourIn } : {}), ...(clip ? { clip_name: clip } : {}), dir, name, first: o.first!, last: o.last!, frames: o.frames!, pad: o.pad!, ...(o.fps !== undefined ? { fps: o.fps } : {}) }
 }
 /** A clip name (the EDL's, so a conform relinks): letters, digits, `. _ - ` and space; no traversal, slash, control character, overlong name, or uuid- or hash-looking token (shared/governance/policy/naming.md). Returned trimmed. */
 export function validateClipName(v: unknown): string {
@@ -123,7 +126,7 @@ export const rationalFps = (f: string): string => { const v = Number(f); if (!Nu
  * quality 'proxy' (default): H.264 veryfast crf 18 for quick playback. quality 'review': H.264 medium crf 14 (`h264`, an .mp4), or ProRes 422 HQ (`prores422hq`, a .mov, 10-bit 4:2:2). No colour transform is applied.
  */
 export function ffmpegArgs(s: Sequence, width: Width, o: { fps?: number; outputDir: string; frames?: number; partial?: boolean; final?: string; codec?: Codec; quality?: Kind; timecode?: string | null; dims?: { width: number; height: number } | null; /** the Tunnel proxy: what the DPX is; its picture is CONVERTED to a Rec.709 view (log is only tagged) */ colourIn?: tunnelj.ColourIn | null }): string[] {
-  const input = `${o.outputDir}/${s.dir ? `${s.dir}/` : ''}${s.name}.%0${s.pad}d.dpx`, out = `${o.final ?? `${o.outputDir}/${PROXIES}/${s.dir ? `${s.dir}/` : ''}${clipOf(s)}${named(width) ? '' : `_${width}`}${o.partial ? '_partial' : ''}.mp4`}.part`
+  const input = `${o.outputDir}/${s.dir ? `${s.dir}/` : ''}${s.name}.%0${s.pad}d.${extOf(s)}`, out = `${o.final ?? `${o.outputDir}/${PROXIES}/${s.dir ? `${s.dir}/` : ''}${clipOf(s)}${named(width) ? '' : `_${width}`}${o.partial ? '_partial' : ''}.mp4`}.part`
   const wide = !o.dims || Math.abs(o.dims.width / o.dims.height - 16 / 9) < 0.01   // a 16:9 source goes to exactly 1920x1080, any other keeps its aspect with an even height
   const scale = width === 'tunnel' ? `scale=${wide ? '1920:1080' : '1920:-2'}:flags=lanczos:out_color_matrix=bt709:out_range=tv` : width === 'source' ? 'scale=out_color_matrix=bt709' : `scale=${width}:-2:flags=lanczos:out_color_matrix=bt709`, review = o.quality === 'review'
   const view = o.colourIn ? tunnelj.colourFilters(o.colourIn) : null
@@ -243,7 +246,7 @@ export const HDR_BYTES = 2048, HDR_BATCH = 40, HDR_TTL_MS = 10 * 60_000, HDR_TIM
 const hdrCache = new Map<string, { at: number; size: number; mtime: number; buf: Uint8Array | null }>()
 let hdrLock: Promise<unknown> = Promise.resolve()
 export const forgetHeaders = () => { hdrCache.clear() }
-const firstFrame = (s: Sequence): string => `${s.dir ? `${s.dir}/` : ''}${s.name}.${String(s.first).padStart(s.pad, '0')}.dpx`
+const firstFrame = (s: Sequence): string => `${s.dir ? `${s.dir}/` : ''}${s.name}.${String(s.first).padStart(s.pad, '0')}.${extOf(s)}`
 /** The first 2 KB of the first frame of every sequence, best effort (null where it could not be read). On this PC: a stat and a read each, a few at a time. On the pod: ONE ssh call per up to 40 sequences, one call at a time, 20 s each. Cached for 10 minutes (this PC: by path, size and mtime; the pod: by path, since a pod stat would cost the very call it saves). */
 export async function headerPass(where: 'pod' | 'local', podId: string, seqs: Sequence[], target?: { host: string; port: number }): Promise<(Uint8Array | null)[]> {
   const out: (Uint8Array | null)[] = seqs.map(() => null), now = deps.now()
@@ -292,7 +295,7 @@ export function probeScript(s: Sequence, width: Width, outputDir: string): strin
   const st = (tag: string, f: string, fmt: string) => `echo "${tag} $(stat -c ${fmt} ${q(f)} 2>/dev/null || echo 0)"`
   return ['set -u', `echo "FFV $(ffmpeg -version 2>&1 | head -1)"`, st('OUTM', `${base}.mp4`, '%Y'), st('OUTS', `${base}.mp4`, '%s'), st('OMETS', `${base}.mp4.meta.json`, '%s'),
     st('POUTM', `${base}_partial.mp4`, '%Y'), st('POUTS', `${base}_partial.mp4`, '%s'), st('PMETS', `${base}_partial.mp4.meta.json`, '%s'),
-    `cd ${q(dir)} 2>/dev/null || { echo PROBE-NODIR; exit 0; }`, `echo "HDR $(od -An -tx1 -v -N 2048 ${q(`${s.name}.${String(s.first).padStart(s.pad, '0')}.dpx`)} 2>/dev/null | tr -d ' \n')"`, `echo "FFP $(command -v ffprobe >/dev/null 2>&1 && echo 1 || echo 0)"`, `find . -maxdepth 1 -type f -name ${q(`${globEscape(s.name)}.*.dpx`)} -printf 'F %s %T@ %f\\n'`, 'echo PROBE-DONE', ''].join('\n')
+    `cd ${q(dir)} 2>/dev/null || { echo PROBE-NODIR; exit 0; }`, `echo "HDR $(od -An -tx1 -v -N 2048 ${q(`${s.name}.${String(s.first).padStart(s.pad, '0')}.${extOf(s)}`)} 2>/dev/null | tr -d ' \n')"`, `echo "FFP $(command -v ffprobe >/dev/null 2>&1 && echo 1 || echo 0)"`, `find . -maxdepth 1 -type f -name ${q(`${globEscape(s.name)}.*.${extOf(s)}`)} -printf 'F %s %T@ %f\\n'`, 'echo PROBE-DONE', ''].join('\n')
 }
 export interface Probe {
   nodir: boolean; run: number; gaps: number; complete: boolean
@@ -320,7 +323,7 @@ export function buildProbe(frames: FrameFile[], odd: number, s: Sequence, info: 
 }
 /** What the probe says: the contiguous run from `first`, the missing ranges, and whether an up-to-date proxy exists. */
 export function parseProbe(lines: string[], s: Sequence): Probe {
-  const re = new RegExp(`^${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(\\d+)\\.dpx$`), frames: FrameFile[] = []
+  const re = new RegExp(`^${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(\\d+)\\.${extOf(s)}$`), frames: FrameFile[] = []
   const info = { outM: 0, outS: 0, metS: 0, poutM: 0, poutS: 0, pmetS: 0, ffv: '', nodir: false, header: null as DpxInfo | null, ffprobe: false }
   let odd = 0
   for (const l of lines) {
@@ -972,9 +975,9 @@ function localAdapter(podId = ''): RenderAdapter {
       const out = outDir()!, dir = join(out, s.dir)
       const zero = { outM: 0, outS: 0, metS: 0, poutM: 0, poutS: 0, pmetS: 0, ffv: '' }
       let names: string[]; try { names = await deps.readdir(dir) } catch { return buildProbe([], 0, s, { ...zero, nodir: true }) }
-      const re = new RegExp(`^${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(\\d+)\\.dpx$`), frames: FrameFile[] = []; let odd = 0
+      const re = new RegExp(`^${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(\\d+)\\.${extOf(s)}$`), frames: FrameFile[] = []; let odd = 0
       const mine: { n: string; num: number }[] = []
-      await eachChunk(names, (n) => { if (!n.startsWith(`${s.name}.`) || !n.endsWith('.dpx')) return; const m = re.exec(n); if (m && m[1].length === s.pad) mine.push({ n, num: Number(m[1]) }); else odd++ })
+      await eachChunk(names, (n) => { if (!n.startsWith(`${s.name}.`) || !n.endsWith(`.${extOf(s)}`)) return; const m = re.exec(n); if (m && m[1].length === s.pad) mine.push({ n, num: Number(m[1]) }); else odd++ })
       for (let i = 0; i < mine.length; i += 500) { const part = await Promise.all(mine.slice(i, i + 500).map(async (f) => { try { const st = await stat(join(dir, f.n)); return { n: f.num, size: st.size, mtime: Math.floor(st.mtimeMs / 1000) } } catch { return null } })); for (const f of part) if (f) frames.push(f) }
       const base = join(out, PROXIES, s.dir, `${clipOf(s)}${named(width) ? '' : `_${width}`}`), st = async (p: string) => { try { const x = await stat(p); return { m: Math.floor(x.mtimeMs / 1000), s: x.size } } catch { return { m: 0, s: 0 } } }
       const [o1, m1, o2, m2] = await Promise.all([st(`${base}.mp4`), st(`${base}.mp4.meta.json`), st(`${base}_partial.mp4`), st(`${base}_partial.mp4.meta.json`)])

@@ -544,7 +544,7 @@ describe('Generate Outputs and Publish (Import Round options)', () => {
     const { f, extra } = fakes(); const w = world(POOL, 4, extra); f.sequences = []; f.skipped = [{ stem: 'x', reason: 'incomplete: 2 gaps in the frames' }]
     await queue.importRound(ROUND, { ...OPTS, generate_outputs: true, publish: true }); await finishRun(w)
     expect(f.renders).toHaveLength(0); expect(f.published).toHaveLength(0)
-    expect(notes()).toMatch(/no new finished DPX sequences.*incomplete/); expect(queue.list().imports[0].state).toBe('done')
+    expect(notes()).toMatch(/no new finished DPX or PNG sequences.*incomplete/); expect(queue.list().imports[0].state).toBe('done')
   })
   it('a render that cannot start (no ffmpeg) is said on the card and in the History; the run stays done and publish never runs', async () => {
     const { f, extra } = fakes(); const w = world(POOL, 4, extra); f.startErr = new Error('ffmpeg is not installed on this PC')

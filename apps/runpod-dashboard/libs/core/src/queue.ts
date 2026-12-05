@@ -614,7 +614,7 @@ async function startOutputs(t: Task, imp: ImportRec): Promise<void> {
     const since = new Date(t.started_at ?? deps.now().toISOString()).getTime() - SINCE_SLACK_MS
     const found = await deps.newSequences(t.shot, since)
     const seqs = found.sequences
-    if (!seqs.length) { post.state = 'skipped'; return outputNote(t, imp, `no new finished DPX sequences to generate${found.skipped.length ? ` (${found.skipped.map((x) => `${x.stem}: ${x.reason}`).slice(0, 3).join('; ')})` : ''}`) }
+    if (!seqs.length) { post.state = 'skipped'; return outputNote(t, imp, `no new finished DPX or PNG sequences to generate${found.skipped.length ? ` (${found.skipped.map((x) => `${x.stem}: ${x.reason}`).slice(0, 3).join('; ')})` : ''}`) }
     // kind, codecs and colour come from the Default Configuration (renders.effectiveSettings), Convert To Rec.709 from this import (its `convert_rec709`, else the configuration's); the render stays on this pod, nothing is pulled
     const r = await deps.startRender({ sequences: seqs, where: 'pod', pod_id: t.pod_id, pull: false, approved_by: imp.approved_by, skip_existing: true, ...(imp.convert_rec709 !== undefined ? { rec709: imp.convert_rec709 } : {}) })
     post.render_job_id = r.job_id
