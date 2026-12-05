@@ -8,7 +8,7 @@ export const viewUrl = (base, f, o = {}) => {
   if (/^localfile:\/\/o$/i.test(b)) return `${b}/${[f.subfolder, f.filename].filter(Boolean).join('/').split('/').map(encodeURIComponent).join('/')}`   // a file of this PC's output folder
   if (/^s3file:\/\/storage\./i.test(b)) return `${b}/${encodeURIComponent([f.subfolder, f.filename].filter(Boolean).join('/'))}`   // a storage's (Wasabi, S3) object: the key as it is in the bucket
   if (/^s3file:\/\//i.test(b) && f.type === 'volume') return `${b}/${encodeURIComponent([f.subfolder, f.filename].filter(Boolean).join('/'))}`   // any file of a network volume (the volume explorer): the key as it is
-  if (/^s3file:\/\//i.test(b)) return `${b}/${encodeURIComponent(`${OUTPUT_ROOT}/${[f.subfolder, f.filename].filter(Boolean).join('/')}`)}`   // a network volume's file with no pod (docs/ADR-045): the key under comfy-shared/output/, served by the main process
+  if (/^s3file:\/\//i.test(b)) return `${b}/${encodeURIComponent(`${OUTPUT_ROOT}/${[String(f.subfolder || '').replace(/^\/?(workspace\/)?comfy-shared\/output\/?/, ''), f.filename].filter(Boolean).join('/')}`)}`   // a network volume's file with no pod (docs/ADR-045): the key under comfy-shared/output/, served by the main process
   if (!o.web && typeof window !== 'undefined' && window.core) b = b.replace(/^https:\/\//, 'podfile://')
   return `${b}/view?filename=${encodeURIComponent(f.filename)}&subfolder=${encodeURIComponent(f.subfolder || '')}&type=${encodeURIComponent(f.type || 'output')}${o.thumb ? '&preview=webp;70' : ''}`
 }
@@ -71,7 +71,7 @@ export function galleryTiles(files) {
 
 /** The app's saved runs (core outputs.saved: prompt_id, workflow, started_at, duration_s, pod_id, volume_id, files [{ filename, subfolder, type }]) in the shape of runsWithOutputs, each marked `saved: true`. */
 export const savedAsRuns = (saved) => (saved || []).map((r) => ({
-  prompt_id: r.prompt_id, started_at: r.started_at, duration_s: r.duration_s, workflow: r.workflow || '', guess: r.workflow ? '' : guessOf(r.files), saved: true, source: 'saved',
+  prompt_id: r.prompt_id, started_at: r.started_at, duration_s: r.duration_s, workflow: r.workflow || '', guess: r.workflow ? '' : guessOf(r.files), saved: true, source: 'saved', pod_id: r.pod_id || '', volume_id: r.volume_id || '',
   files: (r.files || []).filter((o) => o.type === 'output').map((o) => ({ filename: o.filename, subfolder: o.subfolder || '', type: 'output', kind: kindOf(o.filename) })),
 })).filter((r) => r.files.length)
 /** The live runs (a running pod's ComfyUI history) and the saved ones as one list, newest first; a run in both is the live one (it has the pod's full record). `saved: true` marks a run that exists only in the app's record. */
