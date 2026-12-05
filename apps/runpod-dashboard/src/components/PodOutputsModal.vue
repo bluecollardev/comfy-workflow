@@ -377,7 +377,7 @@ async function loadVolume(prefix, fresh = false) {
     folderSnap.value = sn; folderCache.set(sn.prefix, sn); vol.prefix = sn.prefix
     if (prefix === undefined && props.pod.round) {
       roundRoot.value = /pod's round/.test(a.start_note || '') ? sn.prefix : ''   // ADR-082: where the core found the round ('' = no folder for it on the volume yet)
-      if (!roundRoot.value && scope.value === 'round' && !scopeTouched) { applyOk(sn); setScope('all', true); return }   // no folder for the round: the window opens as it always did (All Outputs); This Round stays one click away
+      // no folder for the round: stay on This Round (it says so, over the volume's top level); the listing of every folder runs only when the person picks All Outputs
     }
     if (allMode.value) applyOk(sn); else showSnap(sn)
   } catch (e) { if (mine === seq) { vol.ok = false; vol.failed = true; vol.runs = []; vol.folders = []; vol.reason = errorText(e); vol.restart = /no core call/i.test(vol.reason); vol.keysMissing = !vol.restart && /S3_ACCESS_KEY|S3 keys/.test(vol.reason) } } finally { if (mine === seq) { vol.loading = false; vol.loaded = true } }

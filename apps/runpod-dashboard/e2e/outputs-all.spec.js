@@ -14,7 +14,7 @@ const allCalls = (api) => api.state.outputCalls.filter((c) => c.all)
 const modalOf = (page) => page.getByTestId('pod-outputs-modal')
 async function open(page, api, s3 = {}, { shot = 'archival-084' } = {}) {
   stopAll(api); api.state.history.runs = {}
-  const dev = api.state.pods.find((p) => p.name === 'ComfyUI-Dev'); dev.round = 'r1'; dev.shot = shot
+  const dev = api.state.pods.find((p) => p.name === 'ComfyUI-Dev'); dev.shot = shot
   api.state.s3Outputs = { files: FILES, ...s3 }
   await page.goto('/')
   await podCard(page, 'ComfyUI-Dev').getByTestId('pod-outputs').click()
