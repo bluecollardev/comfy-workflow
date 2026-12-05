@@ -16,6 +16,8 @@ A push over S3 is `aws s3 cp --recursive`, which has no skip: every push sends e
 4. **A failed listing sends everything**, with a warning in the run (never an error: the push is what the person asked for). An empty target (`aws s3 ls` answers 1 with no output) is a normal first push.
 5. It applies to a volume over S3 (`volume:<id>`, a stopped pod) and to a storage target (`storage:<id>`).
 
+6. **Progressive, in parallel.** Every folder of the push is read on this PC and listed on the target at once (three at a time), not one after the other, and a folder's copy starts the moment its own plan is ready: the first folder does not wait for the biggest. While they are read the Sync window shows a line per folder that keeps updating (`Reading comfy-shared on this PC: 12,000 file(s), 41 GB so far`, `Listing what plates already has on the target: 8,000 file(s) so far`), then the folder's result (`plates: 3,100 file(s) to send, 18 GB, 8,500 already on the target`), which goes when its copy begins. The run's total grows as each plan arrives and ends as the sum. The running counts are for the window; the log keeps the results.
+
 ## Consequences
 
 - A push that was interrupted carries on where the target has it, whatever order `aws` uploaded in.

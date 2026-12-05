@@ -15,9 +15,9 @@ export const excludesOf = (cmd: string[]): string[] => cmd.flatMap((a, i) => (a 
 
 export interface LocalFile { rel: string; size: number }
 /** The files a push would send from `root` (path below the folder, size), and how many were looked at. */
-export async function listLocal(root: string, globs: string[], signal?: AbortSignal): Promise<{ files: LocalFile[]; scanned: number }> {
+export async function listLocal(root: string, globs: string[], signal?: AbortSignal, onFiles?: (files: number, bytes: number) => void): Promise<{ files: LocalFile[]; scanned: number }> {
   const res = globs.map(globToRegExp), files: LocalFile[] = []
-  let scanned = 0
+  let scanned = 0, bytes = 0
   const walk = async (dir: string, rel: string): Promise<void> => {
     let d
     try { d = await opendir(dir) } catch { return }
@@ -34,8 +34,9 @@ export async function listLocal(root: string, globs: string[], signal?: AbortSig
       await Promise.all(here.slice(i, i + 64).map(async (f) => {
         scanned++
         if (res.some((re) => re.test(f.name))) return
-        try { files.push({ rel: f.name, size: (await lstat(f.path)).size }) } catch { /* gone while counting */ }
+        try { const size = (await lstat(f.path)).size; files.push({ rel: f.name, size }); bytes += size } catch { /* gone while counting */ }
       }))
+      onFiles?.(files.length, bytes)
     }
     for (const sub of dirs) { if (signal?.aborted) return; await walk(sub.path, sub.rel) }
   }
