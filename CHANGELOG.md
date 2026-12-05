@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.9.22 (2026-12-05)
+
+- **feat(queue): Purge Failed.** The Imports tab has Purge Failed beside Purge Finished: it removes the finished imports with a failed task (asks first, running and waiting imports stay, the History keeps what they did). Purge Finished now removes only the finished imports with no failed task, so the two do not overlap; each button shows only when it has something to remove. Core `queue.purge({ only: 'failed' | 'done' })` (left out: both, as before) and the MCP `queue_task` purge takes `only`.
+- Gate: not run (Lucas: quick patch). The core suite, MCP tests and `e2e/import-round.spec.js` purge tests were.
+
 ## v1.9.21 (2026-12-05)
 
 - **fix(sync): an Auto Sync push shows what it is doing while it plans.** The folder lines ("Reading project on this PC: 12,000 file(s), 41 GB so far", "Listing what plates already has on the target…") only showed in an open Sync window; an Auto Sync push has none. They are now on the run's row in Queue > Syncs, and in its log every 15 s (the results, such as "plates: 0 file(s) to send, 10,207 already on the target", always).
