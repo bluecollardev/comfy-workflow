@@ -60,7 +60,7 @@ export function start(o: LiveOpts): LiveHandle {
     const n = graph[id] as { class_type?: string; _meta?: { title?: string } } | undefined
     return { node: id, node_class: n?.class_type, node_title: n?._meta?.title }
   }
-  const clearStep = { node: undefined, node_class: undefined, node_title: undefined, step: undefined, max: undefined, percent: undefined }
+  const clearStep = { node: undefined, node_class: undefined, node_title: undefined, node_since: undefined, step: undefined, max: undefined, percent: undefined }
   function handle(raw: string): void {
     let m: { type?: string; data?: Record<string, unknown> }
     try { m = JSON.parse(raw) } catch { return }
@@ -74,7 +74,7 @@ export function start(o: LiveOpts): LiveHandle {
     if (t === 'execution_start') set({ state: 'live', prompt_id: pid, started_at: new Date(tick).toISOString(), ...clearStep, reason: undefined })
     else if (t === 'executing') {
       if (!d.node) set({ state: 'waiting', ...clearStep, prompt_id: pid ?? cur.prompt_id, reason: 'between prompts' })
-      else set({ state: 'live', ...info(String(d.node)), step: undefined, max: undefined, percent: undefined, prompt_id: pid ?? cur.prompt_id, reason: undefined })
+      else set({ state: 'live', ...info(String(d.node)), node_since: tick, step: undefined, max: undefined, percent: undefined, prompt_id: pid ?? cur.prompt_id, reason: undefined })
     } else if (t === 'progress') {
       const v = num(d.value), mx = num(d.max)
       if (v !== undefined && mx !== undefined && mx > 0) set({ state: 'live', ...(d.node ? info(String(d.node)) : {}), step: v, max: mx, percent: Math.min(100, Math.round((100 * v) / mx)), prompt_id: pid ?? cur.prompt_id, reason: undefined })

@@ -20,7 +20,7 @@ export interface RunningJob {
   /** a render run's own facts for the other processes' Queue: the pod, the element, frames done and in all, chunk k of n, the current frame range */ run?: RunFacts
   /** a frame-previews job's counters per kind (frames, thumbnails, posters) for the other processes' Queue */ previews?: PreviewFacts
 }
-export interface Live { state: 'live' | 'waiting' | 'none'; node?: string; node_class?: string; node_title?: string; step?: number; max?: number; percent?: number; prompt_id?: string; started_at?: string; ts: number; queue_remaining?: number; reason?: string }
+export interface Live { state: 'live' | 'waiting' | 'none'; node?: string; /** epoch ms when ComfyUI started this node (a Write or a decode has no steps to count: the time in the node is what shows it is alive) */ node_since?: number; node_class?: string; node_title?: string; step?: number; max?: number; percent?: number; prompt_id?: string; started_at?: string; ts: number; queue_remaining?: number; reason?: string }
 export interface RunFacts { pod_id: string; pod_name: string; element: string; path: string; frames_done?: number; frames_total?: number; chunk?: number; chunks?: number; rate_spf?: number }
 /** What a heartbeat may carry of the live progress: numbers and short names. */
 export function cleanLive(l: Live | undefined): Live | undefined {
@@ -28,7 +28,7 @@ export function cleanLive(l: Live | undefined): Live | undefined {
   const n = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.round(x * 10) / 10 : undefined)
   const t = (x: unknown, m = 80): string | undefined => (typeof x === 'string' && x ? x.slice(0, m) : undefined)
   const st = l.state === 'live' || l.state === 'waiting' ? l.state : 'none'
-  return { state: st, ts: n(l.ts) ?? 0, ...(t(l.node, 16) ? { node: t(l.node, 16) } : {}), ...(t(l.node_class) ? { node_class: t(l.node_class) } : {}), ...(t(l.node_title) ? { node_title: t(l.node_title) } : {}), ...(n(l.step) !== undefined ? { step: n(l.step) } : {}), ...(n(l.max) !== undefined ? { max: n(l.max) } : {}), ...(n(l.percent) !== undefined ? { percent: n(l.percent) } : {}), ...(t(l.prompt_id, 64) ? { prompt_id: t(l.prompt_id, 64) } : {}), ...(t(l.started_at, 40) ? { started_at: t(l.started_at, 40) } : {}), ...(n(l.queue_remaining) !== undefined ? { queue_remaining: n(l.queue_remaining) } : {}), ...(t(l.reason, 120) ? { reason: t(l.reason, 120) } : {}) }
+  return { state: st, ts: n(l.ts) ?? 0, ...(t(l.node, 16) ? { node: t(l.node, 16) } : {}), ...(t(l.node_class) ? { node_class: t(l.node_class) } : {}), ...(t(l.node_title) ? { node_title: t(l.node_title) } : {}), ...(n(l.node_since) !== undefined ? { node_since: n(l.node_since) } : {}), ...(n(l.step) !== undefined ? { step: n(l.step) } : {}), ...(n(l.max) !== undefined ? { max: n(l.max) } : {}), ...(n(l.percent) !== undefined ? { percent: n(l.percent) } : {}), ...(t(l.prompt_id, 64) ? { prompt_id: t(l.prompt_id, 64) } : {}), ...(t(l.started_at, 40) ? { started_at: t(l.started_at, 40) } : {}), ...(n(l.queue_remaining) !== undefined ? { queue_remaining: n(l.queue_remaining) } : {}), ...(t(l.reason, 120) ? { reason: t(l.reason, 120) } : {}) }
 }
 export function cleanRun(r: RunFacts | undefined): RunFacts | undefined {
   if (!r) return undefined

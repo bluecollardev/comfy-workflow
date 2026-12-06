@@ -109,6 +109,16 @@ describe('the run row: element, frames done, chunk k of n, rate and ETA from the
     expect(pg.frames_total).toBe(50); expect(pg.frames_done).toBe(50)
     runflows.progressOf(pg, { ...cp, states: {} } as Checkpoint, 0, 1000); expect(pg.frames_done).toBe(0); expect(pg.rate_spf).toBeUndefined(); expect(pg.chunk).toBe(1)
   })
+  it('an adopted run measures its rate from the moment it attached: the frames done before the restart do not make it look instant', () => {
+    const cp = { version: 1, phase: 'main', win: { first: 1, last: 209, startNumber: 0, sourceStart: 1 }, pad: 8, guardPct: 85, targetPct: 60, maxChunk: 50, size: 28,
+      plan: [{ n: 1, first: 11, last: 38 }, { n: 2, first: 39, last: 66 }, { n: 3, first: 67, last: 94 }], states: { '11-38': { state: 'done' }, '39-66': { state: 'done' }, '67-94': { state: 'running', prompt_id: 'x' } } } as unknown as Checkpoint
+    const pg: runflows.RunProgress = { element: 'e', frames_done: 0, frames_total: 0, chunk: 0, chunks: 0, started_at: '' }
+    const base = { at: 1_000_000, done: 56 }   // attached with 56 frames already done
+    runflows.progressOf(pg, cp, 999_000, 1_060_000, base)   // a minute later, nothing new has finished
+    expect(pg.frames_done).toBe(56); expect(pg.rate_spf).toBeUndefined(); expect(pg.eta).toBeUndefined()   // no figure at all, not "0 s/frame, ETA in two minutes"
+    runflows.progressOf(pg, { ...cp, states: { ...cp.states, '67-94': { state: 'done' } } } as Checkpoint, 999_000, 1_000_000 + 28 * 40_000, base)   // 28 frames in 1,120 s
+    expect(pg.rate_spf).toBe(40); expect(new Date(pg.eta!).getTime()).toBe(1_000_000 + 28 * 40_000 + (209 - 84) * 40_000)
+  })
   it('jobsList shows another process\'s chunked run from the shared registry with its run facts and live object, newest running first, and leaves a plain render job out', async () => {
     const dir = scratch(); process.env.POD_MANAGER_CONFIG_DIR = dir
     try {
