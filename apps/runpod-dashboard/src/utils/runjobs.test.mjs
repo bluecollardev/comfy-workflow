@@ -34,3 +34,10 @@ test('selectRows: every running run (newest first), then the newest finished one
   assert.deepEqual(rows.map((j) => j.job_id), ['r2', 'r1', 'd2', 'd1'])
   assert.deepEqual(selectRows(undefined), [])
 })
+
+test('liveText: a node with no steps (a Write, a tiled decode) says how long it has been in it; one with steps does not', () => {
+  const write = { state: 'live', node: '39', node_class: 'OCIOWrite', node_since: 1_000_000, ts: 1 }
+  assert.equal(liveText(write, 1_000_000 + 30_000), 'OCIOWrite')   // under a minute: nothing to add
+  assert.equal(liveText(write, 1_000_000 + 12 * 60_000 + 5000), 'OCIOWrite · 12 min in this step')
+  assert.equal(liveText({ ...live, node_since: 1_000_000 }, 1_000_000 + 12 * 60_000), 'SeedVR2 sampling 3/12 · 25%')
+})

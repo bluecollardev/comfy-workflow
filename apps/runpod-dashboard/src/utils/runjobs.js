@@ -7,14 +7,17 @@ export const isFinished = (j) => ['done', 'failed', 'cancelled', 'interrupted'].
 export const podLabel = (j) => j?.pod_name || j?.pod_id || ''
 
 /** `SeedVR2 sampling 3/12 · 41%` from ComfyUI's own events (the node's title, else its class, else the node id); '' when there is nothing live to say. */
-export function liveText(live) {
+export function liveText(live, nowMs = Date.now()) {
   if (!live || live.state === 'none') return ''
   if (live.state === 'waiting' && !live.node) return ''
   const name = live.node_title || live.node_class || (live.node ? `node ${live.node}` : '')
   if (!name) return ''
   const steps = live.max > 0 && live.step !== undefined ? ` ${Math.round(live.step)}/${Math.round(live.max)}` : ''
   const pct = live.percent !== undefined && live.max > 0 ? ` · ${Math.round(live.percent)}%` : ''
-  return `${name}${steps}${pct}`
+  // a node with no steps (a Write, a tiled decode) runs for many minutes: how long it has been in it is what says it is alive
+  const mins = !steps && live.node_since > 0 ? Math.floor((nowMs - live.node_since) / 60000) : -1
+  const inNode = mins >= 1 ? ` · ${mins} min in this step` : ''
+  return `${name}${steps}${pct}${inNode}`
 }
 /** `none` = the socket could not be opened: the row shows a muted note, the reason as its tooltip; `waiting` = open, nothing running yet. */
 export const liveState = (live) => (!live ? 'none' : live.state === 'none' ? 'none' : live.node ? 'live' : 'waiting')

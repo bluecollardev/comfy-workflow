@@ -151,15 +151,16 @@ export function elementOf(path: string): string {
   return parts.length >= 2 ? `${parts[0]} ${parts[1]}` : base
 }
 /** Frames done, frames in all, chunk k of n, an average rate and an ETA from a run's checkpoint. */
-export function progressOf(pg: RunProgress, cp: autochunk.Checkpoint, t0: number, nowMs: number = Date.now()): void {
+/** `base`: a run another process started and this one adopted measures its rate from the moment it attached (the frames done and the time then), not from frames it did not do. */
+export function progressOf(pg: RunProgress, cp: autochunk.Checkpoint, t0: number, nowMs: number = Date.now(), base?: { at: number; done: number }): void {
   const first = cp.range?.first ?? cp.win.first, last = cp.range?.last ?? cp.win.last
   pg.frames_total = Math.max(0, last - first + 1)
   let done = 0
   for (const [k, v] of Object.entries(cp.states)) { if (v.state !== 'done') continue; const m = /^(\d+)-(\d+)$/.exec(k); if (m) done += Number(m[2]) - Number(m[1]) + 1 }
   pg.frames_done = Math.min(pg.frames_total, done)
   pg.chunks = cp.plan.length; pg.chunk = Math.min(pg.chunks, Object.values(cp.states).filter((s) => s.state === 'done').length + 1)
-  const secs = (nowMs - t0) / 1000
-  if (pg.frames_done > 0 && secs > 0) { pg.rate_spf = Math.round((10 * secs) / pg.frames_done) / 10; pg.eta = new Date(nowMs + (pg.frames_total - pg.frames_done) * (secs / pg.frames_done) * 1000).toISOString() } else { delete pg.rate_spf; delete pg.eta }
+  const since = base?.at ?? t0, fresh = pg.frames_done - (base?.done ?? 0), secs = (nowMs - since) / 1000
+  if (fresh > 0 && secs > 0) { pg.rate_spf = Math.round((10 * secs) / fresh) / 10; pg.eta = new Date(nowMs + (pg.frames_total - pg.frames_done) * (secs / fresh) * 1000).toISOString() } else { delete pg.rate_spf; delete pg.eta }
 }
 /** One line per render run for the Queue (Generations): the app's own runs (started through its window, its queue or its MCP endpoint) and those of another process (the tool server, a script) from the shared registry. */
 export interface RunJobRow {
@@ -504,9 +505,12 @@ async function runChunked(i: Internal, r: RunResult, base: string, o: RunOpts, f
   })
   const laneBases = await lanesOf(base, o, fetchFn)
   if (laneBases.length) note(i, `The pod runs ${1 + laneBases.length} ComfyUI instances (one per GPU): windows may run on them at the same time when the RAM allows`, r.path)
+  // an adopted run: the rate counts only what this process saw finish, from the first checkpoint it wrote (the frames done before it attached took someone else's time)
+  let attached: { at: number; done: number } | undefined
+  const attach = (cp: autochunk.Checkpoint) => { if (!resume) return undefined; if (!attached) { const x: RunProgress = { element: '', frames_done: 0, frames_total: 0, chunk: 0, chunks: 0, started_at: '' }; progressOf(x, cp, t0); attached = { at: Date.now(), done: x.frames_done } } return attached }
   const ctx: autochunk.RunCtx = {
     path: r.path, ui, api, say, sleep: sleeper, range: o.ranges?.[r.path], pollMs: o.pollMs === undefined ? undefined : o.pollMs,
-    checkpoint: (cp) => { prog.total = cp.plan.length; prog.done = Object.values(cp.states).filter((s) => s.state === 'done').length; progressOf(pg, cp, t0); return rec.update(cp) }, resume: resume?.cp,
+    checkpoint: (cp) => { prog.total = cp.plan.length; prog.done = Object.values(cp.states).filter((s) => s.state === 'done').length; progressOf(pg, cp, t0, Date.now(), attach(cp)); return rec.update(cp) }, resume: resume?.cp,
     // a prompt another process submitted: watched like one of ours, but `wasDown` makes the first look check that the pod still has it (a restarted ComfyUI forgets it: submitted again at once, not after ten minutes)
     adopt: (id) => { watch.set(id, { outageAt: 0, wasDown: true, lastAlive: Date.now(), startedAt: Date.now() }) },
     ...io(base), lanes: laneBases.map((b) => io(b)),

@@ -5,6 +5,9 @@ completed items move here. Commit hashes are on `develop`.
 
 ## Unreleased (feature/queue-run-card)
 
+- **fix(queue): a re-attached run no longer shows "1 s/frame, ETA in two minutes".** After the app restarted and adopted a run, the rate divided the time since the restart by every frame done before it, so `archival-083` showed 1 s/frame and an ETA that had already passed while it ran its one 231-frame window. The rate now counts only what the new process saw finish, and there is no rate or ETA until a chunk has.
+- **feat(queue): a step with no steps says how long it has been running.** A Write or a tiled VAE decode runs for many minutes with no progress ticks, so the row read `node 39` and looked stalled. It now adds `· 12 min in this step` (from when ComfyUI started the node).
+
 - **feat(queue): the Generations table says which card each run has.** Under the pod name in the Pod column: `RTX PRO 6000 x2 · 192 GB VRAM`, the same line as the pod card, read from the pods list; a run whose pod is not in the list (deleted, someone else's) shows the name alone.
 
 ## v1.10.13 (2026-12-06, feature/per-card-instances)
