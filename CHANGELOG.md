@@ -3,7 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## Unreleased (feature/per-card-instances)
+## Unreleased (feature/queue-run-card)
+
+- **feat(queue): the Generations table says which card each run has.** Under the pod name in the Pod column: `RTX PRO 6000 x2 · 192 GB VRAM`, the same line as the pod card, read from the pods list; a run whose pod is not in the list (deleted, someone else's) shows the name alone.
+
+## v1.10.13 (2026-12-06, feature/per-card-instances)
 
 - **feat(run): one ComfyUI per GPU; fixed windows run on several at once.** A pod with 2 or 4 GPUs ran one ComfyUI on cuda:0 and left the other cards idle (the extra GPUs were bought for RAM, ADR-056 section 4): `enhance-141` took 33 s/frame on 2 cards, `archival-083` 31 s/frame on 4. The image entrypoint now starts one ComfyUI per GPU (ports 8188, 8189, ...; `COMFY_INSTANCES` overrides, 1 = the old single instance), pods with several GPUs expose those ports, and the chunked run finds the instances that answer and hands them windows from one shared queue. The windows are planned exactly as before for the whole container, so their size, seams and file numbers do not depend on the number of GPUs; the merge check (no gap, no repeat) runs at the end as always. `autochunk.lanesFor` runs as many windows together as the RAM allows (each extra instance counts about 16 GiB of weights), else one at a time. A failed window interrupts the other instances and reports the first error. Pods made before this change have one port and run as before; a re-attached run continues on one instance. Needs a new image and a new pod to take effect; not run on a pod yet (tests only).
 

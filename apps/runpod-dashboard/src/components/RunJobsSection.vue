@@ -7,7 +7,8 @@
         <tbody>
           <tr v-for="j in rows" :key="j.job_id" data-testid="queue-runjob" :data-job="j.job_id" :data-state="j.state" :data-external="j.external ? 'true' : 'false'">
             <td class="small text-nowrap" :title="j.started_at">{{ when(j.started_at) }}</td>
-            <td class="small text-nowrap" data-testid="queue-runjob-pod" :title="j.pod_id">{{ podLabel(j) }}</td>
+            <td class="small text-nowrap" data-testid="queue-runjob-pod" :title="j.pod_id">{{ podLabel(j) }}
+              <div v-if="cardOf(j)" class="text-body-secondary" data-testid="queue-runjob-card">{{ cardOf(j) }}</div></td>
             <td class="small"><strong data-testid="queue-runjob-element">{{ j.element }}</strong>
               <span v-if="j.external" class="badge text-bg-secondary fw-normal ms-1" :title="$t('queue.run.externalTip')" data-testid="queue-runjob-external">{{ j.client || $t('queue.run.external') }}</span></td>
             <td><span class="badge" :class="chip(j)" data-testid="queue-runjob-state">{{ j.state }}</span></td>
@@ -42,11 +43,15 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRunJobsStore } from '../stores/runjobs'
 import { useUiStore } from '../stores/ui'
 import { useConfirmStore } from '../stores/confirm'
+import { usePodsStore } from '../stores/pods'
+import { gpuLine } from '../utils/podcard'
 import { selectRows, podLabel, framesText, genLine, percentOf, rateText, etaText, liveState } from '../utils/runjobs'
 import { whenText } from '../utils/when'
 import { t } from '../i18n'
 
-const runjobs = useRunJobsStore(), ui = useUiStore(), confirm = useConfirmStore()
+const runjobs = useRunJobsStore(), ui = useUiStore(), confirm = useConfirmStore(), podsStore = usePodsStore()
+/** The card the run's pod has, as the pod card says it: `RTX PRO 6000 x2 · 192 GB VRAM`; empty when the pod is not in the list (deleted, or someone else's). */
+const cardOf = (j) => { const p = (podsStore.pods || []).find((x) => x.id === j.pod_id); if (!p?.gpu) return ''; const g = gpuLine(p); return `${g.name} · ${g.vram}` }
 const now = ref(Date.now())
 const tick = setInterval(() => { now.value = Date.now() }, 1000)
 onBeforeUnmount(() => clearInterval(tick))
