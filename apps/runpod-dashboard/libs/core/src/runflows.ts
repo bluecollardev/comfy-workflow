@@ -109,6 +109,7 @@ export interface RunJob {
 }
 export interface LogLine { ts: string; level: 'info' | 'warn' | 'error'; text: string; /** the graph it is about; none for the run as a whole */ path?: string }
 export interface RunOpts {
+  /** the other ComfyUI instances of the pod as base URLs (default: probed, see lanesOf); tests inject them */ lanes?: string[]
   /** waits before the retries of a transient failure (default 5 then 20 minutes); tests pass short ones */ backoffMs?: number[]
   /** how long to wait for a starting ComfyUI to answer before the first graph (default 5 minutes), and how often to ask (default 5 s) */ waitComfyMs?: number; pollComfyMs?: number; /** how many times to try the graph conversion (default 8) and the wait between tries (default 30 s) */ convertTries?: number; convertWaitMs?: number; /** the graph fetch: tries (default 3), the first wait for an answer (default 60 s, longer each try) and the pause between tries (default 10 s) */ fetchTries?: number; fetchTimeoutMs?: number; fetchWaitMs?: number
   /** a graph that neither runs nor is in the queue for this long has stalled (default 10 minutes) */ stallMs?: number
@@ -418,6 +419,23 @@ async function readContainerRam(podId: string, base: string, fetchFn: typeof fet
 }
 
 /**
+ * The other ComfyUI instances of a pod (docker/entrypoint.sh starts one per GPU: 8188, 8189, ...; ports are exposed on pods made by this version). Each answers `/system_stats`; the first that does not ends the list.
+ * A pod made earlier has only 8188, and a local or test URL has no port in its host: both give an empty list, one instance, as before. `o.lanes` replaces the probe (tests); POD_MANAGER_LANES=1 turns the probe off.
+ */
+export async function lanesOf(base: string, o: { lanes?: string[] }, fetchFn: typeof fetch, max = 3): Promise<string[]> {
+  if (o.lanes) return o.lanes
+  if (process.env.POD_MANAGER_LANES === '1') return []
+  const m = /^(https:\/\/[a-z0-9]+)-8188(\.proxy\.runpod\.net)$/i.exec(base.replace(/\/$/, ''))
+  if (!m) return []
+  const out: string[] = []
+  for (let k = 1; k <= max; k++) {
+    const u = `${m[1]}-${8188 + k}${m[2]}`
+    try { const x = await fetchFn(`${u}/system_stats`, { signal: AbortSignal.timeout(8000) }); if (x.status !== 200) break; out.push(u) } catch { break }
+  }
+  return out
+}
+
+/**
  * One graph through the default path: autochunk.runGraph probes, plans, chunks, guards and merge-checks it. This only supplies what a pod run needs: queueing a prompt, watching it through a restart or an outage
  * (the same tolerance as a whole run), the container's RAM, and the words for the task's events and the History.
  */
@@ -445,11 +463,10 @@ async function runChunked(i: Internal, r: RunResult, base: string, o: RunOpts, f
   const lv = livecomfy.start({ baseUrl: base, clientId: 'pod-manager-runflows', wsFactory: o.wsFactory, onLive: (l) => { pg.live = l; rec.setLive(l) } })
   const stopTrack = jobsregistry.track({ id: rec.id, kind: 'render', trigger: 'manual', origin: o.meta?.client ? 'mcp' : 'window', ...(o.meta?.client ? { client: o.meta.client } : {}), label: `chunked run ${r.path}${resume ? ' (re-attached)' : ''}`, started_at: i.job.started_at,
     view: () => ({ state: prog.over ? 'done' : 'running', terminal: prog.over, progress: { done: prog.done, total: prog.total, unit: 'chunks' }, live: pg.live, run: { pod_id: podId, pod_name: i.job.pod_name, element: pg.element, path: r.path, frames_done: pg.frames_done, frames_total: pg.frames_total, chunk: pg.chunk, chunks: pg.chunks, rate_spf: pg.rate_spf } }), cancel: () => { i.abort.abort() } })
-  const ctx: autochunk.RunCtx = {
-    path: r.path, ui, api, say, sleep: sleeper, range: o.ranges?.[r.path], pollMs: o.pollMs === undefined ? undefined : o.pollMs,
-    checkpoint: (cp) => { prog.total = cp.plan.length; prog.done = Object.values(cp.states).filter((s) => s.state === 'done').length; progressOf(pg, cp, t0); return rec.update(cp) }, resume: resume?.cp,
-    // a prompt another process submitted: watched like one of ours, but `wasDown` makes the first look check that the pod still has it (a restarted ComfyUI forgets it: submitted again at once, not after ten minutes)
-    adopt: (id) => { watch.set(id, { outageAt: 0, wasDown: true, lastAlive: Date.now(), startedAt: Date.now() }) },
+  // One ComfyUI instance of the pod: queue a prompt, look at its outcome, interrupt, free. `base` is the main instance (8188); `laneBases` are the others (8189, ...), one per GPU.
+  // Prompt ids are unique, so one watch table serves all of them, and `laneOf` says which instance holds which prompt.
+  const laneOf = new Map<string, string>()
+  const io = (base: string): Pick<autochunk.RunCtx, 'submit' | 'outcome' | 'interrupt' | 'free'> => ({
     submit: async (a) => {
       r.stage = 'queue'; lv.setGraph(a)
       const q = await postPrompt(fetchFn, base, a, r.path)
@@ -458,30 +475,42 @@ async function runChunked(i: Internal, r: RunResult, base: string, o: RunOpts, f
       r.prompt_id = (qb as { prompt_id: string }).prompt_id; r.stage = 'execute'
       note(i, `${(qb as { adopted?: boolean }).adopted ? 'Already queued on the pod (the request timed out but ComfyUI had it)' : 'Queued on the pod'} as prompt ${r.prompt_id}`, r.path)
       { const ig = ignoredOutputs(qb); if (ig) note(i, ig, r.path, 'warn') }
-      watch.set(r.prompt_id, { outageAt: 0, wasDown: false, lastAlive: Date.now(), startedAt: Date.now() })
+      watch.set(r.prompt_id, { outageAt: 0, wasDown: false, lastAlive: Date.now(), startedAt: Date.now() }); laneOf.set(r.prompt_id, base)
       return r.prompt_id
     },
     outcome: async (id) => {
-      if (signal.aborted) { await fetchFn(`${base}/interrupt`, { method: 'POST' }).catch(() => {}); throw new CoreError(499, 'cancelled') }
+      if (signal.aborted) { for (const b of [base, ...laneBases]) await fetchFn(`${b}/interrupt`, { method: 'POST' }).catch(() => {}); throw new CoreError(499, 'cancelled') }
       const w = watch.get(id)!
+      // a prompt another process submitted: find the instance of the pod that has it (the restarted run does not know which one it was)
+      if (!laneOf.has(id) && w.wasDown) { laneOf.set(id, base); for (const lb of laneBases) { try { const hh = (await getJson(`${lb}/history/${id}`)) as Record<string, unknown>; const qq = (await getJson(`${lb}/queue`)) as { queue_running?: unknown[][]; queue_pending?: unknown[][] }; if (hh?.[id] || [...(qq.queue_running ?? []), ...(qq.queue_pending ?? [])].some((e) => e?.[1] === id)) { laneOf.set(id, lb); break } } catch { /* that instance does not answer: it is not there */ } } }
+      const home = laneOf.get(id) ?? base
       let h: Record<string, Parameters<typeof outcomeOf>[0]> = {}
-      try { h = (await getJson(`${base}/history/${id}`)) as typeof h; if (w.outageAt) { w.outageAt = 0; w.wasDown = true } } catch (e) {
+      try { h = (await getJson(`${home}/history/${id}`)) as typeof h; if (w.outageAt) { w.outageAt = 0; w.wasDown = true } } catch (e) {
         w.outageAt ||= Date.now()
         if (Date.now() - w.outageAt > outageMs) return { error: `ComfyUI stopped answering for ${Math.round((Date.now() - w.outageAt) / 1000)} s while the graph ran (${(e as Error).message}); the pod's container was probably killed or restarted (its system log says why).` }
         return null
       }
       const out = outcomeOf(h?.[id])
       if (out) { if (out.error) { r.node = out.node; return { error: out.error } } outputs += out.outputs; files.push(...(out.files ?? [])); r.node = out.node; return 'done' }
-      const held = async () => { try { const qq = (await getJson(`${base}/queue`)) as { queue_running?: unknown[][]; queue_pending?: unknown[][] }; return [...(qq.queue_running ?? []), ...(qq.queue_pending ?? [])].some((e) => e?.[1] === id) } catch { return null } }
+      const held = async () => { try { const qq = (await getJson(`${home}/queue`)) as { queue_running?: unknown[][]; queue_pending?: unknown[][] }; return [...(qq.queue_running ?? []), ...(qq.queue_pending ?? [])].some((e) => e?.[1] === id) } catch { return null } }
       if (w.wasDown) { w.wasDown = false; if ((await held()) === false) return { error: `ComfyUI restarted while the graph ran: prompt ${id} is gone (the pod's container was killed or restarted; its system log says why).` } }
       const h2 = await held(); if (h2 !== false) w.lastAlive = Date.now()
       if (Date.now() - w.startedAt > limitMs) return { error: `Still running after ${Math.round(limitMs / 60000)} minutes; it keeps running on the pod (prompt ${id}).` }
       if (Date.now() - w.lastAlive > stallMs) return { error: `Stalled: prompt ${id} is neither running nor queued on the pod and has no result after ${Math.round(stallMs / 60000)} minutes (the pod may have restarted).` }
       return null
     },
-    ram: async () => (o.ram ?? ((p) => readContainerRam(p, base, fetchFn)))(podId),
     interrupt: async () => { await fetchFn(`${base}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(30_000) }).catch(() => {}) },
     free: async () => { await fetchFn(`${base}/free`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(30_000) }).catch(() => {}) },
+  })
+  const laneBases = await lanesOf(base, o, fetchFn)
+  if (laneBases.length) note(i, `The pod runs ${1 + laneBases.length} ComfyUI instances (one per GPU): windows may run on them at the same time when the RAM allows`, r.path)
+  const ctx: autochunk.RunCtx = {
+    path: r.path, ui, api, say, sleep: sleeper, range: o.ranges?.[r.path], pollMs: o.pollMs === undefined ? undefined : o.pollMs,
+    checkpoint: (cp) => { prog.total = cp.plan.length; prog.done = Object.values(cp.states).filter((s) => s.state === 'done').length; progressOf(pg, cp, t0); return rec.update(cp) }, resume: resume?.cp,
+    // a prompt another process submitted: watched like one of ours, but `wasDown` makes the first look check that the pod still has it (a restarted ComfyUI forgets it: submitted again at once, not after ten minutes)
+    adopt: (id) => { watch.set(id, { outageAt: 0, wasDown: true, lastAlive: Date.now(), startedAt: Date.now() }) },
+    ...io(base), lanes: laneBases.map((b) => io(b)),
+    ram: async () => (o.ram ?? ((p) => readContainerRam(p, base, fetchFn)))(podId),
   }
   let sum: autochunk.RunSummary
   try { sum = await autochunk.runGraph(ctx) } catch (e) {

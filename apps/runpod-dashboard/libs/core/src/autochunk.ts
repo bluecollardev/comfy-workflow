@@ -36,6 +36,19 @@ export async function remember(path: string, rec: MemRecord): Promise<void> {
 export const resetMemory = (): void => { memory = null }
 
 export interface RamNow { used: number; limit: number; pct: number }
+/** One more ComfyUI instance on the same pod (one per GPU, ports 8188, 8189, ...). The main instance is the RunCtx's own submit/outcome/interrupt/free. */
+export interface Lane { submit: (api: Record<string, unknown>) => Promise<string>; outcome: (promptId: string) => Promise<'done' | { error: string } | null>; interrupt: () => Promise<void>; free: () => Promise<void> }
+/** RAM an extra ComfyUI instance holds before it has run a frame (the model weights staged through RAM, ADR-056: SeedVR2 about 15.7 GB). */
+export const LANE_BASE_GIB = 16
+/**
+ * How many instances may run a window at the same time: as many as the container's RAM allows at the planned window size, never more than the instances there are or the windows to run.
+ * The windows themselves are planned for the whole container exactly as before, so their size, and with it every seam, does not depend on the number of GPUs: this only decides how many of them run at once.
+ */
+export function lanesFor(o: { available: number; ramBytes: number; perFrameBytes: number; size: number; pad: number; targetPct: number; windows: number }): number {
+  if (!(o.ramBytes > 0) || !(o.perFrameBytes > 0)) return 1
+  const per = o.perFrameBytes * (o.size + 2 * o.pad) + LANE_BASE_GIB * GIB
+  return Math.max(1, Math.min(o.available, o.windows, Math.floor(o.ramBytes * o.targetPct / 100 / per)))
+}
 export interface RunCtx {
   path: string
   /** run only these frames of the graph's window (source frame numbers, inclusive; ADR-056, "Ranges and splitting one element across pods"): numbering stays absolute, the pad reads past the range edges */ range?: gc.FrameRange
@@ -49,6 +62,7 @@ export interface RunCtx {
   /** a line for the task's events and the History */ say: (text: string) => void
   guardPct?: number; targetPct?: number; pad?: number; maxChunk?: number; pollMs?: number
   /** called after every change of the plan or of a chunk, with a copy the caller may keep (the re-attach record) */ checkpoint?: (cp: Checkpoint) => void | Promise<void>
+  /** the other ComfyUI instances of this pod (absent or empty: one instance). Windows run on them at the same time when the RAM allows (lanesFor). */ lanes?: Lane[]
   /** an adopted run (another process started it and is gone): continue this plan instead of probing and planning */ resume?: Checkpoint
   /** a prompt submitted before the restart is about to be waited for: register it for `outcome` */ adopt?: (promptId: string) => void
 }
@@ -153,12 +167,13 @@ async function windowed(c: RunCtx, plan: Plan): Promise<RunSummary> {
     cp.states[k] = e.type === 'submit' ? { state: 'running', prompt_id: e.promptId } : e.type === 'done' ? { state: 'done', prompt_id: e.promptId } : e.type === 'split' ? { state: 'split', halves: e.halves } : { state: 'failed', prompt_id: e.promptId, error: e.error }
     void emit()
   }
-  const run = (chunks: gc.GraphChunk[], resume?: gc.ResumeState) => gc.runChunks({
-    build: async (ch) => plan.narrow(ch), submit: c.submit, outcome: c.outcome, ram: track,
-    interrupt: c.interrupt, free: c.free, sleep: c.sleep, onEvent, adopt: c.adopt,
-  }, chunks, { guardPct: guard, pad, pollMs: c.pollMs ?? 10_000, win, resume })
+  const depsOf = (l: { submit: RunCtx['submit']; outcome: RunCtx['outcome']; interrupt: RunCtx['interrupt']; free: RunCtx['free'] }): gc.RunDeps => ({
+    build: async (ch) => plan.narrow(ch), submit: l.submit, outcome: l.outcome, ram: track,
+    interrupt: l.interrupt, free: l.free, sleep: c.sleep, onEvent, adopt: c.adopt,
+  })
+  const run = (chunks: gc.GraphChunk[], resume?: gc.ResumeState, lanes = 1) => gc.runChunks([depsOf(c), ...(c.lanes ?? []).slice(0, Math.max(0, lanes - 1)).map(depsOf)], chunks, { guardPct: guard, pad, pollMs: c.pollMs ?? 10_000, win, resume })
   const done: gc.GraphChunk[] = []; let attempts = 0
-  const step = async (chunks: gc.GraphChunk[], resume?: gc.ResumeState) => { const out = await run(chunks, resume); attempts += out.attempts.length; for (const a of out.attempts) if (a.state === 'split') c.say(`chunking: ${a.error}`); if (!out.ok) throw new CoreError(/RAM guard/.test(out.attempts.at(-1)?.error ?? '') ? 507 : 500, out.attempts.at(-1)?.error ?? 'a chunk failed'); done.push(...out.final) }
+  const step = async (chunks: gc.GraphChunk[], resume?: gc.ResumeState, lanes = 1) => { const out = await run(chunks, resume, lanes); attempts += out.attempts.length; for (const a of out.attempts) if (a.state === 'split') c.say(`chunking: ${a.error}`); if (!out.ok) throw new CoreError(/RAM guard/.test(out.error ?? '') ? 507 : 500, out.error ?? 'a chunk failed'); done.push(...out.final) }
   let from = lo, probePlan: gc.GraphChunk[] = [], resumedProbe = false
   const finish = async (): Promise<RunSummary> => {
     gc.checkCoverage(done, lo, hi)
@@ -214,7 +229,9 @@ async function windowed(c: RunCtx, plan: Plan): Promise<RunSummary> {
     const chunks = gc.planGraphChunks(rest, size, pad).map((ch) => ({ ...ch, readFirst: Math.max(win.first, ch.first - pad), readLast: Math.min(win.last, ch.last + pad) }))   // the pad is clamped by the graph's whole window, so a range edge reads its neighbour's frames as a single run would
     c.say(`chunking: ${chunks.length} chunk${chunks.length === 1 ? '' : 's'} for frames ${rest.first}-${rest.last}`)
     cp.phase = 'main'; cp.size = size; cp.plan = [...probePlan, ...chunks]; await emit()
-    await step(chunks)
+    const n = rec && ramBytes ? lanesFor({ available: 1 + (c.lanes?.length ?? 0), ramBytes, perFrameBytes: rec.per_frame_gib * GIB, size, pad, targetPct: target, windows: chunks.length }) : 1
+    if (c.lanes?.length) c.say(n > 1 ? `chunking: ${n} ComfyUI instances run windows at the same time (${1 + c.lanes.length} on the pod; the RAM allows ${n}); the windows are the same ${size}-frame windows a single instance would run` : `chunking: the pod has ${1 + c.lanes.length} ComfyUI instances but the RAM (or the number of windows) allows one at a time`)
+    await step(chunks, undefined, n)
   }
   // a guard split means the estimate was too low: remember a bigger one so the next run starts smaller
   if (rec && ramBytes && attempts > Math.ceil(count / size) + (done.length ? 0 : 1) && done.length > 0) { rec.per_frame_gib = Math.round(rec.per_frame_gib * 1.5 * 1000) / 1000; await remember(plan.key, rec) }

@@ -271,10 +271,16 @@ export interface ChunkRun { chunk: GraphChunk; state: 'done' | 'failed' | 'split
  * free memory, and the chunk's frames are resubmitted as two halves (never below MIN_CHUNK_FRAMES: then it fails with 507). A failed chunk stops the run.
  * The returned list holds every attempt, including the 'split' ones; `final` are the chunks that completed, which checkCoverage accepts.
  */
-export async function runChunks(deps: RunDeps, chunks: GraphChunk[], o: { guardPct?: number; pollMs?: number; pad?: number; win: Pick<GraphWindow, 'first' | 'last'>; /** an adopted run: skip what is done, wait for what is on the pod */ resume?: ResumeState }): Promise<{ attempts: ChunkRun[]; final: GraphChunk[]; ok: boolean }> {
+export async function runChunks(laneDeps: RunDeps | RunDeps[], chunks: GraphChunk[], o: { guardPct?: number; pollMs?: number; pad?: number; win: Pick<GraphWindow, 'first' | 'last'>; /** an adopted run: skip what is done, wait for what is on the pod */ resume?: ResumeState }): Promise<{ attempts: ChunkRun[]; final: GraphChunk[]; ok: boolean; error?: string }> {
   const guard = o.guardPct ?? GUARD_PCT, poll = o.pollMs ?? 2000, pad = o.pad ?? DEFAULT_PAD
   const queue = [...chunks], attempts: ChunkRun[] = [], final: GraphChunk[] = []
-  while (queue.length) {
+  const lanes = Array.isArray(laneDeps) ? laneDeps : [laneDeps]
+  let inflight = 0, firstError: string | undefined
+  /** One lane (one ComfyUI instance) pulls windows from the shared queue until it is empty and no other lane can still put halves back on it. */
+  const runLane = async (deps: RunDeps): Promise<void> => {
+  for (;;) {
+    if (firstError !== undefined) return
+    if (!queue.length) { if (!inflight) return; await deps.sleep(Math.min(poll, 1000)); continue }
     const c = queue.shift()!
     const key = chunkKey(c), rs = o.resume
     if (rs?.done.has(key)) { attempts.push({ chunk: c, state: 'done' }); final.push(c); continue }   // finished before the restart: never run again
@@ -282,6 +288,7 @@ export async function runChunks(deps: RunDeps, chunks: GraphChunk[], o: { guardP
     if (kids?.length) { attempts.push({ chunk: c, state: 'split', error: 'split before the restart' }); queue.unshift(...kids); continue }
     const t0 = Date.now(), run: ChunkRun = { chunk: c, state: 'failed' }
     attempts.push(run)
+    inflight++
     try {
       const known = rs?.running.get(key)
       if (known) { rs!.running.delete(key); deps.adopt?.(known); run.promptId = known }   // still on the pod: wait for it, do not submit it again
@@ -310,9 +317,17 @@ export async function runChunks(deps: RunDeps, chunks: GraphChunk[], o: { guardP
       run.seconds = Math.round((Date.now() - t0) / 100) / 10
       if (run.state === 'done') final.push(c)
     } catch (e) {
-      run.state = 'failed'; run.error = (e as Error).message; deps.onEvent?.({ type: 'failed', chunk: c, promptId: run.promptId, error: run.error })
-      return { attempts, final, ok: false }
-    }
+      run.state = 'failed'
+      if (firstError !== undefined) run.error = 'stopped: another chunk failed first'   // the others are interrupted when one fails: this is their echo, not a second cause
+      else {
+        run.error = (e as Error).message; firstError = run.error
+        for (const l of lanes) if (l !== deps) await l.interrupt().catch(() => {})   // no lane goes on spending GPU time for a run that has already failed
+      }
+      deps.onEvent?.({ type: 'failed', chunk: c, promptId: run.promptId, error: run.error })
+      return
+    } finally { inflight-- }
   }
-  return { attempts, final, ok: true }
+  }
+  await Promise.all(lanes.map((d) => runLane(d)))
+  return firstError !== undefined ? { attempts, final, ok: false, error: firstError } : { attempts, final, ok: true }
 }
