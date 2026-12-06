@@ -3,6 +3,8 @@
 #
 #   COMFY_SHARED  root of the shared input/output/models/workflows tree (default /workspace/comfy-shared)
 #   COMFY_PORT    default 8188
+#   COMFY_INSTANCES  how many ComfyUI instances to run, one per GPU on ports COMFY_PORT, +1, ... (default: the number of GPUs, at most 4; 1 = the old single instance).
+#                 The first is the main one and takes this script's arguments; the others run on GPU 1, 2, ... with their own temp and user folders. The app runs windows on them at the same time.
 #   COMFY_ARGS    arguments for main.py; default "--cache-lru 1 --disable-smart-memory" (frees node outputs and models, so RAM
 #                 does not grow until the container is OOM-killed). Set it to replace them, e.g. "--lowvram", or "" for none.
 #   COMFY_LINKS   "path=target;..." symlinks to make binc-PC paths resolve on the volume (see below)
@@ -56,6 +58,23 @@ fi
 TREE="${PROJECT_ROOT:-/workspace/project}"
 [ -e "$TREE" ] || echo "note: $TREE is not present; corrosion graphs will not find the project tree" >&2
 cd /opt/ComfyUI
+# One ComfyUI per GPU: the app chunks a graph into fixed windows and runs several at once, one per instance, when the container's RAM allows it (autochunk.lanesFor).
+# The extra instances share the output and model folders (files are named by absolute frame number, so they never collide) and keep their own temp and user state.
+GPUS="$(nvidia-smi -L 2>/dev/null | grep -c '^GPU' || true)"
+INSTANCES="${COMFY_INSTANCES:-${GPUS:-1}}"
+case "$INSTANCES" in ''|*[!0-9]*) INSTANCES=1 ;; esac
+[ "$INSTANCES" -gt 4 ] && INSTANCES=4
+[ "$INSTANCES" -lt 1 ] && INSTANCES=1
+EXTRA=${COMFY_ARGS-"--cache-lru 1 --disable-smart-memory"}
+for ((k = 1; k < INSTANCES; k++)); do
+  # shellcheck disable=SC2086
+  CUDA_VISIBLE_DEVICES="$k" python main.py --listen 0.0.0.0 --port "$((PORT + k))" \
+    --input-directory "$SHARED/input" --output-directory "$SHARED/output" \
+    --temp-directory "/tmp/comfy-$k" --user-directory "/opt/ComfyUI/user-$k" \
+    --extra-model-paths-config /opt/comfy-app/extra_model_paths.yaml $EXTRA > "/var/log/comfy-$k.log" 2>&1 &
+  echo "ComfyUI instance $((k + 1)) of $INSTANCES on GPU $k, port $((PORT + k))"
+done
+[ "$INSTANCES" -gt 1 ] && export CUDA_VISIBLE_DEVICES=0
 # shellcheck disable=SC2086
 exec python main.py --listen 0.0.0.0 --port "$PORT" \
   --input-directory "$SHARED/input" \

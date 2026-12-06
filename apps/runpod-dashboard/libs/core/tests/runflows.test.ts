@@ -109,7 +109,7 @@ describe('running', () => {
   it('a starting ComfyUI (the proxy answers 502 for /system_stats) is waited for before the first graph, not failed with it', async () => {
     const c = scripted([{ status: 200 }], { p1: { status: OK, outputs: { '9': {} } } }); let asked = 0
     const fetchFn = (async (url: string, init?: unknown) => { if (String(url).endsWith('/system_stats')) { asked++; return { status: asked < 3 ? 502 : 200, ok: asked >= 3, json: async () => ({}) } } return (c.fetchFn as unknown as (u: string, i?: unknown) => Promise<unknown>)(url, init) }) as unknown as typeof fetch
-    const j = await finish((await runflows.run('pod1', ['a/g.json'], opts(c as never, { fetchFn, backoffMs: [10, 10], pollComfyMs: 5 }))).id)
+    const j = await finish((await runflows.run('pod1', ['a/g.json'], opts(c as never, { fetchFn, backoffMs: [10, 10], pollComfyMs: 5, lanes: [] }))).id)
     expect(asked).toBe(3); expect(j.results[0].state).toBe('done'); expect(j.log.some((l) => /not answering on the pod/.test(l.text))).toBe(true)
   })
   it('ComfyUI is waited for before EVERY graph, so a restart between two graphs does not fail the second', async () => {
@@ -118,7 +118,7 @@ describe('running', () => {
       if (String(url).endsWith('/system_stats')) { stats++; if (stats === 2) downNow = true; if (downNow && stats < 5) return { status: 502, ok: false, json: async () => ({}) }; return { status: 200, ok: true, json: async () => ({}) } }
       return (c.fetchFn as unknown as (u: string, i?: unknown) => Promise<unknown>)(url as string, init)
     }) as unknown as typeof fetch
-    const j = await finish((await runflows.run('pod1', ['a/g.json', 'b/h.json'], opts(c as never, { fetchFn, backoffMs: [10, 10], pollComfyMs: 5 }))).id)
+    const j = await finish((await runflows.run('pod1', ['a/g.json', 'b/h.json'], opts(c as never, { fetchFn, backoffMs: [10, 10], pollComfyMs: 5, lanes: [] }))).id)
     expect(j.results.map((r) => r.state)).toEqual(['done', 'done']); expect(stats).toBeGreaterThanOrEqual(5)
   })
   it('a poll that times out or gets a 502 while a heavy graph runs is asked again; the graph finishes', async () => {

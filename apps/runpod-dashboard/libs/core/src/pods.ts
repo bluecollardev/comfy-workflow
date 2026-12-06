@@ -29,7 +29,13 @@ export const PREBUILT_IMAGE = 'ashleykza/comfyui:latest'   // the stock image: n
  *  port list, so the link is right whatever the image. */
 export const OUR_PORTS = '8188/http,22/tcp'
 export const PREBUILT_PORTS = '3001/http,8888/http,22/tcp'
-export const portsFor = (imageName: string) => (imageName === PREBUILT_IMAGE ? PREBUILT_PORTS : OUR_PORTS)
+/** One ComfyUI per GPU on our image (docker/entrypoint.sh): 8188, 8189, ... so a pod with several GPUs runs several windows at once (autochunk.lanesFor). One GPU: the list is what it always was. */
+export const MAX_INSTANCES = 4
+export const portsFor = (imageName: string, gpuCount = 1) => {
+  if (imageName === PREBUILT_IMAGE) return PREBUILT_PORTS
+  const n = Math.max(1, Math.min(MAX_INSTANCES, Math.floor(gpuCount) || 1))
+  return n === 1 ? OUR_PORTS : `${Array.from({ length: n }, (_, k) => `${8188 + k}/http`).join(',')},22/tcp`
+}
 export const webPortOf = (ports: string | null | undefined, fallback = 8188): number => {
   const m = /(\d+)\/http/.exec(ports || '')
   return m ? Number(m[1]) : fallback
@@ -130,7 +136,7 @@ export function plan(req: CreatePodRequest, cfg: mounts.MountsConfig, credential
       name: req.name, imageName, gpuTypeId,
       cloudType: ({ 'on-demand': 'SECURE', spot: 'COMMUNITY' } as const)[req.instance_type || 'spot'] || 'ALL',
       gpuCount: req.gpu_count ?? 1, volumeInGb: volumeGb, containerDiskInGb: req.disk_gb ?? 20,
-      startSsh: req.start_ssh !== false, ports: portsFor(imageName), env, ...volume,
+      startSsh: req.start_ssh !== false, ports: portsFor(imageName, req.gpu_count ?? 1), env, ...volume,
       ...(imageName.endsWith('-cu13') ? { allowedCudaVersions: gpus.CUDA13_HOSTS } : {}),
     },
     idleMinutes,
