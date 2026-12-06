@@ -35,6 +35,18 @@ test('the three running renders are rows in Generations with their pod, element,
   await expect(q.getByTestId('queue-tab-generations')).toContainText('3')
 })
 
+test('the Pod column says which card the run has, as the pod card does; a run whose pod is not in the list shows the name alone', async ({ page, api }) => {
+  api.state.runJobs = JOBS
+  api.state.pods = [{ id: 'kqdx2u4xqs8jef', name: 'ComfyUI-v008-top-2x4500', status: 'running', datacenter: 'EU-RO-1', gpu: 'RTX PRO 6000', vram: 96, gpu_count: 2, vram_total: 192, image: 'ghcr.io/example/comfy-app:v26', uptime_seconds: 60, web_ui_url: 'https://x.proxy.runpod.io', ssh_command: 'ssh root@x' },
+    { id: 'h563hjyoacn5p0', name: 'ComfyUI-v008-landing-2x4500', status: 'running', datacenter: 'EU-RO-1', gpu: 'RTX 4090', vram: 24, image: 'ghcr.io/example/comfy-app:v26', uptime_seconds: 60, web_ui_url: 'https://y.proxy.runpod.io', ssh_command: 'ssh root@y' }]
+  await page.goto('/')
+  await queueTab(page, 'generations')
+  const rows = page.getByTestId('queue-modal').getByTestId('queue-runjobs').getByTestId('queue-runjob')
+  await expect(rows.filter({ hasText: 'photoreal-013 top' }).getByTestId('queue-runjob-card')).toHaveText('RTX PRO 6000 x2 · 192 GB VRAM')
+  await expect(rows.filter({ hasText: 'photoreal-013 landing' }).getByTestId('queue-runjob-card')).toHaveText('RTX 4090 · 24 GB')
+  await expect(rows.filter({ hasText: 'photoreal-013 sunlight' }).getByTestId('queue-runjob-card')).toHaveCount(0)
+})
+
 test('the Overview lists them as Working rows and Cancel asks first, then cancels that run only', async ({ page, api }) => {
   api.state.runJobs = JOBS
   await page.goto('/')
