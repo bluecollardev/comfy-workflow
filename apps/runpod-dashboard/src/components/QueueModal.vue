@@ -54,6 +54,9 @@
       <BButton size="sm" variant="outline-light" data-testid="queue-select-clear" @click="picked = new Set()">{{ $t('queue.selectClear') }}</BButton>
       <BButton size="sm" variant="danger" class="ms-auto" data-testid="queue-cancel-selected" @click="cancelPicked"><i class="fa-solid fa-ban me-1"></i>{{ $t('queue.cancelSelected', { n: picked.size }) }}</BButton>
     </div>
+    <div v-if="manyGpuWaiting.length > 1" class="d-flex justify-content-end mb-2">
+      <BButton size="sm" variant="outline-light" data-testid="queue-use-one-all" @click="useOneForAll">{{ $t('queue.useOneAll', { n: manyGpuWaiting.length }) }}</BButton>
+    </div>
     <div v-for="imp in newestFirst" :key="imp.id" class="mb-4" data-testid="queue-import" :data-import="imp.id">
       <div class="d-flex align-items-baseline gap-2 flex-wrap mb-1">
         <strong class="font-monospace">{{ imp.round }}</strong>
@@ -79,7 +82,7 @@
                 <template v-if="t.pod_id">{{ t.pod_name }}<div class="text-body-secondary font-monospace">{{ t.pod_id }}</div></template>
                 <div v-else-if="t.pod_name" class="text-body-secondary">{{ $t('queue.podNotCreated') }}</div>
                 <div v-if="t.card" class="text-body-secondary" data-testid="queue-task-card">{{ t.gpu_count > 1 ? `${t.gpu_count}x ` : '' }}{{ t.card }}</div>
-                <div v-else-if="t.gpu || t.gpu_count > 1" class="text-body-secondary" data-testid="queue-task-card">{{ $t('queue.cardWanted', { card: `${t.gpu_count > 1 ? `${t.gpu_count}x ` : ''}${t.gpu || ''}`.trim() }) }}</div>
+                <div v-else-if="t.gpu || t.gpu_count > 1" class="text-body-secondary" data-testid="queue-task-card">{{ $t((t.gpus?.length || 0) > 1 ? 'queue.cardWantedMore' : 'queue.cardWanted', { card: `${t.gpu_count > 1 ? `${t.gpu_count}x ` : ''}${t.gpu || ''}`.trim(), n: (t.gpus?.length || 1) - 1 }) }}</div>
               </td>
               <td class="small" :class="t.error ? 'text-danger' : 'text-body-secondary'">{{ t.error || t.held_reason || t.detail || '' }}<div v-if="t.started_at" class="text-body-secondary">{{ $t('queue.started', { at: clock(t.started_at) }) }}<template v-if="t.finished_at"> · {{ $t('queue.took', { min: mins(t) }) }}</template></div></td>
               <td class="text-end text-nowrap">
@@ -251,6 +254,14 @@ async function withGpus(task, n) {
   const warn = task.state === 'failed' && !o.oom ? `${t('queue.notMemory')} ` : ''
   const ask = t(task.state === 'waiting' ? 'queue.confirmUseGpus' : 'queue.confirmRetryGpus', { n, card: o.card || t('queue.poolCard'), usd, what: task.shot || task.round })
   if (await confirm.ask(`${warn}${ask}`, { okLabel: t(task.state === 'waiting' ? 'queue.useGpus' : 'queue.retryGpus', { n }) })) await act(() => queueAPI.retryGpus(task.id, n))
+}
+/** Every waiting run that asks several GPUs, except one moved there because it ran out of memory: those need them. Each keeps its card list. */
+const manyGpuWaiting = computed(() => newestFirst.value.flatMap((i) => tasksOf(i)).filter((x) => x.kind === 'run' && x.state === 'waiting' && x.gpu_count > 1 && !x.oom && !x.escalations))
+async function useOneForAll() {
+  const list = [...manyGpuWaiting.value]
+  if (!(await confirm.ask(t('queue.confirmUseOneAll', { n: list.length }), { okLabel: t('queue.useOneAll', { n: list.length }), danger: false }))) return
+  for (const x of list) { try { await queueAPI.retryGpus(x.id, 1) } catch (e) { error.value = errorText(e) } }   // one that started meanwhile says so; the others still change
+  await refresh()
 }
 async function act(fn) { try { await fn() } catch (e) { error.value = errorText(e) } await refresh() }
 watch(() => ui.queueVersion, refresh)   // an import was just queued: show it now, not at the next tick

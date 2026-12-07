@@ -27,3 +27,11 @@ Lucas: "not only choose how many pods in import rounds, but also enable multiple
 - A retry runs each unfinished graph from its first frame: windows already written are not reused.
 - Slack job messages do not name the GPU count.
 - The estimate does not credit extra GPUs with shortening a run (not measured).
+
+## Amendment, 2026-12-07 (v1.11.7)
+
+- A GPU change on a run that has no pod keeps the whole card list, in order. Only a run that already ran on a card is narrowed to that card.
+- A run with chosen cards first takes an idle **running** pod named for its round, with one of those cards and enough GPUs; stopped pods and other rounds' pods are not taken.
+- When every card of a list answers "none free", runs of that round asking the same list and count wait for 45 s without asking again.
+- Use 1x For All Waiting changes every waiting multi-GPU run except those moved up after running out of memory.
+

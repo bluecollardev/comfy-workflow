@@ -3,6 +3,15 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.7 (2026-12-07)
+
+- **fix(queue): Use 1x / 2x on a waiting run keeps every chosen card** (it used to keep only the first).
+- **feat(queue): an idle running pod of the same round**, with a chosen card and enough GPUs, is used before a new one is asked for.
+- **fix(queue): faster retries**: when no listed card is free, runs asking the same do not each ask RunPod again for 45 seconds.
+- **feat(queue): Use 1x For All Waiting**; the card column says `first, or N more (no pod yet)`.
+- **feat(dashboard): waiting cards are grouped by round and shot**, below the running pods, and say how many GPUs they ask for.
+- **fix(queue): graph runs can be dismissed**; Dismiss Failed / Dismiss All cover them.
+
 ## v1.11.6 (2026-12-07)
 
 - **feat(import): All Shots row in Choose Shots**: GPUs Per Pod for every shot at once (shows *Mixed* when shots differ) and Choose Card for all ticked shots.

@@ -90,9 +90,6 @@
               <BBadge variant="secondary" pill class="fw-normal" :class="{ 'ms-auto': !sec.round || renamingRound === sec.round }" data-testid="round-count">{{ $t('dashboard.roundPods', { n: sec.pods.length }) }}</BBadge>
             </div>
             <div v-show="!byRound || !isCollapsed(sec)" data-testid="round-body">
-              <BRow v-if="sec.waiting.length" class="g-3 mb-3" data-testid="pod-wait-list">
-                <BCol v-for="w in sec.waiting" :key="w.id" md="6" xl="4"><PodWaitCard :task="w" /></BCol>
-              </BRow>
               <div v-if="!sec.pods.length && !sec.waiting.length" class="small text-body-secondary py-2" data-testid="round-empty">
                 <template v-if="facts(sec.round).length"><span v-for="f in facts(sec.round)" :key="f" class="badge text-bg-secondary fw-normal me-2" data-testid="round-fact">{{ f }}</span></template>
                 <template v-if="!facts(sec.round).length">{{ $t('dashboard.roundEmpty') }}</template>
@@ -113,6 +110,13 @@
                     </BCol>
                   </BRow>
                 </section>
+              </template>
+              <!-- after the pods: the running ones are the ones that cost money, and a long queue must not push them off the screen -->
+              <template v-for="g in waitGroups(sec.waiting)" :key="g.round">
+                <PodWaitGroup v-if="g.tasks.length > 3" :round="g.round" :tasks="g.tasks" class="mt-3" />
+                <BRow v-else class="g-3 mt-0 mb-3" data-testid="pod-wait-list">
+                  <BCol v-for="w in g.tasks" :key="w.id" md="6" xl="4"><PodWaitCard :task="w" /></BCol>
+                </BRow>
               </template>
             </div>
           </section>
@@ -146,6 +150,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PodCard from './PodCard.vue'
+import PodWaitGroup from './PodWaitGroup.vue'
 import PodForm from './PodForm.vue'
 import PodWatchList from './PodWatchList.vue'
 import { useSettingsStore } from '../stores/settings'
@@ -278,6 +283,7 @@ const facts = (round) => {
 const waits = useQueueWaitStore()
 onMounted(() => waits.watch())
 onBeforeUnmount(() => waits.stop())
+const waitGroups = (list) => [...new Set(list.map((w) => w.round))].map((round) => ({ round, tasks: list.filter((w) => w.round === round) }))
 const sections = computed(() => {
   if (!byRound.value) return shownPods.value.length || shownWaits.value.length ? [{ key: '*', round: null, label: '', pods: shownPods.value, waiting: shownWaits.value }] : []
   const named = filtering.value ? roundNames.value.filter((r) => roundMatches.value(r.round, r.label)) : roundNames.value

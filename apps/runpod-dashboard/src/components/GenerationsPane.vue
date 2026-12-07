@@ -14,8 +14,8 @@
       <BFormCheckbox v-model="compact" switch class="mb-0 small" data-testid="generations-compact">{{ $t('queue.list.compact') }}</BFormCheckbox>
       <span class="ms-auto d-inline-flex gap-2">
         <BButton v-if="show('previews') && pjobs.finished.length" size="sm" variant="outline-light" data-testid="queue-previewjobs-remove-all" @click="pjobs.dismissFinished()">{{ $t('queue.pjob.removeAll', { n: pjobs.finished.length }) }}</BButton>
-        <BButton v-if="failedJobs.length" size="sm" variant="outline-light" data-testid="generations-dismiss-failed" @click="failedJobs.forEach((j) => renders.dismiss(j.job_id))">{{ $t('queue.dismissFailed', { n: failedJobs.length }) }}</BButton>
-        <BButton v-if="finishedJobs.length" size="sm" variant="outline-light" data-testid="generations-dismiss-all" @click="finishedJobs.forEach((j) => renders.dismiss(j.job_id))">{{ $t('queue.dismissAll', { n: finishedJobs.length }) }}</BButton></span>
+        <BButton v-if="failedJobs.length + failedRuns.length" size="sm" variant="outline-light" data-testid="generations-dismiss-failed" @click="dismissFailed">{{ $t('queue.dismissFailed', { n: failedJobs.length + failedRuns.length }) }}</BButton>
+        <BButton v-if="finishedJobs.length + finishedRuns.length" size="sm" variant="outline-light" data-testid="generations-dismiss-all" @click="dismissAllFinished">{{ $t('queue.dismissAll', { n: finishedJobs.length + finishedRuns.length }) }}</BButton></span>
     </div>
     <div v-if="!items.length && !(previews.batch && show('previews'))" class="text-body-secondary small" data-testid="generations-none">{{ $t('queue.gen.none') }}</div>
     <!-- the Previews batch: the review videos' previews (a different thing from the Frame Previews jobs above) -->
@@ -179,7 +179,7 @@ const openJobs = ref(new Set())
 const toggleJob = (k) => { const n = new Set(openJobs.value); n.has(k) ? n.delete(k) : n.add(k); openJobs.value = n }
 const runjobs = useRunJobsStore(), pjobs = usePreviewJobsStore()
 const everything = computed(() => [
-  ...(runjobs.old ? [] : selectRows(runjobs.jobs)).map((job) => rowOf({ type: 'run', key: `run:${job.job_id}`, job }, { element: job.element, pod: runPod(job), percent: runPercent(job) })),
+  ...(runjobs.old ? [] : selectRows(runjobs.listed)).map((job) => rowOf({ type: 'run', key: `run:${job.job_id}`, job }, { element: job.element, pod: runPod(job), percent: runPercent(job) })),
   ...(pjobs.old ? [] : pjobs.rows).map((job) => rowOf({ type: 'preview', key: `preview:${job.job_id}`, job }, { element: t(`queue.pjob.kind.${rowKind(job)}`), pod: podName(job, podsStore.pods), percent: previewPercent(job) })),
   ...jobs.value.map((job) => rowOf({ type: 'render', key: `render:${job.job_id}`, job }, { element: `${jobTitle(job, t)}${renders.scopes[job.job_id] ? ` · ${renders.scopes[job.job_id]}` : ''}`, pod: job.pod_name, percent: percentOf(job) })),
 ])
@@ -201,6 +201,11 @@ const canRetry = (j) => (j.state === 'failed' || j.state === 'cancelled') && !ac
 const toast = useToastStore()
 async function retryJob(j) { retrying.value = j.job_id; retryError.value = ''; retryErrorId.value = j.job_id; try { await renders.retry(j.job_id); toast.success(t('queue.gen.retrying')) } catch (e) { retryError.value = errorText(e); toast.error(retryError.value, t('queue.gen.retryFailed')) } finally { retrying.value = '' } }
 const failedJobs = computed(() => finishedJobs.value.filter((j) => j.state === 'failed' || j.state === 'cancelled' || j.error))
+// Graph runs are dismissed too, all of them and not only the newest the list shows: otherwise older ones take their place
+const finishedRuns = computed(() => (runjobs.old ? [] : runjobs.listed.filter((j) => j.job_id && j.state !== 'running')))
+const failedRuns = computed(() => finishedRuns.value.filter((j) => j.state !== 'done'))
+function dismissFailed() { failedJobs.value.forEach((j) => renders.dismiss(j.job_id)); runjobs.dismiss(failedRuns.value.map((j) => j.job_id)) }
+function dismissAllFinished() { finishedJobs.value.forEach((j) => renders.dismiss(j.job_id)); runjobs.dismiss(finishedRuns.value.map((j) => j.job_id)) }
 // The failed previews of the batch: open when the batch has just ended with failures, paged (5, 10 or 25; a new size starts at page 1)
 const failOpen = ref(!!previews.batch && previews.batch.state !== 'running' && previews.batch.failed > 0), failPage = ref(0), failSize = ref(10)
 const failPaged = computed(() => paged(previews.batch?.failures || [], failPage.value, failSize.value))

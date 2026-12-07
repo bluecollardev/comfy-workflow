@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, answerConfirm } from './fixtures'
 
 // ADR-087: GPUs per pod in Import Round(s), what an out-of-memory run does, and Retry With More GPUs in the Queue.
 test('Import Round: GPUs per pod, per shot, and the out-of-memory choice are sent', async ({ page }) => {
@@ -56,4 +56,21 @@ test('Queue: a failed run offers 2x and 4x, says the price first, and warns when
   await page.screenshot({ path: process.env.SHOT_QUEUE || 'test-results/gpus-queue.png' })
   await page.getByTestId('confirm-modal').getByRole('button', { name: 'Retry With 4x GPUs' }).click()
   await expect.poll(() => sent).toEqual({ gpus: 4 })
+})
+
+test('Queue: Use 1x For All Waiting asks once, changes each waiting multi-GPU run, and leaves one that ran out of memory', async ({ page, api }) => {
+  const task = (id, over = {}) => ({ id, import_id: 'imp1', kind: 'run', state: 'waiting', round: 'nf-v030', shot: id, gpus: ['b200', 'a100'], gpu: 'b200', gpu_count: 2, events: [], depends_on: [], ...over })
+  api.state.queue = { imports: [{ id: 'imp1', round: 'nf-v030', state: 'active', approved_by: 'Lucas', spent_usd: 0 }], tasks: [task('nf-48'), task('nf-51'), task('nf-66', { escalations: 1 })] }
+  await page.goto('/')
+  await page.getByTestId('open-queue').click()
+  const q = page.getByTestId('queue-modal')
+  await q.getByTestId('queue-tab-imports').click()
+  await expect(q.getByTestId('queue-task-card').first()).toContainText('2x b200 first, or 1 more (no pod yet)')
+  await expect(q.getByTestId('queue-use-one-all')).toHaveText('Use 1x For All Waiting (2)')
+  const sent = []
+  page.on('request', (r) => { if (/retry.?gpus|\/gpus/i.test(r.url()) && r.method() === 'POST') sent.push(r.url()) })
+  await q.getByTestId('queue-use-one-all').click()
+  await answerConfirm(page, true)
+  await expect.poll(() => sent.length).toBe(2)
+  expect(sent.join(' ')).not.toContain('nf-66')
 })

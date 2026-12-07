@@ -111,3 +111,23 @@ test('the compact list: one line per job with status, type, element, pod and pro
   await q.getByTestId('generations-filter-all').click()
   await q.getByTestId('generations-element').fill('landing'); await expect(rows).toHaveCount(1)
 })
+
+// Lucas, 2026-12-07: "i've clicked all the buttons to clear records and they're still here": failed graph runs had no Dismiss, and the Dismiss buttons covered video renders only.
+test('failed graph runs are dismissed one by one or all at once, older ones do not take their place, and they stay gone after a reload', async ({ page, api }) => {
+  const failed = Array.from({ length: 12 }, (_, i) => run({ pod_id: `pod${i}`, pod_name: `queue-${i}`, element: `nf-${40 + i} v030`, state: 'failed', error: 'could not write', finished_at: `2026-11-21T11:${10 + i}:00.000Z` }))
+  api.state.runJobs = [run({ pod_id: 'live', pod_name: 'still-going', element: 'nf-99 v030' }), ...failed]
+  await page.goto('/')
+  await queueTab(page, 'generations')
+  const sec = page.getByTestId('queue-modal').getByTestId('queue-generations'), rows = sec.getByTestId('queue-runjob')
+  await expect(rows).toHaveCount(9)   // the running one and the newest 8 finished
+  await rows.filter({ hasText: 'nf-51 v030' }).getByTestId('queue-runjob-dismiss').click()
+  await expect(rows.filter({ hasText: 'nf-51 v030' })).toHaveCount(0)
+  await expect(rows.filter({ hasText: 'nf-99 v030' }).getByTestId('queue-runjob-dismiss')).toHaveCount(0)   // a running run is cancelled, never dismissed
+  await expect(sec.getByTestId('generations-dismiss-failed')).toContainText('11')   // every failed run, the ones past the newest 8 too
+  await sec.getByTestId('generations-dismiss-failed').click()
+  await expect(rows).toHaveCount(1)
+  await page.reload()
+  await queueTab(page, 'generations')
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText('nf-99 v030')
+})
