@@ -128,3 +128,9 @@ apps/comfy-app/build.sh --shotpipe contract-v26      # the image for the corrosi
 
 A graph opens only in a ComfyUI that has every ShotPipe version it uses. The
 14 current corrosion graphs need the `contract-v26` set.
+
+## Our changes to third-party packs
+
+Keep these when a pack is updated from upstream.
+
+- `portable/ComfyUI-OCIO/io_nodes.py`, `_even_for_encoder` (2026-12-07, `packs-2026-12-07`): x264 / x265 refuse an odd width or height for 4:2:0 (odd width for 4:2:2) and left a 0-byte file. The edge column or row is repeated once; nothing is scaled and no value changes; 4:4:4 is untouched. Tested with ffmpeg on 963x269; not yet run on a pod. `shared/sync-nodes.sh` copies only the ShotPipe packs, so it does not undo this.

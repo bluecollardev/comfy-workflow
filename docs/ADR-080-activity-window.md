@@ -20,3 +20,7 @@ Lucas, watching Binc's NF run: "i want a way to view this in the app", "i don't 
 - One place to follow a run across pods, and to see afterwards what failed.
 - Run outcomes exist only while the watch was on when the pod was running.
 - `scripts/run-watch.mjs` still carries its own copy of the report logic; it should call `core.runwatch`.
+
+## Amendment 2026-12-07
+
+A stopped pod that still returns some container lines has its newest five saved logs read as well, and the newest N lines are shared between the pods so none is left out. Image pull layer lines roll up on screen (display only). The same view is a stack's *Logs* (ADR-085).
