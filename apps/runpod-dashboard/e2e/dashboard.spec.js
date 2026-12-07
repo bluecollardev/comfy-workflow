@@ -1,6 +1,8 @@
 import { test, expect, podCard, answerConfirm } from './fixtures'
 import { t } from './i18n'
 
+const openView = async (page) => { const b = page.getByTestId('pods-view-toggle'); if ((await b.getAttribute('aria-expanded')) !== 'true') await b.click() }   // the grouping switches are on a second, closed row
+
 test.describe('dashboard', () => {
   test('a shot waiting for a free card is a placeholder pod card in its round, like a waiting Recreate, and Cancel stops the wait (ADR-079)', async ({ page, api }) => {
     api.state.queue = { active: 2, imports: [{ id: 'imp1', round: 'canalv2/nf-round', state: 'active' }], tasks: [
@@ -8,6 +10,7 @@ test.describe('dashboard', () => {
       { id: 'tw2', import_id: 'imp1', round: 'canalv2/nf-round', shot: 'nf-shot-2', kind: 'run', state: 'waiting', pod_id: null },   // waits for something else (no card try yet): no placeholder
     ] }
     await page.goto('/')
+    await openView(page)
     await page.getByTestId('pods-round-toggle').check()
     const card = page.getByTestId('pod-wait-card')
     await expect(card).toHaveCount(1)
@@ -49,7 +52,7 @@ test.describe('dashboard', () => {
     await expect(page.locator('.stat-card', { hasText: 'Total pods' })).toContainText('3')
     await expect(page.locator('.stat-card', { hasText: 'Running' })).toContainText('1')
     await expect(page.locator('.stat-card', { hasText: 'Stopped' })).toContainText('1')
-    await expect(page.getByTestId('pods-card').locator('.card-header > .badge')).toHaveText('3')
+    await expect(page.getByTestId('pods-count')).toHaveText('3')
 
     const dev = podCard(page, 'ComfyUI-Dev')
     await expect(dev.getByTestId('pod-status')).toHaveText(t('pod.statuses.running'))
@@ -138,6 +141,7 @@ test.describe('Pod list grouped by datacenter', () => {
     await page.goto('/')
     await expect(page.getByTestId('pod-group')).toHaveCount(0)   // the plain list until the toggle is on
     await expect(page.locator('[data-testid="pod-card"]')).toHaveCount(3)
+    await openView(page)
     await page.getByTestId('pods-group-toggle').check({ force: true })
     const groups = page.getByTestId('pod-group')
     await expect(groups).toHaveCount(2)

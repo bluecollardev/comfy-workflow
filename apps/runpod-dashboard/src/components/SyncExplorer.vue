@@ -53,7 +53,7 @@
           <strong>{{ w.pod_name || w.pod_id }}</strong>
           <span><i class="fa-solid fa-arrow-down"></i> {{ $t('syncs.pullLabel') }}</span>
           <span class="badge text-bg-secondary" data-testid="syncs-watch-state">{{ stateLabel(w.state) }}</span>
-          <span class="text-body-secondary" data-testid="syncs-reconcile">{{ $t('syncs.lastReconcile', { at: clock(w.last_reconcile_at) || '-' }) }} · {{ $t('syncs.nextReconcile', { at: clock(w.next_reconcile_at) || '-' }) }}</span>
+          <span class="text-body-secondary" data-testid="syncs-reconcile">{{ $t('syncs.lastReconcile', { at: whenShort(w.last_reconcile_at) || '-' }) }} · {{ $t('syncs.nextReconcile', { at: whenShort(w.next_reconcile_at) || '-' }) }}</span>
           <span v-if="w.cursor != null && w.cursor !== ''" class="font-monospace text-body-secondary" data-testid="syncs-cursor" :title="String(w.cursor)">{{ $t('syncs.cursor', { cursor: shortCursor(w.cursor) }) }}</span>
         </div>
         <div class="text-body-secondary" data-testid="syncs-pending">{{ $t('syncs.pending', { events: w.pending_events || 0, paths: w.pending_paths || 0, bytes: fmtBytes(w.pending_bytes || 0) }) }}</div>
@@ -65,8 +65,8 @@
           <span class="badge text-bg-secondary" data-testid="syncs-watch-state">{{ stateLabel(w.state) }}</span>
           <span class="text-body-secondary" data-testid="syncs-push-pending">{{ $t('syncs.pendingFiles', { n: w.pending_files || 0 }) }}</span>
           <span v-if="secondsLeft(w.debounce_ms_left)" class="text-body-secondary" data-testid="syncs-debounce">{{ $t('syncs.debounce', { s: secondsLeft(w.debounce_ms_left) }) }}</span>
-          <span v-if="w.last_change_at" class="text-body-secondary" data-testid="syncs-last-change">{{ $t('syncs.lastChange', { at: clock(w.last_change_at) }) }}</span>
-          <span v-if="w.last_push_at" class="text-body-secondary" data-testid="syncs-last-push">{{ $t('syncs.lastPush', { at: clock(w.last_push_at) }) }}</span>
+          <span v-if="w.last_change_at" class="text-body-secondary" data-testid="syncs-last-change">{{ $t('syncs.lastChange', { at: whenShort(w.last_change_at) }) }}</span>
+          <span v-if="w.last_push_at" class="text-body-secondary" data-testid="syncs-last-push">{{ $t('syncs.lastPush', { at: whenShort(w.last_push_at) }) }}</span>
         </div>
         <div class="d-flex flex-wrap gap-3 mt-1">
           <span v-for="f in w.folders || []" :key="f.path" class="font-monospace" data-testid="syncs-folder" :data-path="f.path" :data-watching="f.watching ? 'true' : 'false'">
@@ -83,7 +83,7 @@
         <thead><tr><th>{{ $t('syncs.colTime') }}</th><th>{{ $t('syncs.colWriter') }}</th><th>{{ $t('syncs.colOp') }}</th><th>{{ $t('syncs.colPath') }}</th></tr></thead>
         <tbody>
           <tr v-for="(e, i) in feed" :key="i" data-testid="syncs-event">
-            <td class="text-nowrap">{{ clockSec(e.ts) }}</td>
+            <td class="text-nowrap">{{ whenText(e.ts) }}</td>
             <td><span class="badge text-bg-secondary" data-testid="syncs-event-writer" :title="e.source_pod || ''">{{ e.writer }}</span></td>
             <td>{{ e.op }}</td>
             <td class="font-monospace text-break">{{ e.path }}</td>
@@ -96,7 +96,7 @@
       <table v-else class="table table-sm small align-middle mb-0" data-testid="syncs-finished">
         <tbody>
           <tr v-for="r in syncs.recent" :key="r.run_id" data-testid="syncs-finished-row" :data-run="r.run_id" :data-state="r.state">
-            <td class="text-nowrap">{{ clock(r.started_at) }}</td>
+            <td class="text-nowrap">{{ whenShort(r.started_at) }}</td>
             <td>{{ r.pod_name || r.pod_id }}</td>
             <td><i class="fa-solid" :class="r.direction === 'push' ? 'fa-arrow-up' : 'fa-arrow-down'"></i> {{ $t(`syncs.direction_${r.direction}`) }}</td>
             <td><span class="badge" :class="isAuto(r.trigger) ? 'text-bg-info' : 'text-bg-secondary'">{{ isAuto(r.trigger) ? $t('syncs.trigger_auto') : $t('syncs.trigger_manual') }}</span></td>
@@ -119,7 +119,8 @@ import { useI18n } from 'vue-i18n'
 import { useSyncsStore } from '../stores/syncs'
 import { useAutosyncStore } from '../stores/autosync'
 import { fmtBytes, fmtRate } from '../utils/autosync'
-import { clock, clockSec, filePercent, fmtEta, isAuto, runPercent, secondsLeft, shortCursor } from '../utils/syncs'
+import { whenShort, whenText } from '../utils/when'
+import { filePercent, fmtEta, isAuto, runPercent, secondsLeft, shortCursor } from '../utils/syncs'
 import SyncLogsModal from './SyncLogsModal.vue'
 
 const { t, te } = useI18n()

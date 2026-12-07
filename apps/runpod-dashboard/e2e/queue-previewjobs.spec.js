@@ -14,7 +14,7 @@ const ROWS = [
   row({ job_id: 'fp-failed', state: 'failed', finished_at: new Date(NOW - 60_000).toISOString(), error: 'the script ended with code 255 on _delivery_v11/ARCHIVAL-168_A', relaunchable: true, failed: 8, frames_total: 1548, frames_done: 1540, thumbs_done: 1540, posters_total: 0, posters_done: 0 }),
   row({ job_id: 'fp-done', state: 'done', finished_at: new Date(NOW - 30_000).toISOString(), frames_total: 647, frames_done: 647, thumbs_done: 647, posters_total: 0, posters_done: 0, relaunchable: false }),
 ]
-const sec = (page) => page.getByTestId('queue-modal').getByTestId('queue-previewjobs')
+const sec = (page) => page.getByTestId('queue-modal').getByTestId('queue-generations')
 const byId = (page, id) => sec(page).locator(`[data-job="${id}"]`)
 
 test('the jobs are rows in Generations: what each is, the pod, the bar and the counters per kind; the tab counts the running ones', async ({ page, api }) => {
@@ -22,7 +22,6 @@ test('the jobs are rows in Generations: what each is, the pod, the bar and the c
   await page.goto('/')
   await queueTab(page, 'generations')
   const s = sec(page)
-  await expect(s.getByTestId('queue-previewjobs-title')).toHaveText('Previews (5 running)')
   await expect(s.getByTestId('queue-previewjob')).toHaveCount(7)
   const frames = byId(page, 'fp-frames')
   await expect(frames).toHaveAttribute('data-kind', 'frames'); await expect(frames.getByTestId('queue-previewjob-label')).toHaveText('Frame Previews')
@@ -95,16 +94,19 @@ test('the filter shows All, Renders, Previews or Review Videos: the previews job
   await queueTab(page, 'generations')
   const q = page.getByTestId('queue-modal')
   await expect(q.getByTestId('generations-filter')).toBeVisible()
-  await expect(q.getByTestId('queue-previewjobs')).toBeVisible(); await expect(q.getByTestId('queue-runjobs')).toBeVisible()   // All
-  await q.getByTestId('generations-filter-previews').click()
-  await expect(q.getByTestId('queue-previewjobs')).toBeVisible(); await expect(q.getByTestId('queue-runjobs')).toHaveCount(0)
-  await q.getByTestId('generations-filter-renders').click()
-  await expect(q.getByTestId('queue-previewjobs')).toHaveCount(0); await expect(q.getByTestId('queue-runjobs')).toBeVisible()
-  await q.getByTestId('generations-filter-review').click()
-  await expect(q.getByTestId('queue-previewjobs')).toHaveCount(0); await expect(q.getByTestId('queue-runjobs')).toHaveCount(0)
-  await expect(q.getByTestId('generations-filter-review')).toHaveText('Review Videos'); await expect(q.getByTestId('generations-filter-review')).toHaveAttribute('aria-pressed', 'true')
-  await q.getByTestId('generations-filter-all').click()
-  await expect(q.getByTestId('queue-previewjobs')).toBeVisible(); await expect(q.getByTestId('queue-runjobs')).toBeVisible()
+  const pv = q.getByTestId('queue-previewjob'), runs = q.getByTestId('queue-runjob'), chip = (f) => q.getByTestId(`generations-filter-${f}`)
+  await expect(pv.first()).toBeVisible(); await expect(runs).toHaveCount(1)   // All
+  await chip('previews').click()
+  await expect(pv.first()).toBeVisible(); await expect(runs).toHaveCount(0)
+  await chip('graph').click()   // chips add up
+  await expect(pv.first()).toBeVisible(); await expect(runs).toHaveCount(1)
+  await chip('previews').click()
+  await expect(pv).toHaveCount(0); await expect(runs).toHaveCount(1)
+  await chip('graph').click(); await chip('video').click()
+  await expect(pv).toHaveCount(0); await expect(runs).toHaveCount(0)
+  await expect(chip('video')).toContainText('Video'); await expect(chip('video')).toHaveAttribute('aria-pressed', 'true')
+  await chip('all').click()
+  await expect(pv.first()).toBeVisible(); await expect(runs).toHaveCount(1)
 })
 
 test('the Overview lists a running previews job as a Working row and its Cancel stops it', async ({ page, api }) => {
@@ -124,5 +126,5 @@ test('a core without the call shows no section and no error; with no jobs there 
   await page.goto('/')
   await queueTab(page, 'generations')
   await expect(page.getByTestId('queue-modal').getByTestId('queue-generations')).toBeVisible()
-  await expect(page.getByTestId('queue-modal').getByTestId('queue-previewjobs')).toHaveCount(0)
+  await expect(page.getByTestId('queue-modal').getByTestId('queue-previewjob')).toHaveCount(0)
 })

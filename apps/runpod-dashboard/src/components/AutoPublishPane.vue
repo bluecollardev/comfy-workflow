@@ -62,6 +62,7 @@
 
 <script setup>
 /** AutoPublishPane: the Queue's Auto-publish section: what waits (with its live countdown), what would upload in a dry run, what is capped or failed, and what was sent; Cancel and Publish now (which asks for a name). */
+import { whenText } from '../utils/when'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useAutopublishStore } from '../stores/autopublish'
 import { useNamePromptStore } from '../stores/nameprompt'
@@ -90,7 +91,7 @@ const pendingOpen = ref(true), recentOpen = ref(false)   // Pending Uploads star
 const dryOpen = ref(new Set())
 const toggleDry = (id) => { const n = new Set(dryOpen.value); if (n.has(id)) n.delete(id); else n.add(id); dryOpen.value = n }
 const countdown = (e) => countdownText(secondsUntil(e.due_at, now.value))
-const when = (e) => { const d = new Date(e.done_at || e.finished_at || e.at || e.due_at); return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString() }
+const when = (e) => whenText(e.done_at || e.finished_at || e.at || e.due_at)
 async function hold(e) { actionError.value = { ...actionError.value, [e.id]: '' }; try { await ap.hold(e.shot, e.version) } catch (x) { actionError.value = { ...actionError.value, [e.id]: errorText(x) } } }
 async function release(h) { try { await ap.release(h.shot, h.version) } catch (x) { void x } }
 async function cancel(e) { actionError.value = { ...actionError.value, [e.id]: '' }; try { await ap.cancel(e.id) } catch (x) { actionError.value = { ...actionError.value, [e.id]: errorText(x) } } }

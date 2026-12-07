@@ -113,7 +113,7 @@ export interface Deps {
   runSeconds: () => { seconds: number | null; samples: number }
   remainingUsd: () => number | null
   /** Generate Outputs: the new complete DPX sequences of a shot on the volume since a time (never partial), and what was left out */
-  newSequences: (shot: string, sinceMs: number) => Promise<{ sequences: renders.Sequence[]; skipped: { stem: string; reason: string }[] }>
+  newSequences: (shot: string, sinceMs: number, round?: string) => Promise<{ sequences: renders.Sequence[]; skipped: { stem: string; reason: string }[] }>
   startRender: (req: renders.StartRequest) => Promise<{ job_id: string }>
   renderJob: (id: string) => renders.JobView | undefined
   /** Publish: why publishing to these targets cannot run now (null: ready), and the Default Configuration's Slack choice */
@@ -176,7 +176,7 @@ const realDeps: Deps = {
   describeVolumeRound: (volumeId, round) => volumeround.describeRound(volumeId, round),
   runSeconds: () => volumeround.medianSecondsPerGraph(),
   remainingUsd: () => volumeround.governanceRemainingUsd(),
-  newSequences: (shot, sinceMs) => autogenerate.newVolumeSequences(shot, sinceMs),
+  newSequences: (shot, sinceMs, round) => autogenerate.newVolumeSequences(shot, sinceMs, round),
   startRender: (req) => renders.start(req),
   renderJob: (id) => renders.status(id).jobs[0],
   publishProblem: async (t) => { const ps = await publish.settings(); const bad = [...(t.includes('s3') && !ps.s3.ready ? [`S3 is not configured: ${ps.s3.problem}`] : []), ...(t.includes('slack') && !ps.slack.ready ? [`Slack is not configured: ${ps.slack.problem}`] : [])]; return bad.length ? bad.join('; ') : null },
@@ -612,7 +612,10 @@ async function startOutputs(t: Task, imp: ImportRec): Promise<void> {
   try {
     if (lockedShot(t.shot)) { post.state = 'skipped'; return outputNote(t, imp, `${t.shot} is locked: nothing is generated or published for it (Binc's rules)`) }
     const since = new Date(t.started_at ?? deps.now().toISOString()).getTime() - SINCE_SLACK_MS
-    const found = await deps.newSequences(t.shot, since)
+    post.note = 'looking for the new frames on the volume'; ev(t, `Generate Outputs: ${post.note}`); save()   // visible in the Queue while it searches
+    history.record({ kind: 'change', area: 'queue', action: 'import looks for frames to generate', what: `${imp.round} ${t.shot}`, detail: `import ${imp.id}; pod ${t.pod_name ?? t.pod_id}`, approved_by: imp.approved_by } as never)
+    const found = await deps.newSequences(t.shot, since, imp.round)
+    post.note = undefined
     const seqs = found.sequences
     if (!seqs.length) { post.state = 'skipped'; return outputNote(t, imp, `no new finished DPX or PNG sequences to generate${found.skipped.length ? ` (${found.skipped.map((x) => `${x.stem}: ${x.reason}`).slice(0, 3).join('; ')})` : ''}`) }
     // kind, codecs and colour come from the Default Configuration (renders.effectiveSettings), Convert To Rec.709 from this import (its `convert_rec709`, else the configuration's); the render stays on this pod, nothing is pulled

@@ -11,7 +11,7 @@
         <BButton variant="outline-light" size="sm" class="text-nowrap" data-testid="pod-outputs-refresh" v-tip="$t('outputs.tipRefresh')" @click="refresh"><i class="fa-solid fa-rotate"></i><span class="visually-hidden">{{ $t('outputs.refresh') }}</span></BButton>
       </div>
     </div>
-    <div v-if="!srcStorage && !base && !s3ok" class="alert alert-warning py-2 small" data-testid="pod-outputs-offline">{{ $t('outputs.startPod', { volume: volumeName || pod.name }) }}</div>
+    <div v-if="!srcStorage && !base && !s3ok && !(activeVolumeId && (vol.loading || vol.failed))" class="alert alert-warning py-2 small" data-testid="pod-outputs-offline">{{ $t('outputs.startPod', { volume: volumeName || pod.name }) }}</div>
     <div v-if="!srcStorage && activeVolumeId && vol.loaded && !vol.ok && (!base || vol.failed)" class="alert alert-info py-2 small d-flex align-items-center gap-2 flex-wrap" data-testid="pod-outputs-s3-unavailable">
       <span data-testid="pod-outputs-volume-error">{{ vol.restart ? $t('outputs.dpx.reason.restart') : vol.keysMissing ? $t('outputs.s3Keys') : $t('outputs.volumeError', { reason: vol.reason }) }}</span>
       <BButton v-if="vol.keysMissing" variant="outline-primary" size="sm" data-testid="pod-outputs-open-config" @click="openConfig">{{ $t('outputs.s3KeysButton') }}</BButton>
@@ -235,6 +235,7 @@ import { useConfirmStore } from '../stores/confirm'
 import { outputItems, sharedDir } from '../utils/shareddir'
 import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch, watchEffect } from 'vue'
 import { mergeChunkRuns, frameUnions } from '../utils/chunkruns'
+import { mergeElementRuns, normalizeRuns } from '../utils/outputlayouts'
 import OutputsGallery from './OutputsGallery.vue'
 import { storageAPI } from '../api/storage'
 import { localOutputsAPI } from '../api/localoutputs'
@@ -342,8 +343,8 @@ const onlyShot = ref(true)
 // The folder chosen in the volume browser narrows the pod's own and the saved runs too (Lucas: 'an option to view all or just in the folder selection'): scope 'folder' keeps the runs with files in it, 'all' shows every run of the pod and the volume folder listed.
 const scope = ref((typeof window !== 'undefined' && window.__e2eOutputsScope) || (ui.openFolder ? 'folder' : props.pod.round ? 'round' : 'all'))   // ADR-082: a pod with a round opens on This Round   // All Outputs, unless a folder was opened from elsewhere   // (a browser test seam starts in the folder scope)  // All outputs is the starting scope (the whole tree, one listing); 'Just in the folder I pick' is one click away, from the cache
 const inScope = (rs) => ((scope.value === 'folder' || scope.value === 'round') && vol.prefix ? rs.map((r) => narrowToFolder(r, vol.prefix)).filter((r) => r.files.length) : rs)
-const baseRuns = computed(() => (scope.value === 'round' ? runsForRound(props.runs, props.pod.round, shot.value) : props.runs))   // ADR-082
-const shotRuns = computed(() => (shot.value && onlyShot.value ? runsForShot(baseRuns.value, shot.value) : baseRuns.value))
+const baseRuns = computed(() => (scope.value === 'round' ? runsForRound(props.runs, props.pod.round) : props.runs))   // ADR-082; the shot narrows below, so what it hides is counted
+const shotRuns = computed(() => (!shot.value || !onlyShot.value ? baseRuns.value : scope.value === 'round' ? runsForRound(props.runs, props.pod.round, shot.value) : runsForShot(baseRuns.value, shot.value)))
 const shown = computed(() => inScope(shotRuns.value))
 const hidden = computed(() => baseRuns.value.length - shotRuns.value.length)
 const hiddenByFolder = computed(() => shotRuns.value.length - shown.value.length)
@@ -580,14 +581,16 @@ const showStereo = ref((() => { try { return localStorage.getItem(STEREO_KEY) !=
 watch(showStereo, (v) => { try { localStorage.setItem(STEREO_KEY, String(v)) } catch { /* storage blocked */ } })
 const hideEmpty = ref(mountsStore.config?.outputs?.hide_empty_folders !== false)   // the Default Configuration's starting value (true when it has none); changes stay with this window
 watch(hideEmpty, () => { hideTouched = true })
-const shownFolders = computed(() => (hideEmpty.value ? vol.folders.filter((f) => !vol.info[f]?.empty) : vol.folders))
-const emptyHidden = computed(() => vol.folders.filter((f) => vol.info[f]?.empty).length)
+// This Round shows the round's own folders only (Lucas, 2026-12-07): a listing from anywhere else (the volume's top level, the round not found yet) offers none.
+const roundFolders = computed(() => (scope.value === 'round' && !inRound(vol.prefix) ? [] : vol.folders))
+const shownFolders = computed(() => (hideEmpty.value ? roundFolders.value.filter((f) => !vol.info[f]?.empty) : roundFolders.value))
+const emptyHidden = computed(() => roundFolders.value.filter((f) => vol.info[f]?.empty).length)
 const crumbs = computed(() => vol.prefix.split('/').filter(Boolean).map((name, i, a) => ({ name, prefix: a.slice(0, i + 1).join('/') })))
 const s3ok = computed(() => vol.ok)
 /** A publish was started: close this window and show its card in the Queue. */
 function goToQueue(jobId) { publishOpen.value = false; ui.queueFocus = `publish:${jobId}`; ui.queueTab = 'publishing'; ui.queueOpen = true; emit('close') }
 const openConfig = () => { ui.configFocus = 's3'; ui.configOpen = true; emit('close') }
-const refresh = () => { clearColourCache(); emit('refresh'); loadVolume(vol.loaded ? vol.prefix : undefined, true); if (scope.value === 'all') ensureAll(true) }
+const refresh = () => { clearColourCache(); emit('refresh'); loadVolume(folderSnap.value ? vol.prefix : undefined, true); if (scope.value === 'all') ensureAll(true) }
 
 /** The runs shown: the pod's and the saved ones, and the volume's folder runs that are not already one of them. */
 const nameFilter = ref('')
@@ -638,7 +641,8 @@ function clearSource() {
   if (srcVol.value) useVolume('')   // back to this pod's volume (reloads its listing)
   srcStorage.value = ''; sourceFilter.value = 'all'
 }
-const merged = computed(() => (srcStorage.value ? storageRuns.value : srcVol.value ? vol.runs : sourceFilter.value === 'all' ? mergeWithVolume(shown.value, vol.runs) : sourceFilter.value === 'volume' ? vol.runs : bySource(sourceFilter.value)))
+const listed = computed(() => (srcStorage.value ? storageRuns.value : srcVol.value ? vol.runs : sourceFilter.value === 'all' ? mergeWithVolume(normalizeRuns(shown.value), vol.runs) : sourceFilter.value === 'volume' ? vol.runs : bySource(sourceFilter.value)))
+const merged = computed(() => (srcStorage.value ? listed.value : normalizeRuns(listed.value)))   // a storage's keys are left as they are in the bucket
 /** The file-name filter narrows every run (pod, saved and volume) to the files that match, and drops the runs with none. */
 const all = computed(() => (nameFilter.value.trim() ? visibleRuns.value.map((r) => filterByName(r, nameFilter.value)).filter((r) => r.files.length) : visibleRuns.value))
 /** Incomplete sequences (short of the EDL's cut by the union of frames over every run listed, utils/incomplete.js) are hidden unless Show Incomplete is on, and counted apart; a run whose only visible content is incomplete sequences leaves the list (a muted "N hidden" says so). Display only: nothing is deleted or moved. */
@@ -647,7 +651,7 @@ const incompleteTotal = computed(() => [...runContents.value.values()].reduce((n
 const hiddenRuns = computed(() => (groupView.showIncomplete ? 0 : [...runContents.value.values()].filter((c) => c.onlyIncomplete).length))
 const visibleRuns = computed(() => (groupView.showIncomplete ? chunked.value : chunked.value.filter((r) => !runContents.value.get(r.prompt_id)?.onlyIncomplete)))
 /** The chunk runs of one graph that write DPX into the same folders are ONE row (a probe plus its chunks, ADR-056): the union of their files, their total time, the chunks listed when asked. */
-const chunked = computed(() => mergeChunkRuns(merged.value))
+const chunked = computed(() => mergeElementRuns(mergeChunkRuns(merged.value)))
 /** Every sequence's frame numbers over ALL the runs listed (not just the page, the filter or the row): the EDL frame check counts these, so a run holding only some chunks is not red. */
 const frameUnionsMap = computed(() => frameUnions(merged.value))
 provide('frameUnions', frameUnionsMap)

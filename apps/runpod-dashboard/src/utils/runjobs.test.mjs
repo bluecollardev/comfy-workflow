@@ -23,7 +23,7 @@ test('the row text: frames, chunk k of n, ComfyUI step while running, the frames
   assert.equal(genLine(job({ state: 'done', live })), 'chunk 5 of 8 · 122 of 209 frames')
   assert.equal(percentOf(job()), 58); assert.equal(percentOf(job({ frames_total: 0 })), null)
   assert.equal(rateText(job({ rate_spf: 29.4 })), '29 s/frame'); assert.equal(rateText(job()), '')
-  assert.equal(etaText(job({ eta: '2026-11-21T12:12:00Z' }), 'en-GB').startsWith('ETA '), true)
+  assert.equal(etaText(job({ eta: new Date(2026, 10, 21, 19, 12).toISOString() })), 'ETA 21 Nov 19:12')
   assert.equal(etaText(job({ state: 'done', eta: '2026-11-21T12:12:00Z' })), ''); assert.equal(etaText(job()), '')
 })
 test('podLabel and isRunning', () => {

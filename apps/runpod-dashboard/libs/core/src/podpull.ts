@@ -1481,7 +1481,7 @@ export async function probeEmpty(a: { id: string; secret: string; endpoint: stri
 }
 
 /** A recursive listing of a volume prefix for the "All outputs" mode: ONE `aws s3 ls --recursive`, parsed in chunks of 500 lines with a yield between them (the main process stays free), abortable, with a live count of the lines seen. Only the first `keep` files are returned; the others are counted (up to `hardLimit`) and their folders recorded, so a huge volume is honest without being held in memory. null when the volume cannot be listed over the S3 API. */
-export async function listVolumeKeysChunked(volumeId: string, prefix: string, o: { signal?: AbortSignal; onSeen?: (lines: number) => void; keep?: number; hardLimit?: number } = {}, opts: Opts = {}): Promise<{ keys: { key: string; bytes: number; modified?: string }[]; counted: number; limited: boolean; dirs: Map<string, number> } | null> {
+export async function listVolumeKeysChunked(volumeId: string, prefix: string, o: { signal?: AbortSignal; onSeen?: (lines: number) => void; keep?: number; hardLimit?: number; match?: (key: string) => boolean } = {}, opts: Opts = {}): Promise<{ keys: { key: string; bytes: number; modified?: string }[]; counted: number; limited: boolean; dirs: Map<string, number> } | null> {
   volLabel(volumeId)
   if (!/^[\w .+@=,()/-]{1,300}$/.test(prefix) || prefix.split('/').includes('..') || prefix.startsWith('/')) throw bad(`Not a path inside the volume: ${prefix}`)
   const dir = prefix.replace(/\/+$/, '') + '/', keep = o.keep ?? 25_000, hardLimit = o.hardLimit ?? 200_000
@@ -1501,7 +1501,7 @@ export async function listVolumeKeysChunked(volumeId: string, prefix: string, o:
       if (key.endsWith('/')) { touch(rel, false); continue }   // a folder's own marker object: an empty folder if nothing else is under it
       if (counted >= hardLimit) { limited = true; break }
       counted++; touch(rel, true)
-      if (keys.length < keep) keys.push({ key, bytes: Number(f[3]), modified: `${f[1]}T${f[2]}` })
+      if (keys.length < keep && (!o.match || o.match(key))) keys.push({ key, bytes: Number(f[3]), modified: `${f[1]}T${f[2]}` })
     }
     await new Promise<void>((res) => setImmediate(res))
     if (o.signal?.aborted) throw new CoreError(499, 'The listing was cancelled')

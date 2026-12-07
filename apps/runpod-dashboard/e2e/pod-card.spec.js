@@ -1,6 +1,8 @@
 import { test, expect, podCard, answerConfirm, openVolumeSync } from './fixtures'
 import { t } from './i18n'
 
+const openView = async (page) => { const b = page.getByTestId('pods-view-toggle'); if ((await b.getAttribute('aria-expanded')) !== 'true') await b.click() }   // the grouping switches are on a second, closed row
+
 // What a card tells about its pod beyond the buttons: the id that matches the RunPod console, the
 // link there, RunPod's own status text, the details panel, and the log stream.
 test.describe('pod card', () => {
@@ -226,9 +228,11 @@ test.describe('Rounds: a round holds a series of pods (ADR-039)', () => {
     await expect(page.locator('[data-testid="round-section"][data-round="brynley-comfy-2026-10-23"]')).toHaveCount(0)   // a bucket round with no pod is not listed
     const imported = page.locator('[data-testid="round-section"][data-round="brynley-comfy-2026-10-22"]')
     await expect(imported).toHaveCount(0)   // a round with files on the volume but no pod is hidden too, until asked for
+    await openView(page)
     await page.getByTestId('pods-empty-toggle').click()
     await expect(imported.getByTestId('round-fact')).toContainText('files')   // asked for: it says where its files are
     await expect(page.locator('[data-testid="round-section"][data-round="brynley-comfy-2026-10-23"]')).toHaveCount(1)   // until asked for
+    await openView(page)
     await page.getByTestId('pods-empty-toggle').click()
     const round = page.locator('[data-testid="round-section"][data-round="brynley-comfy-2026-11-06"]')
     await expect(round.getByTestId('round-title')).toHaveText('brynley-comfy-2026-11-06')
@@ -252,6 +256,7 @@ test.describe('Rounds: a round holds a series of pods (ADR-039)', () => {
     await podCard(page, 'ComfyUI-Dev').getByTestId('pod-round').selectOption('')
     await expect(round.getByTestId('pod-card')).toHaveCount(1)
     // group by round off: one plain list
+    await openView(page)
     await page.getByTestId('pods-round-toggle').click()
     await expect(page.getByTestId('round-toggle')).toHaveCount(0)
   })
@@ -312,6 +317,7 @@ test.describe('Rounds: a round holds a series of pods (ADR-039)', () => {
     await answerConfirm(page, true)
     await expect(b.getByTestId('pod-card')).toHaveCount(1)
     // Grouping by round off: no grips
+    await openView(page)
     await page.getByTestId('pods-round-toggle').click()
     await expect(page.getByTestId('pod-drag-handle')).toHaveCount(0)
   })

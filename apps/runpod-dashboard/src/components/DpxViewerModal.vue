@@ -114,22 +114,22 @@ const index = ref(0), canvas = ref(null)
 const loading = ref(false), shown = ref(false), drawn = ref(-1), error = ref(''), progress = ref({ got: 0, total: 0 })
 const playing = ref(false), fps = ref(24), loop = ref(true), buffering = ref(null)
 const running = ref(false), cachedCount = ref(0), cachedVer = ref(0), tooLong = ref(false)
-/** Rendered mode (docs/ADR-048): when a proxy movie exists (on this PC through its local_url, else on the volume/pod) the viewer plays it; Full resolution goes back to the frames. */
+/** Rendered mode (docs/ADR-048): when a proxy movie exists the viewer plays it from the volume/pod, and only without that from this PC's copy (Lucas, 2026-12-07: "we should be using the stuff in volume"); Full resolution goes back to the frames. */
 const renders = useRendersStore()
 const forceFull = ref(false)
 const proxySrc = computed(() => {
   const p = props.proxy
   if (!p) return ''
-  if (p.exists_local && p.local_url) return p.local_url
   if (p.exists_remote && p.remote_ready !== false && props.base && props.sequence) return viewUrl(props.base, { filename: `${props.sequence.name}${p.width ? `_${p.width}` : ''}${p.partial ? '_partial' : ''}.mp4`, subfolder: `.proxies${props.sequence.dir ? `/${props.sequence.dir}` : ''}`, type: 'output' })
+  if (p.exists_local && p.local_url) return p.local_url
   return ''
 })
-/** The latest review video (the deliverable, output/deliver/<shot>/v###/): on this PC through its local_url, else from the volume or pod. A switch Proxy | Review v### plays either. */
+/** The latest review video (the deliverable, output/deliver/<shot>/v###/): from the volume or pod, else this PC's copy. A switch Proxy | Review v### plays either. */
 const reviewSrc = computed(() => {
   const d = props.review, mp4 = reviewMp4(d)   // the H.264 .mp4 plays; a ProRes .mov is a master copy the app cannot play
   if (!d || !mp4) return ''
-  if (d.exists_local && mp4.local_url) return mp4.local_url
   if (d.exists_remote && props.base && mp4.file) return viewUrl(props.base, { ...deliverableParts({ file: mp4.file }), type: 'output' })
+  if (d.exists_local && mp4.local_url) return mp4.local_url
   return ''
 })
 const wantReview = ref(false)
@@ -137,8 +137,8 @@ const reviewing = computed(() => !!reviewSrc.value && (wantReview.value || !prox
 const movieSrc = computed(() => (reviewing.value ? reviewSrc.value : proxySrc.value))
 const rendered = computed(() => !!movieSrc.value && !forceFull.value)
 const badgeText = computed(() => (reviewing.value
-  ? t(`outputs.render.viewerReview${props.review.exists_local ? 'Local' : 'Remote'}`, { v: versionName(props.review.version).slice(1) })
-  : t(`outputs.render.viewer${props.proxy.exists_local ? 'Local' : 'Remote'}${props.proxy.partial ? 'Partial' : ''}`, { width: widthLabel(props.proxy.width) })))
+  ? t(`outputs.render.viewerReview${reviewSrc.value === reviewMp4(props.review)?.local_url ? 'Local' : 'Remote'}`, { v: versionName(props.review.version).slice(1) })
+  : t(`outputs.render.viewer${proxySrc.value === props.proxy.local_url ? 'Local' : 'Remote'}${props.proxy.partial ? 'Partial' : ''}`, { width: widthLabel(props.proxy.width) })))
 const starting = ref(false), hintErr = ref(null)
 const hintJob = computed(() => { const j = renders.jobForPod(props.podId); return isActive(j) ? j : null })
 const hintPct = computed(() => jobPercent(hintJob.value))

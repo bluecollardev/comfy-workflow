@@ -12,7 +12,7 @@
 
 <script setup>
 /**
- * SequenceThumb: the preview of a DPX sequence tile, the FIRST frame at about 320 px (src/utils/thumbs.js). Lazy: it asks only once the tile is on screen, one sequence at a time,
+ * SequenceThumb: the preview of a DPX sequence tile, the FIRST frame at about 640 px (src/utils/thumbs.js). Lazy: it asks only once the tile is on screen, one sequence at a time,
  * the first few per modal automatically and the others on a click; a finished preview comes from IndexedDB with no network. With no base to fetch from it shows nothing (the tile keeps its icon).
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'

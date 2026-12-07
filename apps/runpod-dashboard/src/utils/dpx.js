@@ -164,7 +164,7 @@ export async function loadDpx(url, { signal, onProgress, maxWidth, fallback } = 
  * picture's real proportions with `displayWidth` and `displayHeight`. Only a plain DPX (one image, not run-length encoded) can be sampled; anything else is a DpxError `unsupported-sparse` and the
  * caller reads the whole file. `fetchFn(url, { headers, signal })` is `fetch`; a server that ignores Range answers 200 with the whole file, which is sliced (slow, but right).
  */
-export async function loadDpxSparse(url, { signal, rows = 60, concurrency = 12, onProgress, fetchFn = (u, o) => fetch(u, o) } = {}) {
+export async function loadDpxSparse(url, { signal, rows = 360, concurrency = 24, onProgress, fetchFn = (u, o) => fetch(u, o) } = {}) {
   const range = async (from, to) => {
     const r = await fetchFn(url, { headers: { Range: `bytes=${from}-${to}` }, signal })
     if (r.status === 404) throw new DpxError('Missing: no such file', 'missing')

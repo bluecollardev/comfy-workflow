@@ -1,16 +1,23 @@
 <template>
   <div v-if="!renders.old" class="mb-4" data-testid="queue-generations">
-    <!-- the filter: All, Renders (graph runs and proxies), Previews (frame previews, thumbnails, posters, review previews), Review Videos -->
-    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" role="group" :aria-label="$t('queue.gen.filter.label')" data-testid="generations-filter">
-      <BButton v-for="f in FILTERS" :key="f" size="sm" :variant="genFilter === f ? 'light' : 'outline-light'" :aria-pressed="genFilter === f" :data-testid="`generations-filter-${f}`" @click="genFilter = f">{{ $t(`queue.gen.filter.${f}`) }}</BButton>
+    <!-- the filter bar (Lucas, 2026-12-07: "use chips to select / filter"): type and status chips (none picked = everything), pod, element, sort -->
+    <div class="d-flex align-items-center gap-1 mb-2 flex-wrap" role="group" :aria-label="$t('queue.gen.filter.label')" data-testid="generations-filter">
+      <button type="button" class="btn btn-sm rounded-pill py-0 px-3 me-1" :class="filtered ? 'btn-outline-light' : 'btn-light'" :aria-pressed="!filtered" data-testid="generations-filter-all" @click="clearFilters">{{ $t('queue.gen.filter.all') }} <span class="opacity-75">{{ everything.length }}</span></button>
+      <button v-for="f in TYPES" :key="f" type="button" class="btn btn-sm rounded-pill py-0" :class="types.includes(f) ? 'btn-info' : 'btn-outline-info'" :aria-pressed="types.includes(f)" :data-testid="`generations-filter-${f}`" @click="types = flip(types, f)">{{ $t(`queue.list.type.${f}`) }} <span class="opacity-75">{{ countBy('kind', f) }}</span></button>
+      <span class="vr mx-1"></span>
+      <button v-for="f in STATUSES" :key="f" type="button" class="btn btn-sm rounded-pill py-0" :class="statuses.includes(f) ? 'btn-light' : 'btn-outline-light'" :aria-pressed="statuses.includes(f)" :data-testid="`generations-status-${f}`" @click="statuses = flip(statuses, f)">{{ $t(`queue.list.status.${f}`) }} <span class="opacity-75">{{ countBy('status', f) }}</span></button>
     </div>
-    <RunJobsSection v-if="show('renders')" />
-    <PreviewJobsSection v-if="show('previews')" />
-    <div class="d-flex align-items-center gap-2 mb-2"><h6 class="mb-0">{{ $t('queue.gen.title') }}</h6>
+    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+      <select v-model="podPick" class="form-select form-select-sm" style="width: auto; max-width: 18rem" :aria-label="$t('queue.list.pod')" data-testid="generations-pod"><option value="">{{ $t('queue.list.allPods') }}</option><option v-for="n in podNames" :key="n" :value="n">{{ n }}</option></select>
+      <input v-model="text" type="search" class="form-control form-control-sm" style="width: 12rem" :placeholder="$t('queue.list.element')" :aria-label="$t('queue.list.element')" data-testid="generations-element" />
+      <select v-model="sortBy" class="form-select form-select-sm" style="width: auto" :aria-label="$t('queue.list.sortLabel')" data-testid="generations-sort"><option v-for="n in SORTS" :key="n" :value="n">{{ $t(`queue.list.sort.${n}`) }}</option></select>
+      <BFormCheckbox v-model="compact" switch class="mb-0 small" data-testid="generations-compact">{{ $t('queue.list.compact') }}</BFormCheckbox>
       <span class="ms-auto d-inline-flex gap-2">
+        <BButton v-if="show('previews') && pjobs.finished.length" size="sm" variant="outline-light" data-testid="queue-previewjobs-remove-all" @click="pjobs.dismissFinished()">{{ $t('queue.pjob.removeAll', { n: pjobs.finished.length }) }}</BButton>
         <BButton v-if="failedJobs.length" size="sm" variant="outline-light" data-testid="generations-dismiss-failed" @click="failedJobs.forEach((j) => renders.dismiss(j.job_id))">{{ $t('queue.dismissFailed', { n: failedJobs.length }) }}</BButton>
-        <BButton v-if="finishedJobs.length" size="sm" variant="outline-light" data-testid="generations-dismiss-all" @click="finishedJobs.forEach((j) => renders.dismiss(j.job_id))">{{ $t('queue.dismissAll', { n: finishedJobs.length }) }}</BButton></span></div>
-    <div v-if="!jobsF.length && !(previews.batch && show('previews'))" class="text-body-secondary small" data-testid="generations-none">{{ $t('queue.gen.none') }}</div>
+        <BButton v-if="finishedJobs.length" size="sm" variant="outline-light" data-testid="generations-dismiss-all" @click="finishedJobs.forEach((j) => renders.dismiss(j.job_id))">{{ $t('queue.dismissAll', { n: finishedJobs.length }) }}</BButton></span>
+    </div>
+    <div v-if="!items.length && !(previews.batch && show('previews'))" class="text-body-secondary small" data-testid="generations-none">{{ $t('queue.gen.none') }}</div>
     <!-- the Previews batch: the review videos' previews (a different thing from the Frame Previews jobs above) -->
     <div v-if="previews.batch && show('previews')" class="border rounded p-2 mb-2 small" data-testid="generations-previews" :data-state="previews.batch.state">
       <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -56,8 +63,14 @@
         </template>
       </div>
     </div>
-    <!-- render jobs -->
-    <div v-for="j in pagedJobs" :key="j.job_id" class="border rounded p-2 mb-2 small" data-testid="generations-job" :data-job="j.job_id" :data-state="j.state" :data-kind="j.kind || 'proxy'">
+    <!-- every job, newest first: graph runs, preview jobs and renders -->
+    <template v-for="it in pagedItems" :key="it.key">
+    <JobRow v-if="compact" :row="it" :open="openJobs.has(it.key)" @toggle="toggleJob(it.key)" />
+    <template v-if="!compact || openJobs.has(it.key)">
+    <RunJobCard v-if="it.type === 'run'" :j="it.job" />
+    <PreviewJobCard v-else-if="it.type === 'preview'" :j="it.job" />
+    <template v-for="j in it.type === 'render' ? [it.job] : []" :key="j.job_id">
+    <div class="border rounded p-2 mb-2 small" data-testid="generations-job" :data-job="j.job_id" :data-state="j.state" :data-kind="j.kind || 'proxy'">
       <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
         <!-- Play is always the first, leftmost item, in a slot of its own width (a disabled one of the same size when nothing is playable yet) so the rows line up -->
         <span class="flex-shrink-0 d-inline-flex" style="width: 2rem" data-testid="generations-job-play-slot">
@@ -90,7 +103,7 @@
       <div v-if="!active(j) && j.summary" class="text-success" data-testid="generations-job-summary">{{ j.summary }}</div>
       <div v-if="!active(j) && files(j).length" class="text-body-secondary" data-testid="generations-job-files"><span class="fw-semibold">{{ $t('queue.gen.files') }}:</span> <span v-for="f in files(j)" :key="f" class="font-monospace me-2">{{ f }}</span></div>
       <div class="mt-1">
-        <BButton variant="link" size="sm" class="p-0" data-testid="generations-job-rows-toggle" :aria-expanded="openRows.has(j.job_id)" @click="toggle(j.job_id)">{{ openRows.has(j.job_id) ? '▾' : '▸' }} {{ $t('queue.gen.sequences') }} ({{ (j.sequences || []).length }})</BButton>
+        <BButton v-if="(j.sequences || []).length" variant="link" size="sm" class="p-0" data-testid="generations-job-rows-toggle" :aria-expanded="openRows.has(j.job_id)" @click="toggle(j.job_id)">{{ openRows.has(j.job_id) ? '▾' : '▸' }} {{ $t('queue.gen.sequences') }} ({{ (j.sequences || []).length }})</BButton>
         <BButton v-if="!active(j) && j.pod_id" size="sm" variant="link" class="p-0 ms-2" data-testid="generations-job-open-outputs" @click="openOutputs(j)">{{ $t('queue.gen.openOutputs') }}</BButton>
       </div>
       <ul v-if="openRows.has(j.job_id)" class="list-unstyled mb-0 mt-1" data-testid="generations-seqs">
@@ -103,7 +116,10 @@
         </li>
       </ul>
     </div>
-    <div v-if="jobsF.length > PAGE_SIZES[0]" class="d-flex align-items-center gap-2 flex-wrap" data-testid="generations-pager">
+    </template>
+    </template>
+    </template>
+    <div v-if="items.length > PAGE_SIZES[0]" class="d-flex align-items-center gap-2 flex-wrap" data-testid="generations-pager">
       <BButton size="sm" variant="outline-light" :disabled="page === 0" data-testid="generations-page-prev" @click="page--"><i class="fa-solid fa-chevron-left me-1"></i>{{ $t('queue.gen.prev') }}</BButton>
       <span data-testid="generations-page-info">{{ pageInfo }}</span>
       <BButton size="sm" variant="outline-light" :disabled="page >= pageCount - 1" data-testid="generations-page-next" @click="page++">{{ $t('queue.gen.next') }}<i class="fa-solid fa-chevron-right ms-1"></i></BButton>
@@ -127,8 +143,14 @@ import { useRendersStore } from '../stores/renders'
 import { usePreviewsStore } from '../stores/previews'
 import { useUiStore } from '../stores/ui'
 import ApproveControl from './ApproveControl.vue'
-import RunJobsSection from './RunJobsSection.vue'
-import PreviewJobsSection from './PreviewJobsSection.vue'
+import RunJobCard from './RunJobCard.vue'
+import PreviewJobCard from './PreviewJobCard.vue'
+import { useRunJobsStore } from '../stores/runjobs'
+import { usePreviewJobsStore } from '../stores/previewjobs'
+import { selectRows, podLabel as runPod, percentOf as runPercent } from '../utils/runjobs'
+import { rowKind, percentOf as previewPercent, podName } from '../utils/previewjobs'
+import { TYPES, STATUSES, SORTS, rowOf, filterRows, sortRows } from '../utils/joblist'
+import JobRow from './JobRow.vue'
 import { versionTag } from '../utils/autopublish'
 import { useAutopublishStore } from '../stores/autopublish'
 import { t } from '../i18n'
@@ -145,19 +167,33 @@ async function copyFailures() {
   try { await navigator.clipboard.writeText(text); useToastStore().success(t('queue.gen.copiedFailures')) } catch { /* no clipboard here: nothing to do */ }
 }
 const jobs = computed(() => orderJobs(renders.jobs, renders.dismissed))
-// The filter (Lucas, 2026-11-21: group the preview-type work): All, Renders (graph runs and proxy renders), Previews (frame previews, thumbnails, posters, the review videos' previews), Review Videos (review generations)
-const FILTERS = ['all', 'renders', 'previews', 'review']
-const genFilter = ref('all')
-const show = (what) => genFilter.value === 'all' || genFilter.value === what
-const jobsF = computed(() => jobs.value.filter((j) => genFilter.value === 'all' || (genFilter.value === 'review' ? j.kind === 'review' : genFilter.value === 'renders' && j.kind !== 'review')))
+// One list of every job; the filter bar and the sort work on the same fields for all of them (utils/joblist)
+const types = ref([]), statuses = ref([]), podPick = ref(''), text = ref(''), sortBy = ref('updated')
+const flip = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
+const filtered = computed(() => !!(types.value.length || statuses.value.length || podPick.value || text.value))
+const clearFilters = () => { types.value = []; statuses.value = []; podPick.value = ''; text.value = '' }
+const show = (kind) => !types.value.length || types.value.includes(kind)
+const compact = ref(localStorage.getItem('queue.compact') !== '0')
+watch(compact, (v) => localStorage.setItem('queue.compact', v ? '1' : '0'))
+const openJobs = ref(new Set())
+const toggleJob = (k) => { const n = new Set(openJobs.value); n.has(k) ? n.delete(k) : n.add(k); openJobs.value = n }
+const runjobs = useRunJobsStore(), pjobs = usePreviewJobsStore()
+const everything = computed(() => [
+  ...(runjobs.old ? [] : selectRows(runjobs.jobs)).map((job) => rowOf({ type: 'run', key: `run:${job.job_id}`, job }, { element: job.element, pod: runPod(job), percent: runPercent(job) })),
+  ...(pjobs.old ? [] : pjobs.rows).map((job) => rowOf({ type: 'preview', key: `preview:${job.job_id}`, job }, { element: t(`queue.pjob.kind.${rowKind(job)}`), pod: podName(job, podsStore.pods), percent: previewPercent(job) })),
+  ...jobs.value.map((job) => rowOf({ type: 'render', key: `render:${job.job_id}`, job }, { element: `${jobTitle(job, t)}${renders.scopes[job.job_id] ? ` · ${renders.scopes[job.job_id]}` : ''}`, pod: job.pod_name, percent: percentOf(job) })),
+])
+const countBy = (field, v) => everything.value.filter((r) => r[field] === v).length
+const podNames = computed(() => [...new Set(everything.value.map((r) => r.pod).filter(Boolean))].sort())
+const items = computed(() => sortRows(filterRows(everything.value, { types: types.value, statuses: statuses.value, pod: podPick.value, text: text.value }), sortBy.value))
 const active = isActive
-// Paging: running jobs come first in the order, so page 1 always shows what is happening now (same pager as Queue > Publishing)
+// One pager over the one list (the same controls as Queue > Publishing)
 const pageSize = ref(10), page = ref(0)   // PAGE_SIZES is the shared list from utils/generations
-const pageCount = computed(() => Math.max(1, Math.ceil(jobsF.value.length / pageSize.value)))
-const pagedJobs = computed(() => jobsF.value.slice(page.value * pageSize.value, (page.value + 1) * pageSize.value))
-const pageInfo = computed(() => (jobsF.value.length ? `${page.value * pageSize.value + 1}–${Math.min(jobsF.value.length, (page.value + 1) * pageSize.value)} of ${jobsF.value.length}` : '0'))
+const pageCount = computed(() => Math.max(1, Math.ceil(items.value.length / pageSize.value)))
+const pagedItems = computed(() => items.value.slice(page.value * pageSize.value, (page.value + 1) * pageSize.value))
+const pageInfo = computed(() => (items.value.length ? `${page.value * pageSize.value + 1}–${Math.min(items.value.length, (page.value + 1) * pageSize.value)} of ${items.value.length}` : '0'))
 watch(pageSize, () => { page.value = 0 })
-watch(genFilter, () => { page.value = 0 })
+watch([types, statuses, podPick, text, sortBy], () => { page.value = 0 })
 watch(pageCount, (n) => { if (page.value > n - 1) page.value = n - 1 })   // dismissing the last card of a page moves back one page
 const finishedJobs = computed(() => jobs.value.filter((j) => !isActive(j)))
 const retrying = ref(''), retryError = ref(''), retryErrorId = ref('')
@@ -185,7 +221,8 @@ const reviewVersions = (j) => { const seen = new Set(), out = []; for (const s o
 const skippedCount = (j) => (j.sequences || []).filter((s) => s.state === 'skipped').length
 /** 'sequence 2 of 3 · frame 140 of 412 · 9 fps · about 4 min left' */
 function numbers(j) {
-  const parts = [t('outputs.render.progress', { i: currentSequence(j), n: (j.sequences || []).length, done: j.frames_done || 0, total: j.frames_total || 0 })]
+  const frames = { done: j.frames_done || 0, total: j.frames_total || 0 }
+  const parts = [(j.sequences || []).length ? t('outputs.render.progress', { i: currentSequence(j), n: j.sequences.length, ...frames }) : t('queue.gen.framesOnly', frames)]
   if (j.rate_fps) parts.push(t('outputs.render.progressRate', { fps: Math.round(j.rate_fps) }))
   const eta = etaText(etaSeconds(j)); if (eta) parts.push(eta)
   return parts.join(' · ')

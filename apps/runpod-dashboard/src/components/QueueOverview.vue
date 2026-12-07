@@ -64,7 +64,7 @@ const pct = (a, b) => (b > 0 ? Math.min(100, Math.round((100 * (a || 0)) / b)) :
 const rate = (r) => (r ? ` · ${formatBytes(r)}/s` : '')
 const trig = (x) => { const i = triggerInfo(typeof x === 'object' ? x : { trigger: x }); return i.key === 'auto' ? t('queue.trigger.auto') : i.key === 'manual' ? t('queue.trigger.manual') : i.label }
 const tmeta = (j) => { const i = triggerInfo(j); return { trigKey: i.key, trigTitle: i.title, external: i.external } }
-const base = (o) => ({ started: whenText(o.at, new Date(now.value)), ago: agoShort(o.at, now.value), sort: new Date(o.at || 0).getTime() || 0, ...o })
+const base = (o) => ({ started: whenText(o.at), ago: agoShort(o.at, now.value), sort: new Date(o.at || 0).getTime() || 0, ...o })
 const rows = computed(() => {
   const out = []
   for (const s of syncs.active || []) out.push(base({ key: `s-${s.run_id}`, tab: 'syncs', kind: 'sync', id: s.run_id, label: t(s.direction === 'pull' ? 'queue.kind.pull' : 'queue.kind.push'), trigger: trig(s), ...tmeta(s), state: s.state || 'running', stateText: s.state || 'running', chip: 'text-bg-primary', at: s.started_at, progress: s.files_total ? `${s.files_done || 0} of ${s.files_total} files${s.bytes_total ? ` · ${formatBytes(s.bytes_done || 0)} of ${formatBytes(s.bytes_total)}` : ''}${rate(s.rate_bps)}` : '', percent: pct(s.bytes_done ?? s.files_done, s.bytes_total ?? s.files_total), step: s.current_files?.[0]?.path || '', running: true }))

@@ -103,12 +103,12 @@ import { usePodsStore } from '../stores/pods'
 import { t } from '../i18n'
 import { historyAPI } from '../api/history'
 
-const props = defineProps({ active: { type: Boolean, default: true }, mode: { type: String, default: 'live' } })   // one panel per tab: Live logs, or the History (saved logs and events)
+const props = defineProps({ active: { type: Boolean, default: true }, mode: { type: String, default: 'live' }, only: { type: Array, default: null } })   // one panel per tab: Live logs, or the History (saved logs and events)
 
 const ui = useUiStore(), pods = usePodsStore()
 const open = computed(() => ui.historyOpen && props.active)
 const KEY = 'runpod-manager.activity-pods'
-const selected = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(KEY) || '[]') } catch { return [] } })()))
+const selected = ref(new Set(props.only || (() => { try { return JSON.parse(localStorage.getItem(KEY) || '[]') } catch { return [] } })()))
 const mode = computed(() => props.mode)
 const level = ref('all'), text = ref(''), since = ref(''), paused = ref(false), follow = ref(true)
 const loading = ref(false)
@@ -153,10 +153,10 @@ const summary = computed(() => {
 const summaryTotals = computed(() => entries.value.reduce((a, e) => { if (e.source !== 'event' && (e.level === 'error' || e.level === 'warning') && !TRACE.test(clean(e.text))) a[e.level]++; return a }, { error: 0, warning: 0 }))
 const runsOf = (id) => { const rs = watch.value.runs.filter((r) => r.pod_id === id); return { ok: rs.filter((r) => r.status === 'success').length, bad: rs.filter((r) => r.status === 'error').length } }
 let stored = localStorage.getItem(KEY) !== null
-const reread = () => { try { const v = localStorage.getItem(KEY); if (v !== null) selected.value = new Set(JSON.parse(v)) } catch { /* keep what is picked */ } }   // the Live and History tabs share the pick
-const keep = () => { try { localStorage.setItem(KEY, JSON.stringify([...selected.value])) } catch { /* storage blocked */ } }
+const reread = () => { if (props.only) return; try { const v = localStorage.getItem(KEY); if (v !== null) selected.value = new Set(JSON.parse(v)) } catch { /* keep what is picked */ } }   // the Live and History tabs share the pick
+const keep = () => { if (props.only) return; try { localStorage.setItem(KEY, JSON.stringify([...selected.value])) } catch { /* storage blocked */ } }
 const pick = (ids) => { selected.value = new Set(ids); stored = true; keep() }
-vwatch(() => pods.pods.length, () => { if (!stored && runningIds.value.length) { selected.value = new Set(runningIds.value); stored = true } }, { immediate: true })
+vwatch(() => pods.pods.length, () => { if (!props.only && !stored && runningIds.value.length) { selected.value = new Set(runningIds.value); stored = true } }, { immediate: true })
 const toggle = (id) => { const n = new Set(selected.value); n.has(id) ? n.delete(id) : n.add(id); selected.value = n; stored = true; keep() }
 const when = (ts) => { if (!ts) return ''; const d = new Date(ts); return Number.isNaN(+d) ? ts : mode.value === 'history' ? `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${d.toTimeString().slice(0, 8)}` : d.toTimeString().slice(0, 8) }
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

@@ -9,7 +9,7 @@ test.describe('Queue > Generations > Failures', () => {
     await page.goto('/'); await queueTab(page, 'generations')
     const row = (id) => page.locator(`[data-testid="failure-row"][data-id="${id}"]`)
     await expect(page.getByTestId('queue-failures').locator('h6')).toHaveText('Failures (2)')
-    const r = row('f1'); await expect(r.getByTestId('failure-time')).toHaveText('14:26:15'); await expect(row('f2').getByTestId('failure-time')).toHaveText('18 Nov 09:05:07')
+    const r = row('f1'); await expect(r.getByTestId('failure-time')).toHaveText(/^\d{1,2} \w{3} 14:26:15$/); await expect(row('f2').getByTestId('failure-time')).toHaveText('18 Nov 09:05:07')
     await expect(r.getByTestId('failure-shot')).toHaveText('depth-182'); await expect(r.getByTestId('failure-graph')).toHaveText('graphs/depth_main_v015.json'); await expect(r.getByTestId('failure-version')).toHaveText('v015')
     await expect(r.getByTestId('failure-stage')).toHaveText('execute'); await expect(r.getByTestId('failure-node')).toHaveText('node 47 KSampler')
     await expect(r.getByTestId('failure-message')).toHaveText('CUDA out of memory while sampling'); await expect(r.getByTestId('failure-full')).toBeHidden()

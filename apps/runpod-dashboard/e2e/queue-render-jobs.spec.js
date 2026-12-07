@@ -16,8 +16,8 @@ test('the three running renders are rows in Generations with their pod, element,
   api.state.runJobs = JOBS
   await page.goto('/')
   await queueTab(page, 'generations')
-  const q = page.getByTestId('queue-modal'), sec = q.getByTestId('queue-runjobs')
-  await expect(sec.getByTestId('queue-runjobs-title')).toHaveText('Graph Generations (3 running)')
+  const q = page.getByTestId('queue-modal'), sec = q.getByTestId('queue-generations')
+  await expect(sec.getByTestId('generations-filter-graph')).toContainText('4')
   const rows = sec.getByTestId('queue-runjob')
   await expect(rows).toHaveCount(4)   // 3 running + 1 finished
   const top = rows.filter({ hasText: 'photoreal-013 top' })
@@ -41,7 +41,7 @@ test('the Pod column says which card the run has, as the pod card does; a run wh
     { id: 'h563hjyoacn5p0', name: 'ComfyUI-v008-landing-2x4500', status: 'running', datacenter: 'EU-RO-1', gpu: 'RTX 4090', vram: 24, image: 'ghcr.io/example/comfy-app:v26', uptime_seconds: 60, web_ui_url: 'https://y.proxy.runpod.io', ssh_command: 'ssh root@y' }]
   await page.goto('/')
   await queueTab(page, 'generations')
-  const rows = page.getByTestId('queue-modal').getByTestId('queue-runjobs').getByTestId('queue-runjob')
+  const rows = page.getByTestId('queue-modal').getByTestId('queue-generations').getByTestId('queue-runjob')
   await expect(rows.filter({ hasText: 'photoreal-013 top' }).getByTestId('queue-runjob-card')).toHaveText('RTX PRO 6000 x2 · 192 GB VRAM')
   await expect(rows.filter({ hasText: 'photoreal-013 landing' }).getByTestId('queue-runjob-card')).toHaveText('RTX 4090 · 24 GB')
   await expect(rows.filter({ hasText: 'photoreal-013 sunlight' }).getByTestId('queue-runjob-card')).toHaveCount(0)
@@ -79,4 +79,35 @@ test('the Generations Cancel on a row asks first too', async ({ page, api }) => 
   await land.getByTestId('queue-runjob-cancel').click()
   await answerConfirm(page, true)
   await expect.poll(() => api.state.cancelledRuns || []).toEqual(['run-h563hjyoacn5p0-1'])
+})
+
+test('more than five runs are paged like the other sections', async ({ page, api }) => {
+  api.state.runJobs = Array.from({ length: 12 }, (_, i) => run({ pod_id: `pod${i}`, pod_name: `p-${i}`, element: `shot ${i}` }))
+  await page.goto('/')
+  await queueTab(page, 'generations')
+  const sec = page.getByTestId('queue-modal').getByTestId('queue-generations'), rows = sec.getByTestId('queue-runjob')
+  await expect(rows).toHaveCount(10)
+  await sec.getByTestId('generations-page-next').click()
+  await expect(rows).toHaveCount(2)
+  await expect(sec.getByTestId('generations-page-info')).toHaveText('11–12 of 12')
+  await sec.getByTestId('generations-page-size').selectOption('5')
+  await expect(rows).toHaveCount(5)
+})
+
+test('the compact list: one line per job with status, type, element, pod and progress; filters, and the arrow opens the card', async ({ page, api }) => {
+  api.state.runJobs = JOBS
+  await page.addInitScript(() => localStorage.setItem('queue.compact', '1'))
+  await page.goto('/')
+  await queueTab(page, 'generations')
+  const q = page.getByTestId('queue-modal'), rows = q.getByTestId('job-row')
+  await expect(rows).toHaveCount(4)
+  const top = rows.filter({ hasText: 'photoreal-013 top' })
+  await expect(top.getByTestId('job-row-status')).toHaveText('Running'); await expect(top.getByTestId('job-row-type')).toHaveText('Graph')
+  await expect(top.getByTestId('job-row-pod')).toHaveText('ComfyUI-v008-top-2x4500'); await expect(top.getByTestId('job-row-progress')).toContainText('58%')
+  await expect(q.getByTestId('queue-runjob')).toHaveCount(0)
+  await top.getByTestId('job-row-toggle').click()
+  await expect(q.getByTestId('queue-runjob')).toHaveCount(1)
+  await q.getByTestId('generations-status-done').click(); await expect(rows).toHaveCount(1)
+  await q.getByTestId('generations-filter-all').click()
+  await q.getByTestId('generations-element').fill('landing'); await expect(rows).toHaveCount(1)
 })

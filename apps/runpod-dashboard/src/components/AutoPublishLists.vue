@@ -51,6 +51,7 @@
 
 <script setup>
 /** AutoPublishLists: the lists the core's status carries that the Queue's Auto-publish section did not show: what is rendering now, every render started today with where it stands, what Auto-generate left alone and why, what was uploaded today and what was skipped and why. Each is one collapsible list with its count (AutoPublishList); only what is rendering starts open. */
+import { whenText } from '../utils/when'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useAutopublishStore } from '../stores/autopublish'
 import { t } from '../i18n'
@@ -70,7 +71,7 @@ const show = computed(() => !ap.old && !!ap.status && !!(running.value.length ||
 const now = ref(Date.now()), tick = setInterval(() => { now.value = Date.now() }, 15000)
 onBeforeUnmount(() => clearInterval(tick))
 const ago = (iso) => agoText(iso, t, now.value)
-const hhmm = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString() }
+const hhmm = (iso) => whenText(iso)
 const chip = (s) => (s === 'done' ? 'text-bg-success' : s === 'failed' ? 'text-bg-danger' : s === 'rendering' ? 'text-bg-info' : 'text-bg-secondary')
 const folderRow = (key) => ({ folder: folderOf(key), files: 1 })
 </script>

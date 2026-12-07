@@ -29,7 +29,9 @@ export function jobTitle(job, t) {
   const seqs = job?.sequences || []
   const kind = job?.kind === 'review' ? t('queue.gen.review') : t('queue.gen.proxy')
   if (seqs.length === 1) return `${kind}: ${seqs[0].clip_name || seqs[0].name}`
-  return `${kind}: ${t(seqs.length === 1 ? 'queue.gen.sequenceOne' : 'queue.gen.sequenceMany', { n: seqs.length })}`
+  // a job another process runs may come without its sequence list: take the count from its label ("render review 4 sequences"), never say 0
+  const n = seqs.length || Number(/(\d+) sequences?/.exec(job?.summary || job?.current || '')?.[1] || 0)
+  return n ? `${kind}: ${t(n === 1 ? 'queue.gen.sequenceOne' : 'queue.gen.sequenceMany', { n })}` : kind
 }
 /** Running jobs first (newest first), then the last 20 finished (newest first); dismissed ones are left out. */
 export function orderJobs(jobs, dismissed = []) {
