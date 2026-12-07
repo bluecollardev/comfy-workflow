@@ -16,6 +16,15 @@
 4. **One codebase, no second runtime**: the Python API retired, the core in
    TypeScript, the merge gate green (`docs/ADR-005`).
 
+## Open from 2026-12-07 (v1.11.x, `docs/ADR-085`, `docs/ADR-086`)
+
+- Confirm pod image 1.11.3 on one short pod run: an odd-sized proxy is written, the `rife` model loads. Spends money.
+- Turn on Slack Job Messages and check the first real post.
+- Ask Brynley the frame-count questions (`docs/CANALV2-V020-NOTES-2026-12-07.md`); then decide whether extra frames should show as a note and only missing frames in red.
+- Re-run `cgi-042b` for its proxy. A chunked run still leaves the video proxy out.
+- The run watch should keep the failing node and message (run `770720d0` has neither).
+- Install the current release on Binc's PC; Windows and Linux builds are not published since these changes.
+
 ## Open from 2026-11-28 (storage events, Wasabi, the Outputs Source box)
 
 **Release plan (Lucas, 2026-11-28): 1.8.0 (a minor) when everything below is built, on his call only. Build first; one test-and-fix pass at the end (full gate with the app stopped), no broad test runs before then.**
