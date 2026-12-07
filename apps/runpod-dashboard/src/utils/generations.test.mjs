@@ -91,3 +91,10 @@ test('groupFailures: by reason, the biggest group first, the first names only; f
   const txt = failuresText({ failures: list, failed: 7 }, (x) => x.code, 'Previews: 10 of 10 · 7 failed')
   assert.equal(txt.split('\n')[0], 'Previews: 10 of 10 · 7 failed'); assert.equal(txt.split('\n').length, 1 + 5 + 1); assert.match(txt, /\(\+2 more, in the History\)/)
 })
+
+test('a job without its sequence list takes the count from its label and never says 0', async () => {
+  const { jobTitle: title } = await import('./generations.js')
+  const t = (k, p) => (p ? `${p.n} sequences` : k)
+  assert.equal(title({ kind: 'review', sequences: [], summary: 'render review 4 sequences' }, t), 'queue.gen.review: 4 sequences')
+  assert.equal(title({ kind: 'proxy', sequences: [] }, t), 'queue.gen.proxy')
+})

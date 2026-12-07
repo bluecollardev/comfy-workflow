@@ -1,4 +1,4 @@
-// Previews of DPX sequences (docs/ADR-045, ADR-037): the FIRST frame of a sequence, decoded to about 320 px, kept as a small WebP/JPEG data URL in IndexedDB.
+// Previews of DPX sequences (docs/ADR-045, ADR-037): the FIRST frame of a sequence, decoded to about 640 px, kept as a small WebP/JPEG data URL in IndexedDB.
 // A frame is ~50 MB, so this is lazy and bounded: one sequence at a time, only a click loads one (a tile that scrolls away while loading is cancelled), a preview already in the cache shows at once, and a finished
 // thumbnail is fetched once ever (volume + folder + first file, whatever address served it). Everything here is pure (the cache and the producer are passed in) except `idbBackend` and `produceDpxThumb`.
 import { DpxError, drawToCanvas, loadDpx, loadDpxSparse, problemOfError } from './dpx.js'
@@ -7,7 +7,9 @@ import { DpxError, drawToCanvas, loadDpx, loadDpxSparse, problemOfError } from '
 export const AUTO_CAP = Infinity
 /** DPX frames decoded at once (Lucas, 2026-11-25: 'this needs to be much faster to load'): each is ~50 MB in memory while it decodes, so four (about 200 MB), still taken top to bottom. A test sets `window.__THUMB_CONCURRENCY__`. */
 export const THUMB_CONCURRENCY = 4
-export const THUMB_WIDTH = 320
+export const THUMB_WIDTH = 640   // the preview boxes are ~440 css px on a Retina screen (was 320: soft, Lucas 2026-12-07)
+/** The version of the saved previews: raised when they are made differently, so the older ones are dropped and made again. */
+export const THUMB_VERSION = 3
 
 /**
  * The cache key of a sequence's thumbnail: which volume (or, with none, which pod) and which file, NEVER which address served it: the same sequence reached through a running pod,
@@ -56,8 +58,10 @@ export function idbBackend(dbName = 'pod-manager-thumbs') {
   let dbp = null
   const open = () => (dbp ||= new Promise((res) => {
     try {
-      const r = indexedDB.open(dbName, 2)
-      r.onupgradeneeded = () => { for (const n of ['thumbs', 'idx']) { try { if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n) } catch { /* exists */ } } }
+      const r = indexedDB.open(dbName, THUMB_VERSION)
+      r.onupgradeneeded = (e) => {
+        for (const n of ['thumbs', 'idx']) { try { if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); else if (e.oldVersion < THUMB_VERSION) r.transaction.objectStore(n).clear() } catch { /* exists */ } }   // previews made the old way are dropped once
+      }
       r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null)
     } catch { res(null) }
   }))
@@ -160,14 +164,14 @@ export function createThumbs({ cache, produce, concurrency = 1, autoCap = AUTO_C
   }
 }
 
-/** The time limits (ms): first byte of a frame 30 s, the whole thumbnail 120 s, a list call 45 s. A test shortens them with `window.__THUMB_TIMEOUTS__ = { firstByte, whole, list }`. */
-export const thumbTimeouts = () => ({ firstByte: 30_000, whole: 120_000, list: 45_000, ...(globalThis.__THUMB_TIMEOUTS__ || {}) })
+/** The time limits (ms): first byte of a frame 30 s, the whole thumbnail 120 s, a list call 90 s (a round's folder took 20 s on an idle Mac). A test shortens them with `window.__THUMB_TIMEOUTS__ = { firstByte, whole, list }`. */
+export const thumbTimeouts = () => ({ firstByte: 30_000, whole: 120_000, list: 90_000, ...(globalThis.__THUMB_TIMEOUTS__ || {}) })
 /** A promise that gives up: rejects with a `code: 'timeout'` error after `ms`. */
 export const withTimeout = (p, ms, what = 'The call') => new Promise((res, rej) => { const t = setTimeout(() => rej(Object.assign(new Error(`${what} did not answer in ${Math.round(ms / 1000)} s`), { code: 'timeout' })), ms); Promise.resolve(p).then((v) => { clearTimeout(t); res(v) }, (e) => { clearTimeout(t); rej(e) }) })
 const coded = (code, message) => Object.assign(new Error(message), { code })
 
 /**
- * Fetch the first frame, decode it to ~320 px and make a small data URL; a blank frame (black, flat) is `{ empty: true, verdict: true }`. Every step has a limit and ends in a result or an
+ * Fetch the first frame, decode it to ~640 px and make a small data URL; a blank frame (black, flat) is `{ empty: true, verdict: true }`. Every step has a limit and ends in a result or an
  * error with a `code` the tile turns into a sentence: `timeout`, `restart` (the running app has no s3file:// yet), `keys` (409 from the volume source), `pod404` (the pod does not serve the file).
  */
 export async function produceDpxThumb({ url, fallback }, signal) {
@@ -181,7 +185,7 @@ export async function produceDpxThumb({ url, fallback }, signal) {
   const guarded = fallback && ((u) => new Promise((res, rej) => { ac.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true }); Promise.resolve(fallback(u)).then(res, rej) }))
   let frame, sparse = false
   try {
-    // A volume's frame is read by a few dozen rows (Range), not whole: a few seconds and about 1 MB instead of ~50 MB. A DPX that cannot be sampled (run-length encoded, odd layout) is read whole.
+    // A volume's frame is read by a few dozen rows (Range), not whole: 360 of its rows, about 8 MB instead of ~50 MB. A DPX that cannot be sampled (run-length encoded, odd layout) is read whole.
     if (isS3 && !globalThis.__NO_SPARSE_DPX__) {
       try { frame = await loadDpxSparse(url, { signal: ac.signal, onProgress: () => clearTimeout(first) }); sparse = true } catch (e) { if (!(e instanceof DpxError && e.kind === 'unsupported-sparse')) throw e }
     }
@@ -202,11 +206,21 @@ export async function produceDpxThumb({ url, fallback }, signal) {
   if (sparse) {   // a few dozen rows at full width: scaled to a thumbnail with the picture's real proportions
     const t = c; c = document.createElement('canvas')
     c.width = THUMB_WIDTH; c.height = Math.max(1, Math.round((THUMB_WIDTH * frame.displayHeight) / frame.displayWidth))
-    const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(t, 0, 0, c.width, c.height)
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(halved(t, c.width), 0, 0, c.width, c.height)
   }
-  let url2 = c.toDataURL('image/webp', 0.75)
-  if (!url2.startsWith('data:image/webp')) url2 = c.toDataURL('image/jpeg', 0.75)
+  let url2 = c.toDataURL('image/webp', 0.85)
+  if (!url2.startsWith('data:image/webp')) url2 = c.toDataURL('image/jpeg', 0.85)
   return { url: url2, ...(frame.header ? { header: { transfer: frame.header.transfer, colorimetric: frame.header.colorimetric } } : {}) }   // the header's colour fields ride with the preview: the tile's chips need them and a preview is the only thing that downloads a frame
+}
+/** A picture narrowed by halves until under twice `width`: one big step from a 4K row to a thumbnail skips pixels and looks jagged. */
+function halved(src, width) {
+  let c = src
+  while (c.width >= width * 2) {
+    const n = document.createElement('canvas'); n.width = Math.round(c.width / 2); n.height = c.height
+    const g = n.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, n.width, n.height)
+    c = n
+  }
+  return c
 }
 /** The app's own byte reader for the page's fallback; an answer that is not a file (the running app predates s3file://) is an error, never an empty file. */
 export const appReader = (core) => (core?.files?.read ? async (u) => {

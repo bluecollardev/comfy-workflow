@@ -1,5 +1,7 @@
 // ADR-058: the page's mirror of libs/core/src/eyeroles.ts (a core test keeps the table and answers equal). Each DPX sequence in the Outputs gallery fills one of four slots (Overall, Left Eye, Right Eye, Side By Side); empty ones show "Not rendered yet".
-export const EYE_ORDER = ['overall', 'left', 'right', 'sbs']
+import { placeOf } from './outputlayouts.js'
+
+export const EYE_ORDER = ['overall', 'sbs', 'left', 'right']   // Lucas, 2026-12-07: the pair views first, then each eye
 export const EYE_TOKENS = { left: ['LEFT', 'L', 'LE'], right: ['RIGHT', 'R', 'RE'], overall: ['OVERALL', 'STEREO', 'PACK', 'COMBINED'], sbs: ['SBS', 'SIDEBYSIDE', 'LR'] }
 const SPLIT = /[._\-\s/\\]+/
 const ALL = Object.values(EYE_TOKENS).flat()
@@ -17,10 +19,20 @@ export function eyeStemOf(name) {
   }
   return out.join('')
 }
+/** The two eyes' frames side by side, one row per frame number: [{ no, left: { file, i } | null, right: ... }] in frame order. */
+export function pairRows(left, right) {
+  const rows = new Map()
+  for (const [eye, t] of [['left', left], ['right', right]]) (t?.frames || []).forEach((file, i) => {
+    const no = /(\d+)\.dpx$/i.exec(file.filename)?.[1] ?? String(i)
+    if (!rows.has(no)) rows.set(no, { no, left: null, right: null })
+    rows.get(no)[eye] = { file, i }
+  })
+  return [...rows.values()].sort((a, b) => Number(a.no) - Number(b.no))
+}
 /** The tiles with each sequence (a DPX tile of more than one frame) tagged with its role, and every element's missing slots added as `eyeslot` placeholders, in Overall, Left Eye, Right Eye, Side By Side order where the element's first sequence sits. */
 export function withEyeSlots(tiles) {
   const isSeq = (t) => t.kind === 'dpx' && t.frames?.length > 1
-  const elOf = (t) => `${t.file.subfolder || ''}\u0000${eyeStemOf(t.name || t.file.filename)}`
+  const elOf = (t) => `${placeOf(t.file.subfolder)?.element ?? (t.file.subfolder || '')}\u0000${eyeStemOf(t.name || t.file.filename)}`
   const els = new Map()
   for (const t of tiles) if (isSeq(t)) {
     t.eye = eyeRoleOf(t.name || t.file.filename)
@@ -43,12 +55,22 @@ export function withEyeSlots(tiles) {
       if (have.length) { out.push({ key: `eyecard:${k}:${role}`, kind: 'eyecard', eye: role, sub: k.split('\u0000')[0], slot: have[0], mainKey, stem: k.split('\u0000')[1] }); filled.push(...have) }
       else out.push({ key: `eyeslot:${k}:${role}`, kind: 'eyeslot', eye: role, mainKey, sub: k.split('\u0000')[0], stem: k.split('\u0000')[1] })
     }
-    out.push({ key: `eyehead:dpx:${k}`, kind: 'eyehead', head: 'dpx' })
-    // row two: the DPX frame previews, four columns. One filled slot (a mono delivery): its frames 1, 5, 10 and 15 fill the four columns. Several filled slots (stereo): one column per slot, the first frame each.
+    // below: the DPX frame previews, grouped by eye: each filled slot (Left Eye, Right Eye, ...) under its own heading, its frames 1, 5, 10 and 15 in the four columns
     const filledRoles = EYE_ORDER.filter((role) => els.get(k).some((x) => x.eye === role))
-    if (filledRoles.length === 1) out.push({ key: `eyeframe:${k}:${filledRoles[0]}`, kind: 'eyeframe', eye: filledRoles[0], slot: els.get(k).filter((x) => x.eye === filledRoles[0])[0], stem: k.split('\u0000')[1], span: true })
-    else for (const role of EYE_ORDER) out.push({ key: `eyeframe:${k}:${role}`, kind: 'eyeframe', eye: role, slot: (els.get(k).filter((x) => x.eye === role))[0] || null, stem: k.split('\u0000')[1], compact: true })
-    for (const f of filled) out.push({ key: `eyehead:all:${f.key}`, kind: 'eyehead', head: 'all', name: f.name || f.file.filename }, f)
+    const pair = filledRoles.includes('left') && filledRoles.includes('right')   // then the section offers Both / Left Eye / Right Eye
+    out.push({ key: `eyehead:dpx:${k}`, kind: 'eyehead', head: 'dpx', pair })
+    for (const role of filledRoles) {
+      if (filledRoles.length > 1) out.push({ key: `eyehead:eye:${k}:${role}`, kind: 'eyehead', head: 'eye', group: role, pair })
+      out.push({ key: `eyeframe:${k}:${role}`, kind: 'eyeframe', eye: role, slot: els.get(k).find((x) => x.eye === role), stem: k.split('\u0000')[1], span: true, pair })
+    }
+    if (!pair) { for (const f of filled) out.push({ key: `eyehead:all:${f.key}`, kind: 'eyehead', head: 'all', group: f.eye, name: f.name || f.file.filename }, f); continue }
+    // a stereo pair: ONE line with View All Frames, which opens the frame picker (a cell per frame number, L / R / Both); the two eyes' own rows are not drawn (they stay in the list for the previews' listing)
+    const left = filled.find((f) => f.eye === 'left'), right = filled.find((f) => f.eye === 'right')
+    out.push({ key: `eyepair:${k}`, kind: 'eyehead', head: 'allframes', left, right, rows: pairRows(left, right) })
+    for (const f of filled) {
+      if (f === left || f === right) { f.paired = true; out.push(f) }
+      else out.push({ key: `eyehead:all:${f.key}`, kind: 'eyehead', head: 'all', group: f.eye, name: f.name || f.file.filename }, f)
+    }
   }
   return out
 }

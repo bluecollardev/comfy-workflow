@@ -18,7 +18,7 @@ export function fmtEta(s) {
   if (s < 3600) return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`
   return `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')} min`
 }
-/** 18:20 (local, 24 h) from an ISO time; '' when there is none. */
+/** 18:20 (local, 24 h) from an ISO time; '' when there is none. With the date: whenShort / whenText of when.js. */
 export function clock(iso) {
   const d = new Date(iso || '')
   return Number.isNaN(d.getTime()) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`

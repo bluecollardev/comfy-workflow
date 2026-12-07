@@ -3,6 +3,15 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.0 (2026-12-07)
+
+- **feat(pods): numbered pod runs stack into one card** that looks and behaves like a pod card (GPU, status, round, uptime, volume, ComfyUI, RunPod's message), with Outputs, merged Logs and Delete (stopped ones, asked first); its icon drags every pod in it to another round. View options moved to a second, collapsible header row; "Show Podless Rounds"; the round filter.
+- **feat(queue): Generations is one compact list** of graph runs, proxies, review videos and previews: a line each (status, type, element, pod, progress, updated) with the full card behind an arrow, type and status chips, pod, element, sort, one pager. Dates read the same everywhere. Every Generate Outputs step shows, also skipped and failed with the reason.
+- **fix(import): Generate Outputs finds the new frames.** The search read only the first 25,000 files of a volume and took the S3 listing's local time as UTC, so new sequences were missed.
+- **feat(outputs): stereo layout.** Overall, Side By Side, Left Eye, Right Eye; each eye plays its newest review video from `output/deliver` (with the version), or shows its first frame; an empty MP4 says so; "View All Frames" opens a frame picker with L, R and both; "This Round" shows only that round's folders; DPX previews are 640 px from 360 rows (were 320 from 60).
+- **fix(viewer): videos play from the volume or pod first,** this PC's copy only without that.
+- **fix(render): a rendering pod is not idle,** also when another process (the tool server) runs the render; that job shows its kind, pod and sequences in the Queue, never "0 of 0".
+
 ## Unreleased (feature/queue-run-card)
 
 - **fix(queue): a re-attached run no longer shows "1 s/frame, ETA in two minutes".** After the app restarted and adopted a run, the rate divided the time since the restart by every frame done before it, so `archival-083` showed 1 s/frame and an ETA that had already passed while it ran its one 231-frame window. The rate now counts only what the new process saw finish, and there is no rate or ETA until a chunk has.

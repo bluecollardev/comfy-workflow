@@ -12,7 +12,7 @@
               <span class="badge" :class="isAuto(r.trigger) ? 'text-bg-info' : 'text-bg-secondary'" data-testid="sync-logs-trigger">{{ isAuto(r.trigger) ? $t('syncs.trigger_auto') : $t('syncs.trigger_manual') }}</span>
               <span>{{ $t(`syncs.direction_${r.direction}`) }}</span>
               <span class="badge" :class="stateBadge(r.state)" data-testid="sync-logs-state">{{ $t(`syncs.state_${r.state}`) }}</span>
-              <span class="ms-auto text-nowrap opacity-75">{{ clock(r.started_at) }}</span>
+              <span class="ms-auto text-nowrap opacity-75">{{ whenShort(r.started_at) }}</span>
             </div>
             <div class="opacity-75">{{ $t('syncs.runLine', { files: r.files ?? 0, bytes: fmtBytes(r.bytes ?? 0) }) }}</div>
             <div v-if="r.error" class="text-break" :class="r.run_id === selected ? '' : 'text-danger'" data-testid="sync-logs-run-error">{{ r.error }}</div>
@@ -57,7 +57,8 @@ import { useI18n } from 'vue-i18n'
 import { syncsAPI } from '../api/syncs'
 import { saveTextFile } from '../api/configio'
 import { fmtBytes } from '../utils/autosync'
-import { clock, clockSec, isAuto, levelParam } from '../utils/syncs'
+import { clockSec, isAuto, levelParam } from '../utils/syncs'
+import { whenShort } from '../utils/when'
 
 const props = defineProps({ modelValue: Boolean, podId: { type: String, default: '' }, podName: { type: String, default: '' }, runId: { type: String, default: '' } })
 const emit = defineEmits(['update:modelValue'])

@@ -11,9 +11,11 @@ import { dirname, join } from 'node:path'
 import { configDir } from './paths.js'
 
 export type Origin = 'window' | 'mcp' | 'auto-publish' | 'backfill' | 'script'
+export interface RenderFacts { kind: 'proxy' | 'review'; pod_id: string; pod_name: string; sequences: { name: string; state: string; frames_done: number; frames_total: number }[] }
 export interface RunningJob {
   id: string; kind: 'render' | 'publish' | 'volume' | 'volume-sync' | 'source-sync' | 'bucket-sync' | 'storage-upload' | 'sync' | 'other'; pid: number; host: string; trigger: string; origin: Origin; mcp_client?: string
   started_at: string; heartbeat_at: string; state: string; progress?: { done: number; total: number; unit?: string }; label: string; approved_by?: string; cancel_requested?: boolean
+  /** a render's own facts for the other processes' Queue and idle watch: what it makes, on which pod, and each sequence */ render?: RenderFacts
   /** how far a transfer is, for the other processes' Queue: bytes done and in all, a rate, the file being sent, files already there, the pods carrying it (names only, never a key or a link) */
   transfer?: Transfer
   /** what ComfyUI on the pod says it is doing right now (its websocket events): node, step, percent; small, no secrets */ live?: Live
@@ -69,9 +71,9 @@ function mutate(fn: (jobs: Record<string, RunningJob>) => void): Promise<void> {
 interface Tracked { stop: () => void }
 const tracked = new Map<string, Tracked>()
 /** Start publishing a job of this process. `view()` is read at each heartbeat; `cancel` is called when another process asked for it. Returns `stop`. */
-export function track(o: { id: string; kind: RunningJob['kind']; trigger: string; origin: Origin; client?: string; label: string; approved_by?: string; started_at?: string; view: () => { state: string; /** the job is over: stop publishing it */ terminal?: boolean; progress?: RunningJob['progress']; transfer?: Transfer; live?: Live; run?: RunFacts; previews?: PreviewFacts }; cancel: () => void }): () => void {
+export function track(o: { id: string; kind: RunningJob['kind']; trigger: string; origin: Origin; client?: string; label: string; approved_by?: string; started_at?: string; view: () => { state: string; /** the job is over: stop publishing it */ terminal?: boolean; progress?: RunningJob['progress']; transfer?: Transfer; live?: Live; run?: RunFacts; previews?: PreviewFacts; render?: RenderFacts }; cancel: () => void }): () => void {
   const ownerPid = deps.pid()
-  const entry = (): RunningJob => { const v = o.view(); return { id: o.id, kind: o.kind, pid: ownerPid, host: hostname(), trigger: o.trigger, origin: o.origin, ...(o.client ? { mcp_client: o.client } : {}), started_at: o.started_at ?? iso(deps.now()), heartbeat_at: iso(deps.now()), state: v.state, ...(v.progress ? { progress: v.progress } : {}), ...(v.transfer ? { transfer: cleanTransfer(v.transfer) } : {}), ...(v.live ? { live: cleanLive(v.live) } : {}), ...(v.run ? { run: cleanRun(v.run) } : {}), ...(v.previews ? { previews: cleanPreviews(v.previews) } : {}), label: o.label, ...(o.approved_by ? { approved_by: o.approved_by } : {}) } }
+  const entry = (): RunningJob => { const v = o.view(); return { id: o.id, kind: o.kind, pid: ownerPid, host: hostname(), trigger: o.trigger, origin: o.origin, ...(o.client ? { mcp_client: o.client } : {}), started_at: o.started_at ?? iso(deps.now()), heartbeat_at: iso(deps.now()), state: v.state, ...(v.progress ? { progress: v.progress } : {}), ...(v.transfer ? { transfer: cleanTransfer(v.transfer) } : {}), ...(v.live ? { live: cleanLive(v.live) } : {}), ...(v.run ? { run: cleanRun(v.run) } : {}), ...(v.previews ? { previews: cleanPreviews(v.previews) } : {}), ...(v.render ? { render: v.render } : {}), label: o.label, ...(o.approved_by ? { approved_by: o.approved_by } : {}) } }
   let stopped = false, busy = false
   const beat = async () => {
     if (stopped || busy) return; busy = true

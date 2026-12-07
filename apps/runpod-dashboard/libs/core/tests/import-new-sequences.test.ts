@@ -27,4 +27,11 @@ describe('newVolumeSequences', () => {
     autogenerate.setDeps({ volumeListing: async () => null })
     expect(await autogenerate.newVolumeSequences('cgi-043', 0)).toEqual({ sequences: [], skipped: [] })
   })
+  it('looks in the shot\'s folder first, then over the whole volume when that has nothing new', async () => {
+    const asked: unknown[] = []
+    autogenerate.setDeps({ volumeListing: async (scope) => { asked.push(scope ?? 'all'); return scope ? [] : [frames('canalv2-production/canalv2-v020/archival-083/main_main/L', 'archival-083_MAIN_L_4k', [0, 1, 2], '2026-12-06T10:00:00Z')] } })
+    const r = await autogenerate.newVolumeSequences('archival-083', 0, 'canalv2-v020')
+    expect(asked).toEqual([{ shot: 'archival-083', round: 'canalv2-v020' }, 'all'])
+    expect(r.sequences.map((s) => s.name)).toEqual(['archival-083_MAIN_L_4k'])
+  })
 })

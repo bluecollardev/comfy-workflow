@@ -300,7 +300,7 @@ test.describe('Sync explorer', () => {
     await expect(pull).toHaveCount(1)
     await expect(pull).toHaveAttribute('data-state', 'idle')
     await expect(pull.getByTestId('syncs-watch-state')).toHaveText(t('syncs.watchState_idle'))
-    await expect(pull.getByTestId('syncs-reconcile')).toContainText(/last reconcile \d\d:\d\d · next \d\d:\d\d/)
+    await expect(pull.getByTestId('syncs-reconcile')).toContainText(/last reconcile \d{1,2} \w{3} \d\d:\d\d · next \d{1,2} \w{3} \d\d:\d\d/)
     await expect(pull.getByTestId('syncs-cursor')).toHaveText('cursor abcdef01…')
     await expect(pull.getByTestId('syncs-pending')).toHaveText('3 events, 2 paths, 2.0 MB pending')
     const push = q.getByTestId('syncs-push-row')
@@ -308,8 +308,8 @@ test.describe('Sync explorer', () => {
     await expect(push).toContainText('ComfyUI-Batch')
     await expect(push.getByTestId('syncs-debounce')).toHaveText(t('syncs.debounce', { s: 7 }))
     await expect(push.getByTestId('syncs-push-pending')).toHaveText(t('syncs.pendingFiles', { n: 2 }))
-    await expect(push.getByTestId('syncs-last-change')).toContainText(/last change \d\d:\d\d/)
-    await expect(push.getByTestId('syncs-last-push')).toContainText(/last push \d\d:\d\d/)
+    await expect(push.getByTestId('syncs-last-change')).toContainText(/last change \d{1,2} \w{3} \d\d:\d\d/)
+    await expect(push.getByTestId('syncs-last-push')).toContainText(/last push \d{1,2} \w{3} \d\d:\d\d/)
     const folders = push.getByTestId('syncs-folder')
     await expect(folders).toHaveCount(2)
     await expect(folders.nth(0)).toHaveAttribute('data-watching', 'true')
@@ -337,7 +337,7 @@ test.describe('Sync explorer', () => {
     await expect(rows.first().getByTestId('syncs-event-writer')).toHaveText('agent')
     await expect(rows.nth(1).getByTestId('syncs-event-writer')).toHaveText('comfy')
     await expect(rows.first()).toContainText('create')
-    await expect(rows.first()).toContainText(/\d\d:\d\d:\d\d/)
+    await expect(rows.first()).toContainText(/\d{1,2} \w{3} \d\d:\d\d:\d\d/)
   })
 
   test('Finished: the last 10 runs, each with a Logs link that opens that run\'s log', async ({ page, api }) => {

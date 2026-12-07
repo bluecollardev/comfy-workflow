@@ -14,6 +14,7 @@ export const useRendersStore = defineStore('renders', () => {
   const old = ref(false)          // the core predates Render sequences
   const error = ref('')
   const proxies = ref({})         // `${dir}/${name}` -> { width, exists_local, exists_remote, local_url, remote_ready, bytes, modified }
+  const own = ref({})
   const deliverables = ref([])    // the review videos the core found (per shot and version)
   const play = ref(null)          // { dir, name, review } a window asks the gallery to open in the viewer
   const finished = ref(0)         // counts jobs that ended while the app watched
@@ -70,8 +71,13 @@ export const useRendersStore = defineStore('renders', () => {
       for (const it of o.items) delete next[seqKey(it)]
       for (const p of r.items) if (p.exists_local || p.exists_remote) next[seqKey(p)] = p
       proxies.value = next; deliverables.value = r.deliverables
+      const mine = { ...own.value }   // each sequence's OWN review versions (the core answers them per item, with or without a proxy)
+      for (const it of o.items) delete mine[seqKey(it)]
+      for (const p of r.items) if (p.deliverables?.length) mine[seqKey(p)] = p.deliverables
+      own.value = mine
     } catch (e) { error.value = errText(e) }
   }
+  const ownReviews = (s) => own.value[seqKey(s)] || []
   const reloadProxies = () => (ctx ? loadProxies(ctx) : undefined)
   const proxyFor = (s) => proxies.value[seqKey(s)] || null
   const reviewFor = (s) => latestReview(deliverables.value, s)
@@ -81,5 +87,5 @@ export const useRendersStore = defineStore('renders', () => {
     await reloadProxies()
     return r
   }
-  return { scopes, fast, setFast, dismissed, dismiss, activeCount, jobs, old, error, proxies, finished, prefs, active, jobForPod, refresh, watch, start, cancel, retry, loadProxies, reloadProxies, proxyFor, reviewFor, deliverables, play, clearLocal, polls: () => polls }
+  return { ownReviews, scopes, fast, setFast, dismissed, dismiss, activeCount, jobs, old, error, proxies, finished, prefs, active, jobForPod, refresh, watch, start, cancel, retry, loadProxies, reloadProxies, proxyFor, reviewFor, deliverables, play, clearLocal, polls: () => polls }
 })

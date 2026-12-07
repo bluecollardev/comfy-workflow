@@ -34,7 +34,8 @@ export interface Deps {
   /** the id of a pod that is already running, or null (never creates, resumes or recreates one) */
   runningPod(): Promise<string | null>
   /** the volume's output files grouped by folder (Auto-publish's volume source), or null when it cannot be listed */
-  volumeListing(): Promise<{ folder: string; files: { filename: string; modified?: string }[] }[] | null>
+  /** the frames on the volume; with a shot, only the shot's own folder (found through the round), and an unreadable volume is an error, not "nothing there" */
+  volumeListing(scope?: { shot: string; round?: string }): Promise<{ folder: string; files: { filename: string; modified?: string }[] }[] | null>
   /** the DPX header's transfer code of the first frame (SMPTE 268M), or null when it cannot be read cheaply */
   transferOf(c: { dir: string; stem: string; first: number; pad: number; ext?: 'png' }, source: 'local' | 'volume'): Promise<number | null>
   start(req: Record<string, unknown>): Promise<{ job_id: string }>
@@ -46,7 +47,12 @@ const defaults = (): Deps => ({
   now: () => Date.now(),
   outputRoot: () => publish.localOutputRoot(),
   runningPod: async () => { try { const p = await import('./pods.js'); const d = await p.dashboard(); return (d.pods as { id: string; status: string }[]).find((x) => x.status === 'running')?.id ?? null } catch { return null } },
-  volumeListing: async () => { try { const [o, m] = await Promise.all([import('./outputsources.js'), import('./mounts.js')]); const c = m.load(), id = (c.shared_volume_id || c.network_volume_id || '').trim(); if (!id) return null; return (await o.listAll(id, {})).runs.map((r) => ({ folder: r.folder ?? '', files: r.files.map((f) => ({ filename: f.filename, ...(f.modified ? { modified: f.modified } : {}) })) })) } catch { return null } },
+  volumeListing: async (scope) => {
+    const [o, m] = await Promise.all([import('./outputsources.js'), import('./mounts.js')]); const c = m.load(), id = (c.shared_volume_id || c.network_volume_id || '').trim()
+    if (!id) { if (scope) throw new CoreError(409, 'No Shared or default volume is set in Configuration.'); return null }
+    if (scope) { const { prefix } = await o.startPrefix(id, { shot: scope.shot, round: scope.round }, {}); return prefix ? o.listFrames(id, prefix) : [] }
+    try { return await o.listFrames(id) } catch { return null }
+  },
   transferOf: async (c, source) => {
     if (c.ext === 'png') return null   // a PNG has no DPX header: the colour is stated by the OCIO record or by a person
     try {
@@ -111,8 +117,8 @@ async function scanLocal(root: string): Promise<Candidate[]> {
   await walk('', 0)
   return out
 }
-async function scanVolume(): Promise<Candidate[] | null> {
-  const runs = await deps.volumeListing(); if (!runs) return null
+async function scanVolume(scope?: { shot: string; round?: string }): Promise<Candidate[] | null> {
+  const runs = await deps.volumeListing(scope); if (!runs) return null
   // ONE candidate per folder + stem: a listing may split a folder's frames across several runs, and the same file may be listed twice; counting them per run made the count flip on every look
   const groups = new Map<string, { dir: string; stem: string; png: boolean; frames: Map<number, { at: number; pad: number }> }>()
   for (const r of runs) {
@@ -204,8 +210,13 @@ export async function pass(g: mounts.AutoGenerateConfig, approver: string, signa
   return { started }
 }
 /** Import Round > Generate Outputs: the NEW, COMPLETE DPX sequences of one shot on the volume (frames written since `sinceMs`). Model weights, sequences with gaps and sequences with no readable modified time are left out, each with its reason (never a partial sequence). Starts nothing. */
-export async function newVolumeSequences(shot: string, sinceMs: number): Promise<{ sequences: { dir: string; name: string; first: number; last: number; frames: number; pad: number; ext?: 'png' }[]; skipped: { stem: string; reason: string }[] }> {
-  const cands = (await scanVolume()) ?? [], sequences: { dir: string; name: string; first: number; last: number; frames: number; pad: number; ext?: 'png' }[] = [], skipped: { stem: string; reason: string }[] = []
+export async function newVolumeSequences(shot: string, sinceMs: number, round?: string): Promise<{ sequences: { dir: string; name: string; first: number; last: number; frames: number; pad: number; ext?: 'png' }[]; skipped: { stem: string; reason: string }[] }> {
+  // the shot's own folder first (seconds); when it has nothing new, every frame on the volume (minutes), for renders that write elsewhere
+  const near = pickNew((await scanVolume({ shot, round })) ?? [], shot, sinceMs)
+  return near.sequences.length ? near : pickNew((await scanVolume()) ?? [], shot, sinceMs)
+}
+function pickNew(cands: Candidate[], shot: string, sinceMs: number) {
+  const sequences: { dir: string; name: string; first: number; last: number; frames: number; pad: number; ext?: 'png' }[] = [], skipped: { stem: string; reason: string }[] = []
   for (const c of cands) {
     const name = SHOT.test(c.stem) ? c.stem : SHOT.test(c.dir.split('/').pop() ?? '') ? c.dir.split('/').pop()! : ''
     if (!name || (name !== shot && !c.dir.split('/').includes(shot) && !c.stem.startsWith(shot))) continue

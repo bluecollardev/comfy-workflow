@@ -9,20 +9,24 @@
     </div>
     <div v-if="seqCount || groupCount || tempCount || dataFiles.length" class="d-flex align-items-center flex-wrap gap-2 mb-2 small" data-testid="outputs-seq-toolbar">
       <span v-if="seqCount" class="text-body-secondary" data-testid="outputs-seq-count">{{ $t('outputs.dpx.sequencesCount', { n: seqCount, open: openCount }) }}</span>
-      <BButton v-if="dataFiles.length && !seqCount" variant="outline-light" size="sm" data-testid="outputs-data-button" @click="dataOpen = true"><i class="fa-solid fa-file-lines me-1"></i>{{ dataLabel }}</BButton>
       <span v-if="groupCount" class="text-body-secondary" data-testid="outputs-group-count">{{ $t('outputs.group.groupsCount', { n: groupCount, open: groupOpenCount }) }}</span>
       <span class="ms-auto"></span>
+      <BButton v-if="dataFiles.length && (!seqCount || dataSeqHidden)" variant="outline-light" size="sm" data-testid="outputs-data-button" @click="dataOpen = true"><i class="fa-solid fa-file-lines me-1"></i>{{ dataLabel }}</BButton>
       <BButton v-if="tempCount" variant="outline-light" size="sm" :aria-pressed="groupView.showTemp ? 'true' : 'false'" data-testid="outputs-temp-toggle" @click="setShowTemp(!groupView.showTemp)"><i class="fa-solid me-1" :class="groupView.showTemp ? 'fa-eye-slash' : 'fa-eye'"></i>{{ groupView.showTemp ? $t('outputs.group.hideTemp') : $t('outputs.group.showTemp') }} <span class="text-body-secondary">({{ tempCount }})</span></BButton>
       <BButton v-if="seqCount || groupCount" variant="outline-light" size="sm" data-testid="outputs-collapse-all" @click="setAll('collapsed')"><i class="fa-solid fa-compress me-1"></i>{{ $t('outputs.dpx.collapseAll') }}</BButton>
       <BButton v-if="seqCount || groupCount" variant="outline-light" size="sm" data-testid="outputs-expand-all" @click="setAll('expanded')"><i class="fa-solid fa-expand me-1"></i>{{ $t('outputs.dpx.expandAll') }}</BButton>
     </div>
     <div v-if="files.length" ref="galleryEl" class="gallery" :class="{ eyegrid: tiles.some((x) => x.eye) }">
-      <div v-for="t in tiles" :key="t.key" class="cell" :class="{ wide: (t.kind === 'dpx' && t.frames.length > 1) || isGroup(t), seq: t.kind === 'dpx' && t.frames.length > 1, eyeempty: t.kind === 'eyeslot', eyecard: t.kind === 'eyecard' || t.kind === 'eyeframe', eyehead: t.kind === 'eyehead', span4: t.kind === 'eyeframe' && t.span }" :data-testid="t.kind === 'eyeslot' ? 'outputs-eye-slot' : t.kind === 'eyecard' ? 'outputs-eye-card' : t.kind === 'eyeframe' ? 'outputs-eye-frame' : t.kind === 'eyehead' ? 'outputs-eye-heading' : 'outputs-cell'" :data-eye="t.kind === 'dpx' ? undefined : t.eye" :data-role="t.eye">
+      <div v-for="t in tiles" :key="t.key" class="cell" v-show="!eyeHidden(t) && !t.paired && !inSlots(t)" :class="{ wide: (t.kind === 'dpx' && t.frames.length > 1) || isGroup(t), seq: t.kind === 'dpx' && t.frames.length > 1, eyeempty: t.kind === 'eyeslot', eyecard: t.kind === 'eyecard' || t.kind === 'eyeframe', eyehead: t.kind === 'eyehead', span4: t.kind === 'eyeframe' && t.span }" :data-testid="t.kind === 'eyeslot' ? 'outputs-eye-slot' : t.kind === 'eyecard' ? 'outputs-eye-card' : t.kind === 'eyeframe' ? 'outputs-eye-frame' : t.kind === 'eyehead' ? 'outputs-eye-heading' : 'outputs-cell'" :data-eye="t.kind === 'dpx' ? undefined : t.eye" :data-paired="t.paired ? 'true' : undefined" :data-role="t.eye">
       <!-- ADR-058: a slot (Overall, Left Eye, Right Eye) with no sequence: shown so a missing right eye is visible; not an error, never counted, never blocks Publish -->
-      <h6 v-if="t.kind === 'eyehead'" class="eyeheading d-flex align-items-center gap-2" :data-head="t.head">{{ t.head === 'all' ? $t('outputs.eye.headAll', { name: t.name }) : $t(t.head === 'video' ? 'outputs.eye.headVideo' : 'outputs.eye.headDpx') }}</h6>
-      <div v-else-if="t.kind === 'eyeframe'" class="eyecardbody"><div class="eyestrip" :class="{ compactrow: t.compact }" data-testid="outputs-eye-frame-strip"><template v-if="t.slot"><div v-for="i in eyeIdxs(t.slot, t.compact)" :key="i" class="eyeph filled" data-testid="outputs-eye-frame-picture" data-state="filled" :title="`${t.slot.name || t.slot.file.filename} · ${$t('outputs.eye.frameN', { n: i + 1 })}`" @click="openAt(t.slot, i)"><img v-if="frameImg(t.slot, t.slot.frames[i])" :src="frameImg(t.slot, t.slot.frames[i])" alt="" data-testid="outputs-eye-frame-img" :data-index="i" /><template v-else-if="i > 0"><i class="fa-solid fa-film" :title="$t('outputs.eye.loadPreviews')"></i><span class="visually-hidden" data-testid="outputs-eye-frame-load">{{ $t('outputs.eye.loadPreviews') }}</span></template><template v-else><SequenceThumb :tile="t.slot" :quick="quickOf(t.slot)" :base="base" :scope="scope" :volume-name="volumeName" :offline="offline" @state="(s) => (thumbState[t.slot.key] = s)" @header="(h) => (thumbHeader[t.slot.key] = h)" /><i v-if="!['ready', 'empty'].includes(thumbState[t.slot.key])" class="fa-solid fa-film"></i></template><span class="eyeframeno small">{{ i + 1 }}</span></div></template><div v-else class="eyeph filled dashed" data-testid="outputs-eye-frame-picture" data-state="empty" :title="$t('outputs.eye.empty')"><i class="fa-solid fa-image"></i><span class="small">{{ $t('outputs.eye.empty') }}</span></div></div></div>
-      <div v-else-if="t.kind === 'eyecard'" class="eyecardbody"><div class="head"><i class="fa-solid fa-film"></i><span class="headname">{{ $t(`outputs.eye.${t.eye}`) }}</span><span class="small text-body-secondary">{{ $t('outputs.dpx.badge', { n: t.slot.frames.length }) }}</span></div><button v-if="videoOfSlot(t)" type="button" class="eyeph filled video" data-testid="outputs-eye-video" :disabled="offline" :title="videoOfSlot(t).filename" @click="openSlotVideo(t)"><LazyMedia kind="video" :src="viewUrl(base, videoOfSlot(t))" :poster="posterOf(videoOfSlot(t))" :bytes="videoOfSlot(t).bytes" /></button><div v-else class="eyeph" data-testid="outputs-eye-novideo"><i class="fa-solid fa-film"></i><span class="small">{{ $t('outputs.eye.noVideo') }}</span></div></div>
-      <div v-else-if="t.kind === 'eyeslot'" data-testid="outputs-eye-empty"><div class="head"><i class="fa-solid fa-film"></i><span class="headname">{{ $t(`outputs.eye.${t.eye}`) }}</span><span v-if="!videoOfSlot(t)" class="small text-body-secondary" :title="t.stem">{{ $t('outputs.eye.empty') }}</span></div><button v-if="videoOfSlot(t)" type="button" class="eyeph filled video" data-testid="outputs-eye-video" :disabled="offline" :title="videoOfSlot(t).filename" @click="openSlotVideo(t)"><LazyMedia kind="video" :src="viewUrl(base, videoOfSlot(t))" :poster="posterOf(videoOfSlot(t))" :bytes="videoOfSlot(t).bytes" /></button><div v-else class="eyeph" data-testid="outputs-eye-placeholder"><i class="fa-solid fa-image"></i><span class="small">{{ $t('outputs.eye.empty') }}</span></div></div>
+      <h6 v-if="t.kind === 'eyehead' && t.head === 'allframes'" class="eyeheading d-flex align-items-center gap-3 flex-wrap" data-head="allframes">
+        <span v-for="q in [t.left, t.right]" :key="q.key" class="d-inline-flex align-items-center gap-1 fw-normal small">{{ $t(`outputs.eye.${q.eye}`) }} {{ q.frames.length }}<SequenceFrames :tile="q" :neutral="incompleteList" /></span>
+        <BButton variant="outline-light" size="sm" class="ms-auto" data-testid="outputs-view-frames" @click="picker = t.key"><i class="fa-solid fa-table-cells me-1"></i>{{ $t('outputs.eye.viewAllFrames') }}</BButton>
+      </h6>
+      <h6 v-else-if="t.kind === 'eyehead'" class="eyeheading d-flex align-items-center gap-2" :data-head="t.head" :data-group="t.group">{{ t.head === 'all' ? $t('outputs.eye.headAllEye', { eye: $t(`outputs.eye.${t.group}`), name: t.name }) : t.head === 'eye' ? $t(`outputs.eye.${t.group}`) : $t(t.head === 'video' ? 'outputs.eye.headVideo' : 'outputs.eye.headDpx') }}<span v-if="t.head === 'dpx' && t.pair" class="btn-group btn-group-sm ms-auto" role="group" :aria-label="$t('outputs.eye.show')"><button v-for="v in EYE_VIEWS" :key="v" type="button" class="btn py-0" :class="eyeView === v ? 'btn-secondary' : 'btn-outline-secondary'" :aria-pressed="eyeView === v ? 'true' : 'false'" data-testid="outputs-eye-view" :data-view="v" @click="eyeView = v">{{ $t(v === 'both' ? 'outputs.eye.both' : `outputs.eye.${v}`) }}</button></span></h6>
+      <div v-else-if="t.kind === 'eyeframe'" class="eyecardbody"><div class="eyestrip" data-testid="outputs-eye-frame-strip"><template v-if="t.slot"><div v-for="i in eyeIdxs(t.slot)" :key="i" class="eyeph filled" data-testid="outputs-eye-frame-picture" data-state="filled" :title="`${t.slot.name || t.slot.file.filename} · ${$t('outputs.eye.frameN', { n: i + 1 })}`" @click="openAt(t.slot, i)"><img v-if="frameImg(t.slot, t.slot.frames[i])" :src="frameImg(t.slot, t.slot.frames[i])" alt="" data-testid="outputs-eye-frame-img" :data-index="i" /><template v-else-if="i > 0"><SequenceThumb :tile="oneFrame(t.slot, i)" :base="base" :scope="scope" :volume-name="volumeName" :offline="offline" @state="(s) => (thumbState[`${t.slot.key}#${i}`] = s)" /><i v-if="!['ready', 'empty'].includes(thumbState[`${t.slot.key}#${i}`])" class="fa-solid fa-film"></i></template><template v-else><SequenceThumb :tile="t.slot" :quick="quickOf(t.slot)" :base="base" :scope="scope" :volume-name="volumeName" :offline="offline" @state="(s) => (thumbState[t.slot.key] = s)" @header="(h) => (thumbHeader[t.slot.key] = h)" /><i v-if="!['ready', 'empty'].includes(thumbState[t.slot.key])" class="fa-solid fa-film"></i></template><span class="eyeframeno small">{{ i + 1 }}</span></div></template><div v-else class="eyeph filled dashed" data-testid="outputs-eye-frame-picture" data-state="empty" :title="$t('outputs.eye.empty')"><i class="fa-solid fa-image"></i><span class="small">{{ $t('outputs.eye.empty') }}</span></div></div></div>
+      <div v-else-if="t.kind === 'eyecard'" class="eyecardbody"><div class="head"><i class="fa-solid fa-film"></i><span class="headname">{{ $t(`outputs.eye.${t.eye}`) }}</span><span v-if="videoOfSlot(t)?.version" class="badge text-bg-info" data-testid="outputs-eye-version" :title="`output/${videoOfSlot(t).subfolder}/${videoOfSlot(t).filename}`">{{ videoOfSlot(t).version }}</span><span class="small text-body-secondary">{{ $t('outputs.dpx.badge', { n: t.slot.frames.length }) }}</span></div><button v-if="videoOfSlot(t)" type="button" class="eyeph filled video" data-testid="outputs-eye-video" :disabled="offline" :title="videoOfSlot(t).filename" @click="openSlotVideo(t)"><LazyMedia kind="video" :src="viewUrl(base, videoOfSlot(t))" :poster="posterOf(videoOfSlot(t))" :bytes="videoOfSlot(t).bytes" /></button><div v-else-if="!emptyOfSlot(t) && t.slot.kind === 'dpx' && t.slot.frames.length" class="eyeph filled" data-testid="outputs-eye-still" :title="$t('outputs.eye.noVideo')" @click="openAt(t.slot, 0)"><img v-if="frameImg(t.slot, t.slot.frames[0])" :src="frameImg(t.slot, t.slot.frames[0])" alt="" /><SequenceThumb v-else :tile="oneFrame(t.slot, 0)" :quick="quickOf(oneFrame(t.slot, 0))" :base="base" :scope="scope" :volume-name="volumeName" :offline="offline" /><span class="stilltag">{{ $t('outputs.eye.noVideo') }}</span></div><div v-else class="eyeph" data-testid="outputs-eye-novideo" :title="emptyOfSlot(t)?.filename"><i class="fa-solid fa-film"></i><span class="small">{{ $t(emptyOfSlot(t) ? 'outputs.eye.emptyFile' : 'outputs.eye.noVideo') }}</span></div></div>
+      <div v-else-if="t.kind === 'eyeslot'" data-testid="outputs-eye-empty"><div class="head"><i class="fa-solid fa-film"></i><span class="headname">{{ $t(`outputs.eye.${t.eye}`) }}</span><span v-if="!videoOfSlot(t) && !emptyOfSlot(t)" class="small text-body-secondary" :title="t.stem">{{ $t('outputs.eye.empty') }}</span></div><button v-if="videoOfSlot(t)" type="button" class="eyeph filled video" data-testid="outputs-eye-video" :disabled="offline" :title="videoOfSlot(t).filename" @click="openSlotVideo(t)"><LazyMedia kind="video" :src="viewUrl(base, videoOfSlot(t))" :poster="posterOf(videoOfSlot(t))" :bytes="videoOfSlot(t).bytes" /></button><div v-else class="eyeph" data-testid="outputs-eye-placeholder" :title="emptyOfSlot(t)?.filename"><i class="fa-solid fa-image"></i><span class="small">{{ $t(emptyOfSlot(t) ? 'outputs.eye.emptyFile' : 'outputs.eye.empty') }}</span></div></div>
       <div v-else-if="isGroup(t)" class="group" data-testid="outputs-group" :data-kind="t.kind" :data-cat="t.cat || 'temp'" :data-count="t.count" :data-expanded="groupExpanded(t) ? 'true' : 'false'">
         <div class="head" data-testid="outputs-group-head">
           <i class="fa-solid" :class="groupIcon(t)"></i>
@@ -63,7 +67,7 @@
           </div>
         </div>
       </div>
-      <template v-else>
+      <template v-else-if="!t.paired">
       <div v-if="t.kind === 'dpx' && t.frames.length > 1" class="head" data-testid="outputs-seq-head">
         <i class="fa-solid fa-film"></i>
         <span class="headname" :title="t.name || t.file.filename" data-testid="outputs-seq-name">{{ shortName(t.name || t.file.filename) }}</span>
@@ -126,6 +130,37 @@
       </div>
       <OutputsGallery v-if="incOpen" :files="incompleteFiles" :base="base" :scope="scope" :volume-name="volumeName" :offline="offline" :pod-id="podId" :pod-running="podRunning" hide-zip incomplete-list />
     </div>
+    <Teleport to="body">
+      <div v-if="picked" class="picker-overlay" data-testid="frame-picker" @click.self="picker = ''">
+        <div class="picker-card" role="dialog" aria-modal="true" :aria-label="$t('outputs.eye.viewAllFrames')">
+          <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+            <strong data-testid="frame-picker-title">{{ shortName(picked.left.name || picked.left.file.filename) }}</strong>
+            <span class="small text-body-secondary" data-testid="frame-picker-count">{{ $t('outputs.dpx.framesShown', { shown: shownFrames(pairTile(picked)).length, total: picked.rows.length }) }}</span>
+            <BButton variant="outline-light" size="sm" class="ms-auto" :disabled="!canJob || jobRunning()" :title="jobReason" data-testid="frame-picker-load" @click="loadAllFrames([picked.left, picked.right])"><i class="fa-solid fa-images me-1"></i>{{ $t('outputs.frames.load') }}</BButton>
+            <button type="button" class="btn-close btn-close-white" :aria-label="$t('pod.close')" data-testid="frame-picker-close" @click="picker = ''"></button>
+          </div>
+          <div class="picker-body">
+            <div class="framelist">
+              <div v-for="(r, i) in shownFrames(pairTile(picked))" :key="r.no" class="frame pairframe" data-testid="outputs-pair-frame" :data-no="r.no">
+                <CachedImg v-if="r.left && frameImg(picked.left, r.left.file)" :src="frameImg(picked.left, r.left.file)" alt="" class="fthumb" loading="lazy" decoding="async" />
+                <span class="frameline"><span>{{ r.no }}</span><span v-if="(r.left || r.right).file.bytes != null" class="text-body-secondary">{{ sizeText((r.left || r.right).file.bytes) }}</span></span>
+                <span class="btn-group btn-group-sm pairbtns">
+                  <button type="button" class="btn btn-outline-secondary py-0" :disabled="offline || !r.left" :title="$t('outputs.eye.left')" data-testid="outputs-pair-left" @click="openAt(picked.left, r.left.i)">{{ $t('outputs.eye.shortLeft') }}</button>
+                  <button type="button" class="btn btn-outline-secondary py-0" :disabled="offline || !r.right" :title="$t('outputs.eye.right')" data-testid="outputs-pair-right" @click="openAt(picked.right, r.right.i)">{{ $t('outputs.eye.shortRight') }}</button>
+                  <button type="button" class="btn btn-outline-secondary py-0" :disabled="offline" data-testid="outputs-pair-both" @click="openPair(picked, i)">{{ $t('outputs.eye.both') }}</button>
+                </span>
+              </div>
+            </div>
+            <PageSentinel :more="shownFrames(pairTile(picked)).length < picked.rows.length" :shown="shownFrames(pairTile(picked)).length" @more="showMore(pairTile(picked))" />
+            <div v-if="shownFrames(pairTile(picked)).length < picked.rows.length" class="d-flex gap-2 mt-2">
+              <BButton v-if="!HAS_IO" variant="outline-light" size="sm" @click="showMore(pairTile(picked))">{{ $t('outputs.dpx.showMore') }}</BButton>
+              <BButton variant="outline-light" size="sm" data-testid="outputs-pair-all" @click="showAll(pairTile(picked))">{{ $t('outputs.group.showAll') }}</BButton>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+    <EyePairModal v-if="eyePair" :rows="eyePair.rows" :start="eyePair.start" :base="base" @close="eyePair = null" />
     <DataFileModal :files="dataOpen ? dataFiles : []" :base="base" @close="dataOpen = false" />
     <OutputViewerModal :file="viewable[current] || null" :base="base" :index="current ?? 0" :count="viewable.length" @close="current = null" @step="(d) => (current = Math.min(viewable.length - 1, Math.max(0, current + d)))" />
     <DpxViewerModal :frames="dpx ? dpx.frames : []" :base="base" :proxy="dpx ? proxyOf(dpx) : null" :review="dpx ? reviewOf(dpx) : null" :start-review="dpxReview" :start-index="dpxStart" :sequence="dpx ? sequenceItem(dpx) : null" :pod-id="podId" @close="dpx = null" @problems="(n) => n && dpx && (problemCounts[dpx.key] = n)" />
@@ -144,6 +179,8 @@ import { viewUrl, galleryTiles, sizeText, isDpx } from '../utils/outputs'
 import { isExpanded, toggleSeq, setAll, shownFrames, showMore, showAll, groupView, groupExpanded, toggleGroup, shownFiles, groupMore, groupShowAll, setShowTemp, HAS_IO } from '../utils/dpxcollapse'
 import { isTemp, groupTiles, tempGroup, shortName, dataFilesOf } from '../utils/videogroups'
 import { withEyeSlots, eyeRoleOf, slotStemOf } from '../utils/eyeroles'
+import { layoutVideo, reviewSlotVideo, namesAnotherSlot, layoutEmpty } from '../utils/outputlayouts'
+import { eyeView, EYE_VIEWS } from '../utils/eyeview'
 import CachedImg from './CachedImg.vue'
 import { availableFrames } from '../utils/framepreviews'
 import { previewed } from '../utils/filmstrip'
@@ -161,6 +198,7 @@ import DpxViewerModal from './DpxViewerModal.vue'
 import SequenceThumb from './SequenceThumb.vue'
 import SequenceColour from './SequenceColour.vue'
 import SequenceFrames from './SequenceFrames.vue'
+import EyePairModal from './EyePairModal.vue'
 import ApproveControl from './ApproveControl.vue'
 import { useRendersStore } from '../stores/renders'
 import { sequenceItem } from '../utils/renders'
@@ -217,6 +255,8 @@ const frameImg = (t, f) => framePrev[t.key]?.get(f.filename) || (jpgNames(t)?.ha
 /** The first frame's JPEG (320 px) for the tile, shown at once instead of waiting for a click that reads a 50 MB DPX; the decoded preview still replaces it (and brings the colour chips). */
 /** A video's first-frame poster when the pod has made it (listed under posters/ of its folder), else '' (the tile then captures the video's first frame in the page, utils/videothumb.js, or shows a film icon; no <video> lives in a tile, a click opens the modal viewer). */
 const posterOf = (f) => (fpState.listing[f.subfolder || '']?.posters?.has(`${f.filename}.jpg`) ? posterUrl(props.base, f) : '')
+// Frames 5, 10 and 15 are read from the files like frame 1 (a sparse read of that one DPX), so they need no pod.
+const oneFrame = (slot, i) => ({ key: `${slot.key}#${i}`, kind: 'dpx', file: slot.frames[i], frames: [slot.frames[i]] })
 const quickOf = (t) => (t.frames?.[0] && jpgNames(t)?.has(jpgName(t.frames[0].filename)) ? previewUrl(props.base, t.frames[0]) : '')
 const previewCount = (t) => t.frames.reduce((n, f) => n + (frameImg(t, f) ? 1 : 0), 0)
 const frameFailed = (t, f) => (failedOf(srcOf(t)).has(jpgName(f.filename)) ? failReason(srcOf(t), jpgName(f.filename)) : '')
@@ -235,16 +275,31 @@ watchEffect(() => {
 const stripItems = (t) => previewed(t.frames, (f) => frameImg(t, f)).map((p) => ({ index: p.index, no: frameNo(p.frame), name: p.frame.filename, src: p.src }))
 const viewable = computed(() => displayFiles.value.filter((f) => !isDpx(f.filename)))
 const isGroup = (t) => t.kind === 'fgroup' || t.kind === 'tempgroup'
-const groupCount = computed(() => tiles.value.filter(isGroup).length)
+// A stereo pair's videos play from the Video Outputs row, so its Videos group is not drawn again below (Lucas, 2026-12-07); only when a slot really shows one of them.
+const slotVideoKeys = computed(() => new Set(tiles.value.some((t) => t.head === 'allframes') ? tiles.value.filter((t) => t.kind === 'eyecard' || t.kind === 'eyeslot').map((t) => videoOfSlot(t)).filter(Boolean).map((f) => `${f.subfolder}/${f.filename}`) : []))
+const inSlots = (t) => isGroup(t) && t.cat === 'video' && t.files.some((f) => slotVideoKeys.value.has(`${f.subfolder}/${f.filename}`))
+const groupCount = computed(() => tiles.value.filter((t) => isGroup(t) && !inSlots(t)).length)
 /** The main video shown beside a sequence: the file the Videos group marks Main. With one such group it is that one; with several, the group whose folder shares the most path segments with the sequence's folder
  *  (none when nothing is shared); a sequence with no main video beside it shows nothing. A Map: sequence tile key -> file. Its picture is the same address as the group's tile, so the capture is shared. */
 /** The video of one slot (ADR-058): a video file whose name carries the slot's role and the element's stem (same folder first); the Left Eye falls back to the main video beside its sequence. */
+const slotFiles = (t) => { const stem = slotStemOf(t.slot ? (t.slot.name || t.slot.file.filename) : t.stem); return realFiles.value.filter((f) => f.kind === 'video' && eyeRoleOf(f.filename) === t.eye && slotStemOf(f.filename) === stem) }
+/** The slot's .mp4 was written empty (0 bytes) and nothing else plays: the slot says so instead of drawing a blank tile (the .mov beside it is ProRes). */
+const emptyOfSlot = (t) => { const v = slotFiles(t); if (v.some((f) => f.bytes !== 0 && /\.mp4$/i.test(f.filename))) return null; return v.find((f) => f.bytes === 0 && /\.mp4$/i.test(f.filename)) || layoutEmpty(realFiles.value, t.sub, t.eye) }
 const videoOfSlot = (t) => {
-  const stem = slotStemOf(t.slot ? (t.slot.name || t.slot.file.filename) : t.stem)
-  const vids = realFiles.value.filter((f) => f.kind === 'video' && eyeRoleOf(f.filename) === t.eye && slotStemOf(f.filename) === stem)
-  const own = vids.find((f) => (f.subfolder || '') === (t.sub || '')) || vids[0]
+  if (emptyOfSlot(t)) return null
+  const vids = slotFiles(t).filter((f) => f.bytes !== 0)
+  const here = vids.filter((f) => (f.subfolder || '') === (t.sub || ''))
+  const pool = here.length ? here : vids
+  const own = pool.find((f) => /\.mp4$/i.test(f.filename)) || pool[0]
   if (own) return own
-  if (t.eye === 'overall' && t.mainKey && mainVideos.value.get(t.mainKey)) return mainVideos.value.get(t.mainKey)
+  // the frames' own review video under output/deliver/<shot>/v###/, matched by clip name
+  const item = t.slot?.kind === 'dpx' && (t.eye === 'left' || t.eye === 'right') ? sequenceItem(t.slot) : null
+  const review = item && reviewSlotVideo(renders.ownReviews(item))
+  if (review) return review
+  const inLayout = layoutVideo(realFiles.value, t.sub, t.eye)   // an element's own folders (utils/outputlayouts.js): `proxy` holds videos whose names do not match the sequence's
+  if (inLayout) return inLayout
+  const main = t.eye === 'overall' && t.mainKey ? mainVideos.value.get(t.mainKey) : null
+  if (main && main.bytes !== 0 && !namesAnotherSlot(main.filename)) return main
   // The Left Eye with no video of its own plays the sequence's rendered proxy (output/.proxies/<dir>/<name>.mp4, ADR-048): Lucas, 2026-11-25: 'i don't see videos'.
   if (t.eye === 'left' && t.slot && t.slot.kind === 'dpx') {
     const it = sequenceItem(t.slot), p = it && proxyOf(t.slot)
@@ -266,7 +321,7 @@ const mainVideos = computed(() => {
   }
   return out
 })
-const groupOpenCount = computed(() => tiles.value.filter((t) => isGroup(t) && groupExpanded(t)).length)
+const groupOpenCount = computed(() => tiles.value.filter((t) => isGroup(t) && !inSlots(t) && groupExpanded(t)).length)
 const groupOpen = groupExpanded
 /** A group whose rows carry a preview (one lazy thumbnail or player each, under the player cap): Videos and Images. */
 /** How many tiles fit in one row of the grid (9.5rem tiles, 0.5rem gap), from the gallery's own width (a ResizeObserver): a collapsed group shows one full row, the last slot being '+N more' when there are more. */
@@ -294,13 +349,27 @@ const dataFiles = computed(() => dataFilesOf(galleryTiles(realFiles.value)))
 const dataOpen = ref(false)
 const firstSeqKey = computed(() => (tiles.value.find((t) => t.kind === 'dpx' && t.frames.length > 1) || {}).key)
 const showDataHere = (t) => dataFiles.value.length > 0 && t.key === firstSeqKey.value
+const dataSeqHidden = computed(() => !!tiles.value.find((t) => t.key === firstSeqKey.value)?.paired)   // a stereo pair draws no sequence tile: the Data File button moves to the toolbar
+// View All Frames: the frame picker of a stereo pair, a popup over the Outputs window (closed until asked for).
+const picker = ref('')
+const picked = computed(() => (picker.value ? tiles.value.find((x) => x.key === picker.value) || null : null))
+// Esc closes the picker only when no viewer is open over it (they handle their own Esc).
+const onPickerKey = (e) => { if (e.key === 'Escape' && picker.value && !dpx.value && !eyePair.value) { e.stopImmediatePropagation(); e.preventDefault(); picker.value = '' } }
+window.addEventListener('keydown', onPickerKey, true)
+onBeforeUnmount(() => window.removeEventListener('keydown', onPickerKey, true))
+const pairTile = (t) => ({ key: t.key, frames: t.rows })
+const eyePair = ref(null)
+const openPair = (t, i) => { if (!props.offline) eyePair.value = { rows: t.rows, start: i } }
+const loadAllFrames = (seqs) => startJob({ podId: props.podId, items: seqs.map((q) => ({ src_dir: srcOf(q), frames: q.frames.length, stem: stemOf(q) })), skipExisting: true })
 const dataLabel = computed(() => (dataFiles.value.length > 1 ? t('outputs.data.buttonMany', { n: dataFiles.value.length }) : t('outputs.data.button')))
-const openCount = computed(() => tiles.value.filter((t) => t.kind === 'dpx' && t.frames.length > 1 && isExpanded(t)).length)
+const openCount = computed(() => tiles.value.filter((t) => t.kind === 'dpx' && t.frames.length > 1 && !t.paired && isExpanded(t)).length)
 const frameNo = (f) => /(\d+)\.dpx$/i.exec(f.filename)?.[1] ?? f.filename
 /** A frame of an expanded sequence opens the quick-look viewer on that frame. */
 // Row two (DPX Frame Outputs) shows frames 1, 5, 10 and 15 of a slot's sequence, in four columns (Lucas, 2026-11-25: 'dpx frame outputs ... 1 5 10 15 that is enough', '4 fucking cols'); a stereo row (several filled slots) shows each slot's first frame only. A frame the sequence does not have is left out. Frame 1 is the decoded or pod-made first frame; the others come from the pod's frame previews.
 const EYE_FRAMES = [0, 4, 9, 14]
-const eyeIdxs = (slot, compact = false) => (compact ? [0] : EYE_FRAMES.filter((i) => i < slot.frames.length))
+/** The Left / Right choice of a stereo element's frame previews; anything else (Overall, Side By Side) shows under Both only. */
+const eyeHidden = (t) => !!t.pair && eyeView.value !== 'both' && (t.kind === 'eyeframe' || t.head === 'eye') && (t.eye || t.group) !== eyeView.value
+const eyeIdxs = (slot) => EYE_FRAMES.filter((i) => i < slot.frames.length)
 const openAt = (t, i) => { if (props.offline) return; dpxReview.value = false; dpxStart.value = i; dpx.value = t }
 const reviewOf = (t) => { const it = sequenceItem(t); const d = it && renders.reviewFor(it); return d && (d.exists_local || d.exists_remote) ? d : null }
 // "Play" on a finished review job (the Previews window) asks the store; the gallery that lists the sequence opens its viewer on the review video.
@@ -313,7 +382,7 @@ const thumbHeader = ref({})   // DPX tile key -> the first frame's header colour
 const thumbState = ref({})   // DPX tile key -> its preview's state (ready and empty replace the film icon)
 const problemCounts = ref({})   // DPX tile key -> how many of its frames were found empty (once the viewer has loaded or cached them)
 const open = (t) => { if (props.offline) return; if (t.kind === 'dpx') { dpxReview.value = false; dpxStart.value = 0; dpx.value = t } else current.value = viewable.value.indexOf(t.file) }
-watch(() => props.files, () => { current.value = null; dpx.value = null; problemCounts.value = {} })
+watch(() => props.files, () => { current.value = null; dpx.value = null; eyePair.value = null; picker.value = ''; problemCounts.value = {} })
 </script>
 
 <style scoped>
@@ -332,12 +401,17 @@ watch(() => props.files, () => { current.value = null; dpx.value = null; problem
 .gallery.eyegrid .cell[data-role="overall"] { grid-column-start: 1; }
 .gallery.eyegrid .eyeph { width: 100%; }
 .cell.eyehead { grid-column: 1 / -1; }
+.picker-overlay { position: fixed; inset: 0; z-index: 2400; background: rgba(0, 0, 0, 0.75); display: flex; align-items: center; justify-content: center; padding: 1.5rem; }
+.picker-card { background: #20232a; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 0.5rem; padding: 1rem; width: min(96vw, 1400px); max-height: 92vh; display: flex; flex-direction: column; }
+.picker-body { overflow: auto; min-height: 0; }
+.pairframe { cursor: default; display: flex; flex-direction: column; gap: 0.2rem; }
+.pairbtns .btn { font-size: 0.7rem; flex: 1; }
 .eyeheading { margin: 0.6rem 0 0.1rem; font-size: 0.85rem; font-weight: 600; color: var(--bs-secondary-color); border-bottom: 1px solid var(--bs-border-color); padding-bottom: 0.2rem; overflow-wrap: anywhere; }
+.eyeph .stilltag { position: absolute; right: 0.4rem; bottom: 0.4rem; z-index: 2; font-size: 0.75rem; padding: 0 0.4rem; border-radius: 0.25rem; background: rgba(0, 0, 0, 0.7); color: #fff; }
 .eyeph.filled { position: relative; padding: 0; overflow: hidden; border-style: solid; background: #20232a; cursor: pointer; }
 .eyeph.filled.video { display: block; position: relative; }
 .gallery.eyegrid .cell.span4 { grid-column: 1 / -1; }
 .eyestrip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; width: 100%; }   /* ONE row of four columns, the same columns as row one */
-.eyestrip.compactrow { grid-template-columns: minmax(0, 1fr); }
 .eyestrip > .eyeph { width: 100%; min-width: 0; aspect-ratio: 16 / 9; }
 .eyestrip > .eyeph.dashed { grid-column: 1 / -1; aspect-ratio: auto; }
 .eyeframeno { position: absolute; left: 0.25rem; bottom: 0.15rem; padding: 0 0.3rem; border-radius: 0.2rem; background: rgba(0, 0, 0, 0.6); color: #fff; pointer-events: none; }

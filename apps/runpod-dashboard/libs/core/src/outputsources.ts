@@ -174,6 +174,16 @@ export async function listAll(id: string, opts: ListOpts = {}): Promise<OutputLi
     allCache.set(id, { at: nowMs, listing }); return listing
   } finally { opts.signal?.removeEventListener('abort', stop); if (allRunning.get(id) === ac) allRunning.delete(id) }
 }
+/** The frame files (DPX, PNG) under a folder of output/, grouped by folder. Only they take a place under the cap: previews, proxies and other hidden folders never crowd a render's frames out (a volume holds more files than the whole-tree listing keeps). */
+export async function listFrames(id: string, prefix = '', opts: ListOpts = {}): Promise<{ folder: string; files: { filename: string; modified?: string }[] }[]> {
+  const base = prefix ? `${OUTPUT_ROOT}/${prefix}` : OUTPUT_ROOT
+  const match = (key: string) => /\d\.(dpx|png)$/i.test(key) && !key.slice(OUTPUT_ROOT.length + 1).split('/').some((s) => s.startsWith('.'))
+  const r = await podpull.listVolumeKeysChunked(id, base, { keep: HARD_LIMIT, hardLimit: HARD_LIMIT, match }, opts)
+  if (r === null) throw new CoreError(409, (await volumeround.availability(id, opts)).reason || 'This volume cannot be listed over the S3 API.')
+  if (r.limited) console.warn(`frame search of ${base}: stopped at ${HARD_LIMIT} files, later folders were not looked at`)
+  // `aws s3 ls` prints THIS computer's local time: stated here with its zone, so "was this frame written during the run" holds on any computer
+  return buildRuns(id, r.keys).map((run) => ({ folder: run.folder ?? '', files: run.files.map((f) => ({ filename: f.filename, ...(f.modified ? { modified: new Date(f.modified).toISOString() } : {}) })) }))
+}
 export const forgetAll = (): void => { allCache.clear(); for (const c of allRunning.values()) c.abort(); allRunning.clear() }
 
 export const volumeS3: OutputSource = {

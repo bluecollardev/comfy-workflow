@@ -1,5 +1,6 @@
 // The render runs of the Queue's Generations (graph runs through the app's endpoint, its window, its queue, or another process: `runflows.jobs()`): pure text and selectors.
 
+import { whenShort } from './when.js'
 export const isRunning = (j) => j?.state === 'running'
 export const isFinished = (j) => ['done', 'failed', 'cancelled', 'interrupted'].includes(j?.state)
 
@@ -36,11 +37,11 @@ export function genLine(j) {
 export const percentOf = (j) => (j?.frames_total > 0 ? Math.min(100, Math.round((100 * (j.frames_done || 0)) / j.frames_total)) : null)
 /** `29 s/frame`. */
 export const rateText = (j) => (j?.rate_spf > 0 ? `${Math.round(j.rate_spf)} s/frame` : '')
-/** `ETA 19:12` in the person's local time, only while running. */
-export function etaText(j, locale = 'en-GB') {
+/** `ETA 21 Nov 19:12` in the person's local time, only while running. */
+export function etaText(j) {
   if (!isRunning(j) || !j?.eta) return ''
-  const d = new Date(j.eta); if (Number.isNaN(d.getTime())) return ''
-  return `ETA ${d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })}`
+  const at = whenShort(j.eta)
+  return at ? `ETA ${at}` : ''
 }
 
 /** What the Queue lists: every running run, then the newest finished ones (at most `keep`), running first and the newest start first. */

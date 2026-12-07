@@ -73,7 +73,7 @@
               <td>
                 <span class="badge" :class="badge(t.state)" data-testid="queue-task-state">{{ $t(`queue.state_${t.state}`) }}</span>
                 <div v-if="t.stage" class="small text-body-secondary" data-testid="queue-task-stage">{{ t.stage }}</div>
-                <div v-if="t.post && (t.post.state === 'rendering' || t.post.state === 'publishing')" class="small text-body-secondary" data-testid="queue-task-post">{{ $t(t.post.state === 'rendering' ? 'queue.postRendering' : 'queue.postPublishing') }}</div>
+                <div v-if="t.post" class="small" :class="t.post.state === 'failed' ? 'text-danger' : t.post.state === 'skipped' ? 'text-warning' : 'text-body-secondary'" data-testid="queue-task-post" :data-post="t.post.state">{{ $t({ rendering: 'queue.postRendering', publishing: 'queue.postPublishing', done: 'queue.postDone', failed: 'queue.postFailed', skipped: 'queue.postSkipped' }[t.post.state]) }}<template v-if="t.post.note">: {{ t.post.note }}</template></div>
               </td>
               <td class="small">
                 <template v-if="t.pod_id">{{ t.pod_name }}<div class="text-body-secondary font-monospace">{{ t.pod_id }}</div></template>
@@ -128,6 +128,7 @@ import AutoPublishPane from './AutoPublishPane.vue'
 import QueueOverview from './QueueOverview.vue'
 import FailuresPane from './FailuresPane.vue'
 import { useFailuresStore } from '../stores/failures'
+import { whenText } from '../utils/when'
 import QueueLoadingBanner from './QueueLoadingBanner.vue'
 import { useSyncsStore } from '../stores/syncs'
 import { usePublishStore } from '../stores/publish'
@@ -199,7 +200,7 @@ async function exportLog(format) {
 }
 const open_ = ref(new Set())
 const toggleDetails = (id) => { const n = new Set(open_.value); n.has(id) ? n.delete(id) : n.add(id); open_.value = n }
-const clock = (iso) => new Date(iso).toLocaleTimeString()
+const clock = (iso) => whenText(iso)
 const mins = (t) => Math.max(1, Math.round((new Date(t.finished_at) - new Date(t.started_at)) / 60000))
 const tasksOf = (imp) => view.value.tasks.filter((t) => t.import_id === imp.id)
 const badge = (s) => ({ done: 'text-bg-success', failed: 'text-bg-danger', running: 'text-bg-primary', waiting: 'text-bg-secondary', held: 'text-bg-warning', cancelled: 'text-bg-dark', interrupted: 'text-bg-warning' }[s] || 'text-bg-secondary')
