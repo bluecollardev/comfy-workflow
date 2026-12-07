@@ -19,17 +19,18 @@
           <BButton size="sm" variant="outline-light" class="py-0" data-testid="activity-pick-running" @click="pick(runningIds)">{{ $t('activity.running') }}</BButton>
           <BButton size="sm" variant="outline-light" class="py-0" data-testid="activity-pick-none" @click="pick([])">{{ $t('activity.none') }}</BButton>
         </div>
-        <label v-for="p in pods.pods" :key="p.id" class="activity-pod d-flex align-items-start gap-2 py-1" :data-testid="`activity-pod`" :data-pod="p.id">
+        <label v-for="p in listed" :key="p.id" class="activity-pod d-flex align-items-start gap-2 py-1" :data-testid="`activity-pod`" :data-pod="p.id">
           <input type="checkbox" class="form-check-input mt-1 flex-shrink-0" :checked="selected.has(p.id)" data-testid="activity-pod-check" @change="toggle(p.id)" />
           <span class="chip-dot flex-shrink-0 mt-1" :style="{ background: colorOf(p.id) }"></span>
           <span class="min-w-0">
             <span class="d-block text-truncate" :title="p.name">{{ p.name }}</span>
             <span class="small text-body-secondary"><span class="status-dot-sm" :class="`bg-${p.status === 'running' ? 'success' : p.status === 'stopped' ? 'danger' : 'warning'}`"></span> {{ p.status }}<template v-if="p.gpu"> · {{ p.gpu }}</template></span>
+            <span v-if="only" class="d-block small text-body-secondary font-monospace" data-testid="activity-pod-lines">{{ p.id }}<template v-if="linesOf(p.id) !== null"> · {{ $t('activity.podLines', { n: linesOf(p.id) }) }}</template></span>
             <span v-if="costOf(p.id)" class="d-block small text-body-secondary" data-testid="activity-pod-cost">{{ money(costOf(p.id)) }}</span>
             <span v-if="runsOf(p.id).ok || runsOf(p.id).bad" class="d-block small" data-testid="activity-pod-runs"><span class="text-success">✓ {{ runsOf(p.id).ok }}</span> <span :class="runsOf(p.id).bad ? 'text-danger fw-semibold' : 'text-body-secondary'">✗ {{ runsOf(p.id).bad }}</span></span>
           </span>
         </label>
-        <div v-if="!pods.pods.length" class="small text-body-secondary">{{ $t('dashboard.noPods') }}</div>
+        <div v-if="!listed.length" class="small text-body-secondary">{{ $t('dashboard.noPods') }}</div>
       </aside>
       <section class="activity-main flex-grow-1 p-3 min-w-0">
         <div class="d-flex flex-wrap align-items-center gap-2 mb-2" data-testid="activity-toolbar">
@@ -106,7 +107,8 @@ import { historyAPI } from '../api/history'
 const props = defineProps({ active: { type: Boolean, default: true }, mode: { type: String, default: 'live' }, only: { type: Array, default: null } })   // one panel per tab: Live logs, or the History (saved logs and events)
 
 const ui = useUiStore(), pods = usePodsStore()
-const open = computed(() => ui.historyOpen && props.active)
+const open = computed(() => (!!props.only || ui.historyOpen) && props.active)   // `only`: a group's own window (a stack's Logs), open whenever it is mounted
+const listed = computed(() => (props.only ? pods.pods.filter((p) => props.only.includes(p.id)) : pods.pods))
 const KEY = 'runpod-manager.activity-pods'
 const selected = ref(new Set(props.only || (() => { try { return JSON.parse(localStorage.getItem(KEY) || '[]') } catch { return [] } })()))
 const mode = computed(() => props.mode)
@@ -128,7 +130,7 @@ const podNotes = ref([]), total = ref(0)
 const truncated = ref(false), error = ref('')
 const scroller = ref(null)
 const watch = ref({ enabled: false, every_s: 60, totals: { succeeded: 0, failed: 0, running: 0 }, runs: [] })
-const allIds = computed(() => pods.pods.map((p) => p.id)), runningIds = computed(() => pods.pods.filter((p) => p.status === 'running').map((p) => p.id))
+const allIds = computed(() => listed.value.map((p) => p.id)), runningIds = computed(() => listed.value.filter((p) => p.status === 'running').map((p) => p.id))
 const notedPods = computed(() => podNotes.value.filter((p) => p.note && selected.value.has(p.id) && !/is not running|could not be read/.test(p.note)))
 const noRuns = computed(() => selected.value.size > 0 && !loading.value && !entries.value.some((e) => e.source === 'event' && e.what === 'run') && !watch.value.runs.some((r) => selected.value.has(r.pod_id)))
 const PALETTE = ['#4dabf7', '#ffa94d', '#69db7c', '#f783ac', '#b197fc', '#ffd43b', '#3bc9db', '#ff8787']
@@ -151,6 +153,7 @@ const summary = computed(() => {
   return [...g.values()].map((r) => ({ ...r, pods: r.ids.size })).sort((a, b) => (a.level === b.level ? b.n - a.n : a.level === 'error' ? -1 : 1)).slice(0, 12)
 })
 const summaryTotals = computed(() => entries.value.reduce((a, e) => { if (e.source !== 'event' && (e.level === 'error' || e.level === 'warning') && !TRACE.test(clean(e.text))) a[e.level]++; return a }, { error: 0, warning: 0 }))
+const linesOf = (id) => { const p = podNotes.value.find((x) => x.id === id); return p ? (p.live || 0) + (p.saved || 0) : null }
 const runsOf = (id) => { const rs = watch.value.runs.filter((r) => r.pod_id === id); return { ok: rs.filter((r) => r.status === 'success').length, bad: rs.filter((r) => r.status === 'error').length } }
 let stored = localStorage.getItem(KEY) !== null
 const reread = () => { if (props.only) return; try { const v = localStorage.getItem(KEY); if (v !== null) selected.value = new Set(JSON.parse(v)) } catch { /* keep what is picked */ } }   // the Live and History tabs share the pick

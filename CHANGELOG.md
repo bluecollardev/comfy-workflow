@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.2 (2026-12-07)
+
+- **fix(pods): a stack's Logs shows every pod's lines.** The window loaded nothing (it waited for the Activity window to be open); then one long log could fill the whole list (each pod now keeps its share of the newest 1,000 lines), and a stopped pod that still returned its shutdown lines hid its saved logs. The stack's window lists only its pods, with each one's id and line count.
+
 ## v1.11.1 (2026-12-07)
 
 - **feat(slack): messages for the Queue's jobs** (Connect > Slack > Job Messages): ComfyUI workflow runs (with what they wrote, e.g. DPX frame counts), renders (shot, version, ProRes MOV / MP4), round imports, outputs and previews, syncs and downloads, pods started and stopped; on start, finish, failure or cancel; "Select Everything". All off until chosen. Jobs ending within 20 seconds share one message; automatic syncs and unfinished chunks are left out.

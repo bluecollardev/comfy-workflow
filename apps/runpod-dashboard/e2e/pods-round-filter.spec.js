@@ -83,6 +83,8 @@ test('a stack has Outputs, Logs and Delete for the pods in it', async ({ page, a
   await expect(page.getByTestId('pod-outputs-modal')).toHaveCount(0)
   await stack.getByTestId('pod-stack-logs').click()
   await expect(page.getByTestId('pod-stack-logs-modal').getByTestId('activity-pod-check').and(page.locator(':checked'))).toHaveCount(2)
+  await expect(page.getByTestId('pod-stack-logs-modal').getByTestId('activity-pod')).toHaveCount(2)   // the group's pods only
+  await expect.poll(() => api.state.mergedAsked?.[0]?.pod_ids?.length).toBe(2)   // read without the Activity window being open
   await page.getByTestId('pod-stack-logs-modal').getByRole('button', { name: 'Close' }).first().click()
   await stack.getByTestId('pod-stack-delete').click()
   await expect(page.getByRole('dialog')).toContainText('queue-canalv2-v020-2')

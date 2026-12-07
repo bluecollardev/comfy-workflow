@@ -108,6 +108,15 @@ export function parseSaved(text: string, pod: { id: string; name: string }): Mer
  * errors) | errors; text: only lines containing it; lines: the newest N (default 1000, at most 5000). At most 100 pods, read 8 at a time. Read-only; a pod that cannot be read is a note on that pod.
  */
 export const MAX_PODS = 100
+/** The newest `cap` lines, but no pod is left out: each first keeps its own newest share, and what is left goes to the newest of the rest. Order is kept. */
+export function shareOut<T extends { pod_id: string }>(entries: T[], cap: number): T[] {
+  if (entries.length <= cap) return entries
+  const share = Math.max(1, Math.floor(cap / new Set(entries.map((e) => e.pod_id)).size)), had = new Map<string, number>(), keep = new Array<boolean>(entries.length).fill(false)
+  let n = 0
+  for (let i = entries.length - 1; i >= 0 && n < cap; i--) { const c = had.get(entries[i].pod_id) ?? 0; if (c < share) { keep[i] = true; had.set(entries[i].pod_id, c + 1); n++ } }
+  for (let i = entries.length - 1; i >= 0 && n < cap; i--) if (!keep[i]) { keep[i] = true; n++ }
+  return entries.filter((_, i) => keep[i])
+}
 const READ_AT_ONCE = 8   // pods read at the same time: 54 at once would be 108 RunPod/SSH reads in one burst
 async function inBatches<T, R>(items: T[], size: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length); let next = 0
@@ -139,9 +148,10 @@ export async function merged(o: { pod_ids?: string[]; level?: string; text?: str
         for (const e of entries) seen.add(`${e.ts}|${e.text}`)   // (a saved line is compared without its [stdout] / [stderr] tag)
       } catch (e) { if (!history_) pod.note = String((e as Error).message).slice(0, 160) }
     }
-    if (history_ || !pod.live) {
+    // a pod that is stopped can still hand back its container's last lines (often only the shutdown): without ComfyUI's own lines the saved logs are read too
+    if (history_ || !pod.live || !entries.some((e) => e.source === 'comfy')) {
       const { logs } = await list({ pod_id: id })
-      const files = (history_ ? logs.filter((l) => Number.isNaN(since) || Date.parse(l.modified) >= since).slice(0, 60) : logs.slice(0, 1))   // list is newest first
+      const files = (history_ ? logs.filter((l) => Number.isNaN(since) || Date.parse(l.modified) >= since).slice(0, 60) : logs.slice(0, 5))   // list is newest first; the newest few, as a save made after the stop can hold next to nothing
       for (const f of files.reverse()) {
         try {
           for (const e of parseSaved((await read(f.name)).text, { id, name })) { const k = `${e.ts}|${e.text.replace(/^\[(stdout|stderr|system|container)\] /, '')}`; if (seen.has(k)) continue; seen.add(k); entries.push(e); pod.saved++ }
@@ -171,5 +181,5 @@ export async function merged(o: { pod_ids?: string[]; level?: string; text?: str
   if (level !== 'all') entries = entries.filter((e) => (level === 'errors' ? e.level === 'error' : e.level !== 'info'))
   if (needle) entries = entries.filter((e) => e.text.toLowerCase().includes(needle) || e.pod_name.toLowerCase().includes(needle))
   const total = entries.length
-  return { entries: entries.slice(-cap), pods: perPod.slice(0, ids.length).map((p) => p.pod), truncated: total > cap, total }
+  return { entries: shareOut(entries, cap), pods: perPod.slice(0, ids.length).map((p) => p.pod), truncated: total > cap, total }
 }
