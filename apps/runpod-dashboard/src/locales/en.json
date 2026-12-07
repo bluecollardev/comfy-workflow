@@ -1942,6 +1942,7 @@
         "openPanama": "Open Panama Settings",
         "testOk": "The bucket answered: {detail}"
       },
+      "jobs": {"title": "Job Messages", "everything": "Select Everything", "pods": "Pods Started and Stopped", "started": "Start", "help": "A message as jobs start and end. Publishing keeps its own message. Jobs that end within 20 seconds of each other share one message.", "which": "Which jobs", "run": "ComfyUI Workflow Runs", "render": "Renders", "queue": "Round Imports, Outputs and Previews", "transfer": "Syncs and Downloads", "when": "When jobs", "done": "Finish", "failed": "Fail", "cancelled": "Are Cancelled"},
       "slack": {
         "title": "Slack",
         "workspace": "Workspace",

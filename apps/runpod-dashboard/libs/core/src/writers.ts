@@ -10,6 +10,13 @@ export interface WrittenFile { node: string; filename: string; subfolder: string
 /** A long sequence is listed up to this many frames (the gallery and a zip are for looking, not for a feature film). */
 export const WRITER_FILE_CAP = 500
 
+/** What a run wrote, in a few words: "482 DPX, 1 MP4". A sequence listed up to the cap says "500+". Sidecar JSON files are not counted. */
+export function madeOf(files: { filename: string }[] | undefined): string {
+  const n = new Map<string, number>()
+  for (const f of files ?? []) { const ext = /\.([A-Za-z0-9]+)$/.exec(f.filename)?.[1].toUpperCase(); if (ext && ext !== 'JSON') n.set(ext, (n.get(ext) ?? 0) + 1) }
+  return [...n].map(([ext, c]) => `${c}${c >= WRITER_FILE_CAP ? '+' : ''} ${ext}`).join(', ')
+}
+
 export function writtenFiles(outputs: Record<string, unknown> | undefined, api: unknown): WrittenFile[] {
   const out: WrittenFile[] = []
   const graph = (api && typeof api === 'object' ? api : {}) as Record<string, { inputs?: Record<string, unknown> } | undefined>

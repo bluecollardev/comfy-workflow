@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.1 (2026-12-07)
+
+- **feat(slack): messages for the Queue's jobs** (Connect > Slack > Job Messages): ComfyUI workflow runs (with what they wrote, e.g. DPX frame counts), renders (shot, version, ProRes MOV / MP4), round imports, outputs and previews, syncs and downloads, pods started and stopped; on start, finish, failure or cancel; "Select Everything". All off until chosen. Jobs ending within 20 seconds share one message; automatic syncs and unfinished chunks are left out.
+
 ## v1.11.0 (2026-12-07)
 
 - **feat(pods): numbered pod runs stack into one card** that looks and behaves like a pod card (GPU, status, round, uptime, volume, ComfyUI, RunPod's message), with Outputs, merged Logs and Delete (stopped ones, asked first); its icon drags every pod in it to another round. View options moved to a second, collapsible header row; "Show Podless Rounds"; the round filter.

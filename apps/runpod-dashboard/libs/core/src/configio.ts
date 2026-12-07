@@ -75,7 +75,7 @@ const rulesNow = (): Rules => settings.agentRules()
 // ----- the publishing settings (docs/ADR-050): the NON-secret part of publish.json. The S3 keys and the Slack webhook live in the settings file and NEVER travel in a configuration file; only their names are listed (`needs`). -----
 const PUBLISH_FIELDS: Record<string, Record<string, 'text' | 'bool' | 'int'>> = {
   s3: { bucket: 'text', prefix: 'text', region: 'text', endpoint: 'text', layout: 'text', credentials: 'text', presign_hours: 'int' },
-  slack: { channel: 'text', username: 'text', workspace_name: 'text', workspace_url: 'text', preview_frame: 'bool', volume_source: 'bool', per_shot: 'bool', file_links: 'bool', file_link_count: 'int', folder_link: 'bool' },
+  slack: { channel: 'text', username: 'text', workspace_name: 'text', workspace_url: 'text', preview_frame: 'bool', volume_source: 'bool', per_shot: 'bool', file_links: 'bool', file_link_count: 'int', folder_link: 'bool', jobs_render: 'bool', jobs_run: 'bool', jobs_queue: 'bool', jobs_transfer: 'bool', jobs_pods: 'bool', jobs_started: 'bool', jobs_done: 'bool', jobs_failed: 'bool', jobs_cancelled: 'bool' },
 }
 export type PublishSection = { s3?: Record<string, unknown>; slack?: Record<string, unknown>; defaults?: { targets?: string[]; message?: string } }
 const publishFile = () => process.env.PUBLISH_FILE || join(configDir(), 'publish.json')

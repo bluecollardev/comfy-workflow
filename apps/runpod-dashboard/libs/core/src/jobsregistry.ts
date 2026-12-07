@@ -5,6 +5,7 @@
  * owner is dead (no such pid) or silent (no heartbeat for 15 s) is shown once as interrupted and cleaned. A Cancel on a job another process owns is a
  * request written to the same file, which the owner polls. Everything is async; the file is written atomically.
  */
+import * as history from './history.js'
 import { hostname } from 'node:os'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -87,7 +88,9 @@ export function track(o: { id: string; kind: RunningJob['kind']; trigger: string
   void beat()
   const timer = setInterval(() => { void beat() }, deps.heartbeatMs); timer.unref?.()
   const stop = () => { if (stopped) return; stopped = true; clearInterval(timer); tracked.delete(o.id); void mutate((jobs) => { delete jobs[o.id] }).catch(() => undefined) }
-  tracked.set(o.id, { stop }); return stop
+  tracked.set(o.id, { stop })
+  history.announce({ kind: o.kind, what: o.label, trigger: o.trigger })
+  return stop
 }
 
 let cache: External[] = [], refreshing: Promise<void> | null = null, refreshedAt = 0

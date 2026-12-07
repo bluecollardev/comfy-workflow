@@ -2,7 +2,7 @@
  * Run workflows (ADR-037): list the graphs in a pod's Workflows panel, and (next) run chosen ones on that pod, logging every error to the history.
  * The panel holds UI graphs; ComfyUI queues only API graphs, so running converts each one first (see ADR-037).
  */
-import { writtenFiles } from './writers.js'
+import { writtenFiles, madeOf } from './writers.js'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { configDir } from './paths.js'
@@ -596,6 +596,7 @@ export async function run(podId: string, paths: string[], o: RunOpts = {}): Prom
       await waitComfy()
       r.state = 'running'; r.started_at = new Date().toISOString()
       note(i, label, r.path)
+      history.announce({ kind: 'run', what: r.path, pod_name: podName })
       const t0 = Date.now()
       try {
         if (mounts.dryRun(mounts.load())) { await sleep(o.pollMs ?? 300, i.abort.signal); r.state = 'done'; r.seconds = 0.3; r.outputs = 1; r.files = [{ filename: 'simulated_00001_.png', subfolder: '', type: 'output', kind: 'image', node: '9' }] }
@@ -623,7 +624,7 @@ export async function run(podId: string, paths: string[], o: RunOpts = {}): Prom
         } else note(i, 'Cancelled: the running graph was interrupted', r.path, 'warn')
         r.seconds ??= Math.round((Date.now() - t0) / 100) / 10
       }
-      try { history.record({ kind: 'job', job: 'run', state: r.state === 'done' ? 'done' : r.state === 'skipped' ? 'cancelled' : 'failed', started_at: new Date(t0).toISOString(), what: r.path, pod_id: podId, pod_name: podName, ...(r.error ? { error: r.error } : {}), detail: `${r.prompt_id ? `prompt ${r.prompt_id}; ` : ''}${r.seconds ?? 0}s${r.node ? `; node ${r.node}` : ''}` }) } catch { /* the History could not be written: the run goes on */ }
+      try { history.record({ kind: 'job', job: 'run', state: r.state === 'done' ? 'done' : r.state === 'skipped' ? 'cancelled' : 'failed', started_at: new Date(t0).toISOString(), what: r.path, pod_id: podId, pod_name: podName, ...(r.error ? { error: r.error } : {}), ...(r.state === 'done' && madeOf(r.files) ? { made: madeOf(r.files) } : {}), detail: `${r.prompt_id ? `prompt ${r.prompt_id}; ` : ''}${r.seconds ?? 0}s${r.node ? `; node ${r.node}` : ''}` }) } catch { /* the History could not be written: the run goes on */ }
 
       if (r.state === 'done') streak = { sig: '', graphs: [] }
       else if (r.state === 'failed') {
