@@ -6,6 +6,7 @@ completed items move here. Commit hashes are on `develop`.
 ## v1.11.2 (2026-12-07)
 
 - **fix(pods): a stack's Logs shows every pod's lines.** The window loaded nothing (it waited for the Activity window to be open); then one long log could fill the whole list (each pod now keeps its share of the newest 1,000 lines), and a stopped pod that still returned its shutdown lines hid its saved logs. The stack's window lists only its pods, with each one's id and line count.
+- **feat(logs): the image pull's layer lines roll up** into one row per pod (layers complete, line count), opened with a click, in the Activity and pod log views. Display only: saved logs and exports keep every line, and a search or level filter shows them all.
 
 ## v1.11.1 (2026-12-07)
 

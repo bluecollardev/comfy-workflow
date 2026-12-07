@@ -2295,7 +2295,7 @@
     "watchRunsTitle": "Read every running pod's ComfyUI history and record each finished run (succeeded or failed, with the reason) in the History, whoever started it.",
     "succeeded": "{n} succeeded",
     "failedN": "{n} failed",
-    "podLines": "{n} log lines", "pickPods": "Pick one or more pods to see their runs and logs together.",
+    "podLines": "{n} log lines", "layers": "Docker image: {done} of {layers} layers complete · {n} lines", "pickPods": "Pick one or more pods to see their runs and logs together.",
     "empty": "No lines for these pods yet.",
     "noMatch": "Nothing matches.",
     "count": "{n} of {total} lines",
