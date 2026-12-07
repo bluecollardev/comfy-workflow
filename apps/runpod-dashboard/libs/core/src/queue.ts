@@ -206,7 +206,7 @@ let cache: QueueFile | null = null
 const state = (): QueueFile => (cache ??= (() => { const q = load(); for (const t of q.tasks) if (t.state === 'running') { t.state = 'interrupted'; t.error = 'The app stopped while this was running; Retry runs it again.' } return q })())
 const save = () => { const f = queueFile(); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, JSON.stringify(state(), null, 2)); for (const l of listeners) { try { l() } catch { /* never breaks a save */ } } }
 /** Forget the in-memory copy (tests use a fresh file per run). */
-export const forget = () => { cache = null }
+export const forget = () => { cache = null; noCardSeen.clear() }
 const listeners = new Set<() => void>()
 export function onChange(cb: () => void): () => void { listeners.add(cb); return () => { listeners.delete(cb) } }
 
@@ -476,9 +476,12 @@ export const CARD_RETRY_MS = 60_000
 export const DEFAULT_ACCOUNT_GPU_LIMIT = 16
 let accountGpuLimit = DEFAULT_ACCOUNT_GPU_LIMIT
 export const learnGpuLimit = (msg: string) => { const m = /allows (\d+) concurrent GPUs/i.exec(msg); if (m) accountGpuLimit = Number(m[1]); return accountGpuLimit }
-export const resetGpuLimit = () => { accountGpuLimit = DEFAULT_ACCOUNT_GPU_LIMIT; justStarted.clear() }
+export const resetGpuLimit = () => { accountGpuLimit = DEFAULT_ACCOUNT_GPU_LIMIT; justStarted.clear(); noCardSeen.clear() }
 /** Pods this process started a moment ago that RunPod's list may not show yet: their GPUs count against the budget until the list has them. */
 const justStarted = new Map<string, { at: number; gpus: number }>()
+/** RunPod said it has none of this card (per round and GPU count): the other runs asking the same are not each made to ask again, which made one pass of 49 runs take minutes. */
+const noCardSeen = new Map<string, { at: number; error: unknown }>()
+const NO_CARD_MEMORY_MS = 45_000
 const GPU_LIST_LAG_MS = 90_000
 /** Free GPUs on the account right now (null: not checked). */
 async function gpuRoom(): Promise<{ free: number; used: number; limit: number } | null> {
@@ -751,6 +754,10 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
     const busy = new Set(q().tasks.filter((x) => x.state === 'running' && x.pod_id).map((x) => x.pod_id))
     const pool = (await deps.volumePods()).filter((p) => !busy.has(p.id) && (p.gpu_count ?? 1) >= need)   // a run that asks several GPUs never takes a smaller pod
     let pick = (t.gpus?.length || t.gpu) ? undefined : pool.find((p) => p.state === 'running') ?? pool.find((p) => p.state === 'starting') ?? pool.find((p) => p.state === 'off')
+    if (!pick && (t.gpus?.length || t.gpu) && !t.reuse_pod) {   // an idle RUNNING pod this round made, with one of the chosen cards and enough GPUs, is billing already: use it before asking for another
+      const mine = pool.filter((p) => p.state === 'running' && p.gpu && p.name.startsWith(`queue-${imp.round}-`.slice(0, 60)))
+      for (const want of t.gpus?.length ? t.gpus : [t.gpu!]) { pick = mine.find((p) => cards.nameOf(p.gpu) === cards.nameOf(want)); if (pick) break }
+    }
     if (!pick && t.reuse_pod) {   // a retry: the pod this task had, when nobody else holds it and it is the card the task wants
       const old = pool.find((p) => p.id === t.reuse_pod), want = t.gpus?.[0] ?? t.gpu, same = !!old && (!want || !old.gpu || cards.gbOf(old.gpu) === cards.gbOf(want) && cards.nameOf(old.gpu).startsWith(cards.nameOf(want).split(' (')[0]))
       t.reuse_pod = undefined
@@ -767,13 +774,16 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
       // Cards in the person's order, always from the FIRST (so every pod gets the first choice while RunPod has one free; later pods start again from the first). Only a definite no-card goes on to the next card: any other error stops here, so at most ONE pod is made per attempt.
       const order = t.gpus?.length ? t.gpus : [t.gpu]   // [undefined]: the pool's default card
       let c: { id: string; name: string } | undefined, got: string | undefined, noCard: unknown
+      const asked = `${imp.round}|${order.join(',')}|${need}`, none = noCardSeen.get(asked)
+      if (none && deps.now().getTime() - none.at < NO_CARD_MEMORY_MS) throw none.error   // the whole list had nothing a moment ago: this run waits without asking again
       for (const g of order) {
         try { c = await deps.createPod(`queue-${imp.round}-${tasks.filter((x) => x.pod_id).length + 1}`.slice(0, 60), imp.round, g, t.gpu_count); got = g || poolGpu(); break } catch (e) {
+          if ((e as { code?: string })?.code === 'no_card' && order.length === 1) noCardSeen.set(asked, { at: deps.now().getTime(), error: e })
           if ((e as { code?: string })?.code !== 'no_card' || order.length === 1) throw e
           noCard = e; ev(t, `no ${g} free: trying the next card`)
         }
       }
-      if (!c) throw noCard
+      if (!c) { noCardSeen.set(asked, { at: deps.now().getTime(), error: noCard }); throw noCard }
       justStarted.set(c.id, { at: deps.now().getTime(), gpus: need }); podId = c.id; podName = c.name; t.card = got; imp.started_pods.push(c.id); t.own_pod = c.id; ev(t, `created pod ${c.name} (${t.gpu_count && t.gpu_count > 1 ? `${t.gpu_count}x ` : ''}${got}) in round ${imp.round}`)
       if (imp.auto_sync) { try { if (deps.autoSync(c.id, imp.approved_by, imp.auto_sync)) ev(t, 'Auto sync on for this pod (pull' + (imp.auto_sync.push ? ' and push' : '') + `), named yes: ${imp.approved_by}`) } catch { /* never fails a run */ } }
     }
@@ -867,7 +877,7 @@ const runTaskOf = (id: string): Task => {
 export async function gpuOptions(id: string): Promise<{ current: number; oom: boolean; card: string | null; options: { gpus: number; usd_per_hour: number | null }[] }> {
   const t = runTaskOf(id), key = taskCardKey(t)
   const unit = await deps.cardPrice(key ?? poolGpu()).catch(() => null)
-  return { current: t.gpu_count ?? 1, oom: !!t.oom, card: key ? cards.nameOf(key) : null, options: cards.GPU_COUNTS.map((n) => ({ gpus: n, usd_per_hour: unit == null ? null : Math.round(unit * n * 100) / 100 })) }
+  return { current: t.gpu_count ?? 1, oom: !!t.oom, card: !t.card && (t.gpus?.length ?? 0) > 1 ? t.gpus!.map(cards.nameOf).join(' or ') : key ? cards.nameOf(key) : null, options: cards.GPU_COUNTS.map((n) => ({ gpus: n, usd_per_hour: unit == null ? null : Math.round(unit * n * 100) / 100 })) }
 }
 /**
  * Run a task with another GPU count, a person's choice (ADR-087): retries a failed, held, interrupted or cancelled run with the graphs that did not finish, or changes a waiting one (Use 2x Instead).
@@ -883,12 +893,13 @@ export async function retryWithGpus(id: string, gpuCount: number): Promise<Task>
   const results = t.job_id ? deps.runJob(t.job_id)?.results : undefined
   const left = results?.filter((r) => r.state !== 'done').map((r) => r.path)
   const was = `${t.gpu_count ?? 1}x`
+  const keepList = (t.state === 'waiting' || !t.card) && !!(t.gpus?.length || t.gpu)   // no pod has run it: the person's cards stay, in their order
   Object.assign(t, {
-    state: 'waiting', gpu_count: gpuCount, price: unit == null ? t.price : Math.round(unit * gpuCount * 100) / 100, ...(key ? { gpu: key, gpus: [key] } : {}), ...(left?.length ? { graphs: left } : {}),
+    state: 'waiting', gpu_count: gpuCount, price: unit == null ? t.price : Math.round(unit * gpuCount * 100) / 100, ...(key && !keepList ? { gpu: key, gpus: [key] } : {}), ...(left?.length ? { graphs: left } : {}),
     skip_input_guard: t.state === 'held' && /input is not on the volume|could not write to the volume/.test(t.held_reason ?? '') ? true : t.skip_input_guard,
     card: undefined, error: undefined, detail: undefined, held_reason: undefined, job_id: undefined, phase: undefined, pod_id: null, pod_name: null, finished_at: undefined, stage: undefined, retry_at: undefined, attempts: undefined, reuse_pod: undefined, oom: undefined, failure: undefined,
   })
-  const text = `asked for ${gpuCount}x${key ? ` ${cards.nameOf(key)}` : ''} (was ${was})${left?.length ? `; ${left.length} graph${left.length === 1 ? '' : 's'} that did not finish` : ''}`
+  const text = `asked for ${gpuCount}x${keepList ? ` ${(t.gpus?.length ? t.gpus : [t.gpu!]).map(cards.nameOf).join(' or ')}` : key ? ` ${cards.nameOf(key)}` : ''} (was ${was})${left?.length ? `; ${left.length} graph${left.length === 1 ? '' : 's'} that did not finish` : ''}`
   ev(t, text)
   imp.state = 'active'
   try { history.record({ kind: 'change', area: 'queue', action: 'run asked with more or fewer GPUs', what: `${imp.round}${t.shot ? ` ${t.shot}` : ''}`, detail: text } as never) } catch { /* the History never blocks the queue */ }

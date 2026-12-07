@@ -238,7 +238,9 @@
     "round": "Round",
     "poolDefault": "the default card",
     "waiting": "Waiting for a free {gpu} · trying every {n} min · next try {at} · tried {tries}×",
-    "cancelTitle": "Stop waiting for this shot's card. Nothing is made."
+    "cancelTitle": "Stop waiting for this shot's card. Nothing is made.",
+    "groupCount": "{n} waiting · {shots} shots",
+    "tried": "tried {tries}×, next {at}"
   },
   "podWatch": {
     "title": "Waiting for a free card",
@@ -1678,6 +1680,8 @@
   "queue": {
     "retryGpus": "Retry With {n}x GPUs",
     "useGpus": "Use {n}x Instead",
+    "useOneAll": "Use 1x For All Waiting ({n})",
+    "confirmUseOneAll": "Ask for 1 GPU instead for {n} waiting runs? Each keeps its card list. Runs that moved to more GPUs after running out of memory are left as they are.",
     "poolCard": "the pool card",
     "notMemory": "This did not fail on memory, so more GPUs are unlikely to fix it.",
     "confirmRetryGpus": "Run {what} again on {n}x {card}, about ${usd}/h? Only what did not finish runs again. The pod it failed on is stopped, not deleted.",
@@ -1858,7 +1862,8 @@
     "startFailed": "The import could not be queued: {why}",
     "started": "started {at}",
     "podNotCreated": "no pod was created",
-    "cardWanted": "{card} (chosen, not used)",
+    "cardWanted": "{card} (no pod yet)",
+    "cardWantedMore": "{card} first, or {n} more (no pod yet)",
     "took": "took {min} min",
     "title": "Queue",
     "volumeJobs": "Volume Jobs",

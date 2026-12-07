@@ -8,11 +8,19 @@ import { runflowsAPI } from '../api/runflows'
  * A core without `runflows.jobs` (old) stops it quietly.
  */
 export const POLL_MS = 2000, IDLE_MS = 6000
+const KEY = 'queue.dismissedRuns', KEEP = 2000
+const saved = () => { try { const v = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(v) ? v : [] } catch { return [] } }
 export const useRunJobsStore = defineStore('runjobs', () => {
+  const dismissed = ref(saved())   // finished runs taken off the Queue's list; kept across restarts (the run records themselves are not changed)
   const jobs = ref([]), old = ref(false), error = ref(''), fast = ref(false)
   let timer = null, busy = false, loop = false
   const active = computed(() => jobs.value.filter((j) => j.state === 'running'))
   const activeCount = computed(() => active.value.length)
+  const listed = computed(() => { const gone = new Set(dismissed.value); return jobs.value.filter((j) => j.state === 'running' || !gone.has(j.job_id)) })
+  function dismiss(ids) {
+    dismissed.value = [...new Set([...dismissed.value, ...ids])].slice(-KEEP)
+    try { localStorage.setItem(KEY, JSON.stringify(dismissed.value)) } catch { /* private storage: dismissed for this window only */ }
+  }
   const errText = (e) => e?.response?.data?.detail || e?.message || String(e)
 
   async function refresh() {
@@ -35,5 +43,5 @@ export const useRunJobsStore = defineStore('runjobs', () => {
   const setFast = (v) => { fast.value = !!v; if (v && loop && timer) { clearTimeout(timer); timer = null; refresh().finally(schedule) } }
   /** Cancel a run (the same cancel the Run Workflows window uses; another process's run is asked through the registry). */
   async function cancel(j) { await runflowsAPI.cancel(j.job_id); await refresh(); schedule() }
-  return { jobs, old, error, active, activeCount, refresh, watch, setFast, cancel }
+  return { jobs, listed, dismiss, old, error, active, activeCount, refresh, watch, setFast, cancel }
 })

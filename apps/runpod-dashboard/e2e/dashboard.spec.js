@@ -225,3 +225,17 @@ test('any icon-only button gets the app tooltip, and its slow native title goes'
   await expect(page.locator('.app-tip')).toHaveText(t('pod.copyId'))
   await expect(copy).not.toHaveAttribute('title', /.+/)
 })
+
+// Lucas, 2026-12-07: "why are these not visible in bincs copy" / "can you group the waiting cards by round / shot": 49 waiting cards pushed the running pods off the screen.
+test('many waiting shots are one block per round, below the pods, with a line per shot when opened', async ({ page, api }) => {
+  const retry_at = new Date(Date.now() + 60000).toISOString()
+  api.state.queue = { imports: [], tasks: Array.from({ length: 6 }, (_, i) => ({ id: `w${i}`, kind: 'run', state: 'waiting', round: 'nf-v030', shot: `nf-${40 + i}`, gpus: ['b200', 'a100'], gpu: 'b200', gpu_count: 2, retry_at, attempts: 1, events: [] })) }
+  await page.goto('/')
+  const group = page.getByTestId('pod-wait-group')
+  await expect(group.getByTestId('pod-wait-group-count')).toContainText('6 waiting · 6 shots')
+  await expect(group.getByTestId('pod-wait-group-cards')).toHaveText('2x b200 or a100')
+  await expect(page.getByTestId('pod-wait-card')).toHaveCount(0)
+  await group.getByTestId('pod-wait-group-toggle').click()
+  await expect(group.getByTestId('pod-wait-shot')).toHaveCount(6)
+  await page.screenshot({ path: process.env.SHOT_WAIT || 'test-results/wait-group.png' })
+})

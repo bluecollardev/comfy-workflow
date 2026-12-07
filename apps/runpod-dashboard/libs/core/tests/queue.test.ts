@@ -662,6 +662,34 @@ describe('out of memory: the next card up, on its own', () => {
     expect((w as any).counts).toEqual([1, 4]); expect(run()).toMatchObject({ state: 'done', gpu_count: 4, price: 2 })
     await expect(queue.retryWithGpus(run().id, 2)).rejects.toThrow(/is done/)
   })
+  it('Use 1x Instead on a waiting run keeps every chosen card, in order (it used to keep only the first)', async () => {
+    const w = oomWorld(['ok'], { createPod: async () => { throw new CoreError(503, 'No card available', 'no_card') } })
+    await start({ gpu_count: 2, cards: { 'cgi-042': ['rtxpro6000', 'a40'] } } as never, w)
+    expect(run()).toMatchObject({ state: 'waiting', gpu_count: 2 })
+    expect((await queue.gpuOptions(run().id)).card).toMatch(/ or /)
+    await queue.retryWithGpus(run().id, 1)
+    expect(run()).toMatchObject({ gpu_count: 1, gpus: ['rtxpro6000', 'a40'] })
+  })
+  it('an idle running pod of this round with a chosen card is used, and no new pod is asked for', async () => {
+    const mine = [{ id: 'idle1', name: `queue-${ROUND}-13`, state: 'running' as const, price: 1, gpu: 'A40' }]
+    const w = oomWorld(['ok'], { volumePods: async () => mine })
+    await start({ cards: { 'cgi-042': ['rtxpro6000', 'a40'] } } as never, w)
+    expect((w as any).counts ?? []).toEqual([])
+    expect(run().pod_id).toBe('idle1')
+  })
+  it('a pod of another round, or with another card, is not taken', async () => {
+    const others = [{ id: 'other', name: 'queue-some-other-round-1', state: 'running' as const, price: 1, gpu: 'A40' }, { id: 'wrong', name: `queue-${ROUND}-4`, state: 'running' as const, price: 1, gpu: 'RTX 5090' }]
+    const w = oomWorld(['ok'], { volumePods: async () => others })
+    await start({ cards: { 'cgi-042': ['a40'] } } as never, w)
+    expect((w as any).counts).toEqual([1])
+  })
+  it('when the whole card list has none free, the next run that asks the same does not ask RunPod again at once', async () => {
+    let asks = 0
+    const w = oomWorld(['ok', 'ok'], { createPod: async () => { asks++; throw new CoreError(503, 'No card available', 'no_card') } })
+    await queue.importRound(ROUND, { approved_by: 'Lucas', shots: ['cgi-042', 'cgi-043'], cards: { 'cgi-042': ['rtxpro6000', 'a40'], 'cgi-043': ['rtxpro6000', 'a40'] } }); await go(); w.pull.state = 'done'; await go()
+    expect(tasks().filter((x) => x.kind === 'run' && x.state === 'waiting' && x.retry_at).length).toBeGreaterThan(1)
+    expect(asks).toBe(2)
+  })
   it('a run that asks several GPUs never takes a smaller pool pod', async () => {
     const w = oomWorld(['ok'], PRO)
     w.pods.push({ id: 'small', name: 'small', state: 'running', price: 4 }); w.ready.add('small')

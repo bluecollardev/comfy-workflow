@@ -9,6 +9,7 @@
       <span class="ms-auto d-inline-flex align-items-center gap-2">
         <BButton v-if="j.pod_id && !j.external" size="sm" variant="outline-light" data-testid="queue-runjob-open" @click="openRun(j)">{{ $t('queue.col.open') }}</BButton>
         <BButton v-if="j.state === 'running'" size="sm" variant="outline-warning" data-testid="queue-runjob-cancel" @click="cancel(j)"><i class="fa-solid fa-stop me-1"></i>{{ $t('queue.cancel') }}</BButton>
+        <BButton v-else size="sm" variant="outline-light" data-testid="queue-runjob-dismiss" @click="runjobs.dismiss([j.job_id])">{{ $t('queue.gen.dismiss') }}</BButton>
       </span>
     </div>
     <div class="text-body-secondary" :title="j.started_at">{{ $t('queue.gen.jobStarted', { when: when(j.started_at) }) }}</div>

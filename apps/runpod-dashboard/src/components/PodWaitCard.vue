@@ -21,10 +21,10 @@
 <script setup>
 import { computed } from 'vue'
 import { useQueueWaitStore } from '../stores/queuewait'
-import { t } from '../i18n'
+import { cardsOf } from '../utils/podwait'
 
 const props = defineProps({ task: { type: Object, required: true } })
 const waits = useQueueWaitStore()
-const cardText = computed(() => { const l = props.task.gpus?.length ? props.task.gpus : props.task.gpu ? [props.task.gpu] : []; return l.length ? l.join(' or ') : t('podWait.poolDefault') })
+const cardText = computed(() => cardsOf(props.task))
 const at = computed(() => (props.task.retry_at ? new Date(props.task.retry_at).toTimeString().slice(0, 5) : ''))
 </script>
