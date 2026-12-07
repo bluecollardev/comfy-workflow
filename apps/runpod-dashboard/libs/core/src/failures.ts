@@ -36,9 +36,13 @@ export function missingModels(text: string): MissingModel[] {
 }
 const TRANSIENT = /\b(5\d\d)\b|restarted while|stopped answering|ECONN|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up|network|timed? ?out|not running|stopped|pod .* gone|503|502|504|unreachable/i
 /** Which part of the run failed, whether trying again can help, and what to do: derived from the message and where it happened. */
+/** The network volume did not take a write (full, over quota, or failing): the file is there, empty or cut short. Not memory, and another card changes nothing. */
+export const STORAGE_FAILURE = /Failed to write pixel data|Failed OpenEXR write|cannot re-open \/workspace\/[^]*Could not read header|Disk quota exceeded|No space left on device|ENOSPC|EDQUOT/i
+export const STORAGE_RECOVERY = 'The volume did not take the write (full, or its storage is failing). Not a memory problem: more GPUs or a bigger card will not help. Check how full the volume is before running again, and look for empty files in the output folder.'
 export function classify(stage: Stage, message: string): { retryable: boolean; recovery: string } {
   const miss = missingModels(message)
   if (miss.length) return { retryable: false, recovery: `Missing model${miss.length === 1 ? '' : 's'}: ${miss.map((m) => m.name).join(', ')}. Fetch ${miss.length === 1 ? 'it' : 'them'} to ${miss[0].where_on_volume.replace(/[^/]+$/, '')} on the volume (models_fetch, or the wanted-models list) and run again. Not retried.` }
+  if (!/RAM guard|out of memory|\bOOM\b/i.test(message) && STORAGE_FAILURE.test(message)) return { retryable: false, recovery: STORAGE_RECOVERY }
   if (/RAM guard|out of memory|\bOOM\b/i.test(message)) return { retryable: false, recovery: 'Memory ran out: use a bigger card or a smaller chunk (run_shot_chunked `chunk`), and resume from the frame named in the message. Not retried: the same graph would fail the same way.' }
   if (stage === 'validate') return { retryable: false, recovery: 'ComfyUI rejected the graph: fix the node and input named above (the graph, not the pod, is wrong) and queue it again. Not retried.' }
   if (stage === 'load') return TRANSIENT.test(message) ? { retryable: true, recovery: 'The pod could not be reached to read the graph: check that it is running, then run again (retried with backoff).' } : { retryable: false, recovery: 'The graph could not be read or converted: open it in ComfyUI on the pod and re-save it, or check the file. Not retried.' }

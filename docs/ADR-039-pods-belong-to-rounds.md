@@ -40,3 +40,9 @@ Pods can be read by round. Nothing about how pods are created, billed or stopped
 
 - With a round chosen, a pod card has a **Shot** field right under Round: an autocomplete that takes **free text**, **All Shots**, or one of the round's shots (its top-level folders in the bucket, read when the field is first focused and kept). Saved when it changes; a map on our side (`pod-shots.json`), no spend, RunPod untouched.
 - The shot belongs to the round: a pod with no round cannot have one, and moving a pod to another round (or out) clears it. A deleted pod's shot goes with it; a recreated pod keeps it. MCP: `set_pod_shot`; `list_pods` / `get_pod` show `shot`.
+
+## Amendment (2026-12-07): deleting a round
+
+- A deleted round came back: a queue pod's round is also read from its name (`queue-<round>-<n>`), and the delete cleared only the map. Pods taken out of a round (by the delete, the card's choice or a drag) are now remembered in `pod-unrounded.json` and stay out until put in a round again. `delete_round` reads RunPod's pod list to find pods that are in the round by name only.
+- In the window, deleting a round with stopped pods offers **Delete Round And {n} Pods** (named, with the saved-log note) or **Remove Round Only**. Running pods are never deleted. If a pod cannot be deleted the round stays with what is left, and the pods are named. Nothing on the volume is touched.
+- A delete RunPod refuses keeps the pod's name, round and configuration here and is recorded in History.

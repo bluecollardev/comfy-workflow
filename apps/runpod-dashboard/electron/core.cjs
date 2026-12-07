@@ -327,6 +327,8 @@ const TABLE = {
     cancelTask: (c, id) => c.queue.cancelTask(id),
     cancelImport: (c, id) => c.queue.cancelImport(id),
     retryTask: (c, id) => c.queue.retryTask(id),
+    gpuOptions: (c, id) => c.queue.gpuOptions(id),
+    retryGpus: (c, id, gpus) => c.queue.retryWithGpus(id, gpus),
     purge: (c, opts) => c.queue.purge(opts || {}),
     setLimits: (c, id, limits) => c.queue.setImportLimits(id, limits || {}),
   },

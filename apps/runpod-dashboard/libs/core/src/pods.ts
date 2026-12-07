@@ -251,9 +251,9 @@ async function deployWithFallback(input: rp.CreatePodInput, client?: rp.RunPodCl
 /** The round a pod is in and the name this app shows for it (ADR-039), or nothing for an unassigned pod. */
 /** A pod in a round that has no shot of its own works on all of them. */
 export const ALL_SHOTS = 'All Shots'
-/** A pod the queue made is named `queue-<round>-<n>`. The round map is on the machine that made the pod (RunPod is not told), so a pod that was made on another machine (Binc's) has no entry here: its round is read from its name. Shown only; nothing is written, and a round chosen on this machine wins. */
+/** A pod the queue made is named `queue-<round>-<n>`. The round map is on the machine that made the pod (RunPod is not told), so a pod that was made on another machine (Binc's) has no entry here: its round is read from its name. Shown only; nothing is written, a round chosen on this machine wins, and a pod taken out of its round here (or whose round was deleted) stays out. */
 const queueRoundOf = (name?: string): string => { const m = /^queue-(.+)-\d+$/.exec(String(name ?? '').trim()); return m && !roundNameProblem(m[1]) ? m[1] : '' }
-const roundOf = (id: string, name?: string): { round?: string; round_label?: string; shot?: string } => { const r = podrounds.get(id) || queueRoundOf(name); const sh = r ? podrounds.getShot(id) : null; return r ? { round: r, round_label: podrounds.label(r), shot: sh || ALL_SHOTS } : {} }
+const roundOf = (id: string, name?: string): { round?: string; round_label?: string; shot?: string } => { const r = podrounds.get(id) || (podrounds.isOut(id) ? '' : queueRoundOf(name)); const sh = r ? podrounds.getShot(id) : null; return r ? { round: r, round_label: podrounds.label(r), shot: sh || ALL_SHOTS } : {} }
 export function toStatus(p: rp.RawPod): PodStatus {
   const uptime = p.runtime?.uptimeInSeconds ?? p.uptimeSeconds ?? null
   const running = uptime != null && uptime > 0
@@ -385,10 +385,12 @@ export async function renameRound(round: string, name: string): Promise<{ round:
   return { round: r, label: podrounds.label(r) }
 }
 /** Delete a round on our side: its pods leave it (they keep running, nothing on RunPod is touched) and its name goes back to the key. */
-export async function deleteRound(round: string): Promise<{ round: string; pods_released: number }> {
+export async function deleteRound(round: string, client?: rp.RunPodClient): Promise<{ round: string; pods_released: number }> {
   const r = String(round ?? '').trim()
   if (!r) throw bad('Which round?')
-  const ids = podrounds.byRound().find((x) => x.round === r)?.pod_ids ?? []
+  // The map holds only pods put in the round here; a queue pod's round can come from its name alone, so the pods RunPod lists are asked too.
+  const named = isDry() ? [] : (await rp.listPods(client)).map(toStatus).filter((p) => p.round === r).map((p) => p.id)
+  const ids = [...new Set([...(podrounds.byRound().find((x) => x.round === r)?.pod_ids ?? []), ...named])]
   for (const id of ids) podrounds.set(id, '')
   podrounds.setLabel(r, '')
   history.record({ kind: 'pod', action: 'moved', pod_id: '-', name: r, detail: `round deleted; ${ids.length} pod(s) left it` })
@@ -406,7 +408,19 @@ export async function resume(podId: string, client?: rp.RunPodClient, note?: str
   void recordPod('started', podId, client, note ? { detail: note } : {})
   return { message: `Pod ${podId} resumed`, pod_id: podId }
 }
-export async function remove(podId: string, client?: rp.RunPodClient) { if (!isDry() && process.env.POD_LOGS_OFF !== '1') { try { await Promise.race([import('./podlogs.js').then((m) => m.save(podId, { reason: 'just before the pod was deleted' })), new Promise((r) => setTimeout(r, 45_000))]) } catch { /* the logs are kept when they can be read: a pod is never kept from being deleted over them */ } } const nm = podnames.get(podId) || undefined; podconfigs.forget(podId); autosyncstore.forget(podId); podmodels.forget(podId); podnames.forget(podId); podrounds.forget(podId); if (isDry()) { idle.forget(podId); history.record({ kind: 'pod', action: 'deleted', pod_id: podId, name: nm || dry.list().find((x) => x.id === podId)?.name || podId }); return dry.remove(podId) } const raw = await rp.getPod(podId, client).catch(() => null); await rp.terminatePod(podId, client); history.record({ kind: 'pod', action: 'deleted', pod_id: podId, name: nm || raw?.name || podId, gpu: raw?.machine?.gpuDisplayName, datacenter: raw?.machine?.dataCenterId }); idle.forget(podId); return { message: `Pod ${podId} deleted`, pod_id: podId } }
+export async function remove(podId: string, client?: rp.RunPodClient) {
+  if (!isDry() && process.env.POD_LOGS_OFF !== '1') { try { await Promise.race([import('./podlogs.js').then((m) => m.save(podId, { reason: 'just before the pod was deleted' })), new Promise((r) => setTimeout(r, 45_000))]) } catch { /* the logs are kept when they can be read: a pod is never kept from being deleted over them */ } }
+  const nm = podnames.get(podId) || undefined
+  // What this app knows about the pod is dropped only once the pod is gone: a delete RunPod refuses leaves its name, round and configuration.
+  const forget = () => { podconfigs.forget(podId); autosyncstore.forget(podId); podmodels.forget(podId); podnames.forget(podId); podrounds.forget(podId); idle.forget(podId) }
+  if (isDry()) { const name = nm || dry.list().find((x) => x.id === podId)?.name || podId; const out = dry.remove(podId); forget(); history.record({ kind: 'pod', action: 'deleted', pod_id: podId, name }); return out }
+  const raw = await rp.getPod(podId, client).catch(() => null)
+  try { await rp.terminatePod(podId, client) }
+  catch (e) { history.record({ kind: 'change', area: 'pod', action: 'delete failed', what: nm || raw?.name || podId, detail: `pod ${podId}: ${(e as Error).message}` }); throw e }
+  forget()
+  history.record({ kind: 'pod', action: 'deleted', pod_id: podId, name: nm || raw?.name || podId, gpu: raw?.machine?.gpuDisplayName, datacenter: raw?.machine?.dataCenterId })
+  return { message: `Pod ${podId} deleted`, pod_id: podId }
+}
 
 /** Change a pod's idle stop: registered for the watch (0 = never, dropped from it); a simulated pod's record follows,
  *  so what `get` shows is what was set in no-spend mode too. */
@@ -519,7 +533,7 @@ export async function recreate(podId: string, client?: rp.RunPodClient): Promise
     if (!old) throw new CoreError(404, `Pod ${podId} not found`)
     const own = podconfigs.get(podId)
     const alias = podnames.get(podId)
-    const inRound = podrounds.get(podId), inShot = podrounds.getShot(podId)
+    const inRound = podrounds.get(podId), inShot = podrounds.getShot(podId), wasOut = podrounds.isOut(podId)
     dry.remove(podId); podconfigs.forget(podId); podnames.forget(podId); podrounds.forget(podId)
     history.record({ kind: 'pod', action: 'recreated', pod_id: podId, name: alias || old.name, detail: 'replaced' })
     const fresh = dry.create({ name: old.name, gpu: gpuKey(old.gpu.split(' x')[0]) || gpus.DEFAULT_GPU, gpu_count: 1, image: 'simulated', idle_stop_minutes: old.idle_stop_minutes })
@@ -527,12 +541,13 @@ export async function recreate(podId: string, client?: rp.RunPodClient): Promise
     autosyncstore.carry(podId, fresh.id); autosyncstore.forget(podId)
     if (alias) podnames.set(fresh.id, alias)
     if (inRound) { podrounds.set(fresh.id, inRound); if (inShot) podrounds.setShot(fresh.id, inShot) }
+    else if (wasOut) podrounds.set(fresh.id, '')
     return { ...fresh, name: alias || fresh.name, custom_config: !!own, ...(inRound ? { round: inRound } : {}) }
   }
   const d = await details(podId, client)
   const req = requestFromPod(podId, d)
   const alias = podnames.get(podId)   // our name for the pod goes to the new one
-  const inRound = podrounds.get(podId), inShot = podrounds.getShot(podId)   // and so does its round and shot
+  const inRound = podrounds.get(podId), inShot = podrounds.getShot(podId), wasOut = podrounds.isOut(podId)   // and so does its round and shot
   const fresh = await create(req, client)
   await rp.terminatePod(podId, client)
   history.record({ kind: 'pod', action: 'recreated', pod_id: podId, name: alias || d.name || podId, gpu: d.gpu, datacenter: d.datacenter, detail: `replaced by ${fresh.id}` })
@@ -540,6 +555,7 @@ export async function recreate(podId: string, client?: rp.RunPodClient): Promise
   autosyncstore.carry(podId, fresh.id); autosyncstore.forget(podId)   // Auto sync follows the pod (docs/ADR-046)
   if (alias) { podnames.set(fresh.id, alias); fresh.name = alias }
   if (inRound) { podrounds.set(fresh.id, inRound); if (inShot) podrounds.setShot(fresh.id, inShot); fresh.round = inRound }
+  else if (wasOut) { podrounds.set(fresh.id, ''); delete fresh.round }
   return fresh
 }
 

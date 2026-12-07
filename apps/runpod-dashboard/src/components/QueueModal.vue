@@ -78,8 +78,8 @@
               <td class="small">
                 <template v-if="t.pod_id">{{ t.pod_name }}<div class="text-body-secondary font-monospace">{{ t.pod_id }}</div></template>
                 <div v-else-if="t.pod_name" class="text-body-secondary">{{ $t('queue.podNotCreated') }}</div>
-                <div v-if="t.card" class="text-body-secondary" data-testid="queue-task-card">{{ t.card }}</div>
-                <div v-else-if="t.gpu" class="text-body-secondary" data-testid="queue-task-card">{{ $t('queue.cardWanted', { card: t.gpu }) }}</div>
+                <div v-if="t.card" class="text-body-secondary" data-testid="queue-task-card">{{ t.gpu_count > 1 ? `${t.gpu_count}x ` : '' }}{{ t.card }}</div>
+                <div v-else-if="t.gpu || t.gpu_count > 1" class="text-body-secondary" data-testid="queue-task-card">{{ $t('queue.cardWanted', { card: `${t.gpu_count > 1 ? `${t.gpu_count}x ` : ''}${t.gpu || ''}`.trim() }) }}</div>
               </td>
               <td class="small" :class="t.error ? 'text-danger' : 'text-body-secondary'">{{ t.error || t.held_reason || t.detail || '' }}<div v-if="t.started_at" class="text-body-secondary">{{ $t('queue.started', { at: clock(t.started_at) }) }}<template v-if="t.finished_at"> · {{ $t('queue.took', { min: mins(t) }) }}</template></div></td>
               <td class="text-end text-nowrap">
@@ -87,6 +87,12 @@
                   <BButton v-if="t.events?.length" size="sm" variant="outline-light" :aria-expanded="open_.has(t.id)" data-testid="queue-details" @click="toggleDetails(t.id)"><i class="fa-solid" :class="open_.has(t.id) ? 'fa-chevron-up' : 'fa-list'"></i></BButton>
                   <BButton v-if="['waiting', 'running', 'held'].includes(t.state)" size="sm" variant="outline-light" data-testid="queue-cancel" @click="cancelTask(t)">{{ $t('queue.cancel') }}</BButton>
                   <BButton v-if="['failed', 'held', 'interrupted', 'cancelled'].includes(t.state)" size="sm" variant="outline-light" data-testid="queue-retry" @click="act(() => queueAPI.retryTask(t.id))">{{ $t('queue.retry') }}</BButton>
+                  <template v-if="t.kind === 'run' && ['failed', 'held', 'interrupted', 'cancelled'].includes(t.state)">
+                    <BButton v-for="n in [2, 4].filter((x) => x > (t.gpu_count || 1))" :key="n" size="sm" :variant="t.oom ? 'outline-warning' : 'outline-light'" data-testid="queue-retry-gpus" :data-gpus="n" @click="withGpus(t, n)">{{ $t('queue.retryGpus', { n }) }}</BButton>
+                  </template>
+                  <template v-if="t.kind === 'run' && t.state === 'waiting' && t.gpu_count > 1">
+                    <BButton size="sm" variant="outline-light" data-testid="queue-use-fewer" @click="withGpus(t, t.gpu_count / 2)">{{ $t('queue.useGpus', { n: t.gpu_count / 2 }) }}</BButton>
+                  </template>
                 </div>
               </td>
             </tr>
@@ -237,6 +243,15 @@ async function vcancel(j) { if (await confirm.ask(t('queue.confirmCancel', { wha
 async function reattachPod(p) { try { await vjobs.reattach(p.name) } catch (e) { error.value = errorText(e) } }
 /** An interrupted job's pod (the app was restarted): deleted only on a click, after a confirm. */
 async function dropPod(p) { if (await confirm.ask(t('queue.confirmDeletePod', { name: p.name }), { okLabel: t('queue.deletePod') })) { try { await vjobs.dropInterrupted(p.name) } catch (e) { error.value = errorText(e) } } }
+/** Run a task with another GPU count (ADR-087): the price an hour is said first, and a failure that was not memory is named, as more GPUs would not fix it. */
+async function withGpus(task, n) {
+  let o
+  try { o = await queueAPI.gpuOptions(task.id) } catch (e) { error.value = errorText(e); return }
+  const usd = o.options.find((x) => x.gpus === n)?.usd_per_hour ?? '?'
+  const warn = task.state === 'failed' && !o.oom ? `${t('queue.notMemory')} ` : ''
+  const ask = t(task.state === 'waiting' ? 'queue.confirmUseGpus' : 'queue.confirmRetryGpus', { n, card: o.card || t('queue.poolCard'), usd, what: task.shot || task.round })
+  if (await confirm.ask(`${warn}${ask}`, { okLabel: t(task.state === 'waiting' ? 'queue.useGpus' : 'queue.retryGpus', { n }) })) await act(() => queueAPI.retryGpus(task.id, n))
+}
 async function act(fn) { try { await fn() } catch (e) { error.value = errorText(e) } await refresh() }
 watch(() => ui.queueVersion, refresh)   // an import was just queued: show it now, not at the next tick
 // the stores behind every tab poll fast while the Queue is open, whichever tab is showing (the tab panes are only mounted when active)

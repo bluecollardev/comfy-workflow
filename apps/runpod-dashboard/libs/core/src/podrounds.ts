@@ -4,7 +4,7 @@
  * ~/.config/runpod-pod-manager/pod-rounds.json, so it survives restarts and is gone when the pod is deleted.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { podRoundsFile, podShotsFile, roundNamesFile } from './paths.js'
 
 type Registry = Record<string, string>
@@ -30,9 +30,19 @@ function saveShots(reg: Registry) { const f = podShotsFile(); mkdirSync(dirname(
 export const getShot = (podId: string): string | null => loadShots()[podId] ?? null
 export function setShot(podId: string, shot: string): void { const reg = loadShots(); if (shot) reg[podId] = shot; else delete reg[podId]; saveShots(reg) }
 export const get = (podId: string): string | null => load()[podId] ?? null
+/** The pods taken out of their round on purpose (pod-unrounded.json beside the map). Without it a queue pod, whose round is also read from its name, was back in the round on the next list. */
+const outFile = () => join(dirname(podRoundsFile()), 'pod-unrounded.json')
+function loadOut(): string[] { try { const j = JSON.parse(readFileSync(outFile(), 'utf8')); return Array.isArray(j) ? j : [] } catch { return [] } }
+export const isOut = (podId: string): boolean => loadOut().includes(podId)
+function markOut(podId: string, on: boolean): void {
+  const ids = loadOut()
+  if (ids.includes(podId) === on) return
+  mkdirSync(dirname(outFile()), { recursive: true })
+  writeFileSync(outFile(), JSON.stringify(on ? [...ids, podId] : ids.filter((x) => x !== podId), null, 2) + '\n')
+}
 /** Put a pod in a round; an empty name takes it out (unassigned). */
-export function set(podId: string, round: string): void { const reg = load(); if ((reg[podId] ?? '') !== round) setShot(podId, ''); if (round) reg[podId] = round; else delete reg[podId]; save(reg) }   // a pod in another round has no shot yet
-export function forget(podId: string): void { const reg = load(); if (podId in reg) { delete reg[podId]; save(reg) } setShot(podId, '') }
+export function set(podId: string, round: string): void { const reg = load(); if ((reg[podId] ?? '') !== round) setShot(podId, ''); if (round) reg[podId] = round; else delete reg[podId]; save(reg); markOut(podId, !round) }   // a pod in another round has no shot yet
+export function forget(podId: string): void { const reg = load(); if (podId in reg) { delete reg[podId]; save(reg) } setShot(podId, ''); markOut(podId, false) }
 /** The rounds that have pods, each with its pod ids, in round-name order. */
 export function byRound(): { round: string; pod_ids: string[] }[] {
   const m = new Map<string, string[]>()

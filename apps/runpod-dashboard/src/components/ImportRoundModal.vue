@@ -87,6 +87,7 @@
         <div v-for="s in plans.get(r)?.shots || []" :key="s" class="d-flex align-items-center gap-2 small round-row" data-testid="import-round-shot" :data-shot="s">
           <input :id="`ir-${r}-${s}`" type="checkbox" class="form-check-input mt-0" :checked="picked.get(r)?.has(s)" @change="toggleShot(r, s, $event.target.checked)" />
           <label :for="`ir-${r}-${s}`" class="font-monospace mb-0 flex-grow-1">{{ s }}</label>
+          <BFormSelect v-if="runWorkflows || isVolume" size="sm" class="gpu-shot" :model-value="shotGpus[`${r}::${s}`] || 0" :options="shotGpuOptions" :aria-label="$t('importRound.gpusPerPod')" data-testid="import-round-shot-gpus" @update:model-value="setShotGpus(r, s, $event)" />
           <BButton variant="outline-light" size="sm" class="py-0 text-nowrap" data-testid="import-round-shot-browse" @click="browsing = r; browsingShot = s"><i class="fa-solid fa-folder-tree me-1"></i>{{ $t('importRound.browse') }}</BButton>
         </div>
         <div v-for="s in plans.get(r)?.locked || []" :key="`lock-${s}`" class="d-flex align-items-center gap-2 small round-row" data-testid="import-round-shot-locked" :data-shot="s" :title="$t('importRound.referenceOnlyWhy')">
@@ -126,6 +127,21 @@
           <label class="mb-0" for="ir-pods">{{ $t(plans.size > 1 ? 'importRound.maxPodsEach' : 'importRound.maxPods') }}</label>
           <BFormInput id="ir-pods" v-model.number="maxPods" type="number" min="1" max="20" size="sm" style="width: 5rem" data-testid="import-round-max-pods" @input="podsEdited = true" />
           <div class="w-100 text-body-secondary" data-testid="import-round-pods-note">{{ $t('importRound.podsNote') }}</div>
+          <template v-if="runWorkflows || isVolume">
+            <label class="mb-0" for="ir-gpus">{{ $t('importRound.gpusPerPod') }}</label>
+            <BFormSelect id="ir-gpus" v-model="gpusPerPod" :options="gpuOptions" size="sm" style="width: 6rem" data-testid="import-round-gpus" />
+            <div class="w-100 d-flex align-items-center gap-2 flex-wrap">
+              <label class="mb-0" for="ir-oom">{{ $t('importRound.onOom') }}</label>
+              <BFormSelect id="ir-oom" v-model="onOom" :options="oomOptions" size="sm" style="width: auto" data-testid="import-round-on-oom" />
+              <template v-if="onOom !== 'ask'">
+                <label class="mb-0" for="ir-maxgpus">{{ $t('importRound.upTo') }}</label>
+                <BFormSelect id="ir-maxgpus" v-model="maxGpus" :options="maxGpuOptions" size="sm" style="width: 6rem" data-testid="import-round-max-gpus" />
+              </template>
+            </div>
+            <div class="w-100 text-body-secondary">{{ $t('importRound.oomNote') }}</div>
+            <div v-if="hourly" class="w-100" data-testid="import-round-hourly">{{ $t('importRound.hourly', { gpus: hourly.gpus, usd: hourly.usd ?? '?', worst: hourly.worst_gpus, worstUsd: hourly.worst_usd ?? '?' }) }}</div>
+            <div v-if="hourly && hourly.worst_gpus > hourly.gpu_limit" class="w-100 text-warning" data-testid="import-round-gpu-limit"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('importRound.gpuLimit', { limit: hourly.gpu_limit }) }}</div>
+          </template>
           <template v-if="first.cap_enabled">
           <label class="mb-0 ms-2" for="ir-cap">{{ $t(plans.size > 1 ? 'importRound.costCapTotal' : 'importRound.costCap') }}</label>
           <BFormInput id="ir-cap" v-model.number="costCap" type="number" min="1" size="sm" style="width: 6rem" data-testid="import-round-cost-cap" />
@@ -265,12 +281,28 @@ const step = ref(1)
 const stepLabels = computed(() => [t('importRound.stepRounds'), t('importRound.stepShots'), t('importRound.stepCards')])
 const stepItems = computed(() => stepLabels.value.map((label, i) => ({ label, done: stepDone(i + 1), blocked: !canGoTo(i + 1), why: stepWhy(i + 1) })))
 const cards = ref({})   // `${round}::${shot}` -> the ordered card keys (the first free one is used); absent = the pool
+// ADR-087: GPUs per pod (and per shot over it), and what an out-of-memory run does
+const gpusPerPod = ref(1), onOom = ref('step'), maxGpus = ref(4), shotGpus = ref({})
+const gpuOptions = [1, 2, 4].map((n) => ({ value: n, text: `${n}x` })), maxGpuOptions = [2, 4].map((n) => ({ value: n, text: `${n}x` }))
+const shotGpuOptions = computed(() => [{ value: 0, text: t('importRound.gpusDefault', { n: gpusPerPod.value }) }, ...gpuOptions])
+const oomOptions = computed(() => ['step', 'max', 'ask'].map((v) => ({ value: v, text: t(`importRound.oom_${v}`) })))
+const setShotGpus = (r, s, n) => { const m = { ...shotGpus.value }; if (n) m[`${r}::${s}`] = n; else delete m[`${r}::${s}`]; shotGpus.value = m }
+const shotGpusFor = (r) => Object.fromEntries([...(picked.value.get(r) || [])].filter((s) => shotGpus.value[`${r}::${s}`]).map((s) => [s, shotGpus.value[`${r}::${s}`]]))
+const gpuRoundKey = (r) => (Object.keys(shotGpusFor(r)).length ? { gpu_counts: shotGpusFor(r) } : {})
+const gpuKey = () => (runWorkflows.value || isVolume.value ? { ...(gpusPerPod.value > 1 ? { gpu_count: gpusPerPod.value } : {}), on_oom: onOom.value, max_gpus: maxGpus.value } : {})
+/** every ticked round's pods at once */
+const hourly = computed(() => {
+  const all = [...estimates.value.entries()].filter(([r]) => picked.value.get(r)?.size).map(([, p]) => p.hourly).filter(Boolean)
+  if (!all.length) return null
+  const sum = (k) => (all.some((h) => h[k] == null) ? null : Math.round(all.reduce((a, h) => a + h[k], 0) * 100) / 100)
+  return { gpus: sum('gpus'), usd: sum('usd'), worst_gpus: sum('worst_gpus'), worst_usd: sum('worst_usd'), gpu_limit: all[0].gpu_limit }
+})
 const setAllCards = (list) => { if (!list.length) return; const n = { ...cards.value }; for (const [r, set] of picked.value) for (const s of set) n[`${r}::${s}`] = [...list]; cards.value = n }
 const cardsFor = (r) => Object.fromEntries([...(picked.value.get(r) || [])].filter((s) => cards.value[`${r}::${s}`]).map((s) => [s, cards.value[`${r}::${s}`].length === 1 ? cards.value[`${r}::${s}`][0] : cards.value[`${r}::${s}`]]))
 const estimates = ref(new Map())   // round -> the plan for the shots and cards chosen (its estimate)
 async function replan() {
   const m = new Map()
-  try { for (const r of plans.value.keys()) m.set(r, await queueAPI.plan(r, { shots: [...(picked.value.get(r) || [])], cards: cardsFor(r), run_workflows: runWorkflows.value, ...autoSyncKey(), ...outputsKey(), ...volumeOpts(), ...(isVolume.value && first.value.cap_enabled ? { cost_cap_usd: Math.round(costCap.value / Math.max(1, plans.value.size) * 100) / 100 } : {}) })) } catch (e) { error.value = errorText(e) }
+  try { for (const r of plans.value.keys()) m.set(r, await queueAPI.plan(r, { shots: [...(picked.value.get(r) || [])], cards: cardsFor(r), run_workflows: runWorkflows.value, ...gpuKey(), ...gpuRoundKey(r), max_pods: Math.min(20, Math.max(1, Math.round(Number(maxPods.value)) || 1)), ...autoSyncKey(), ...outputsKey(), ...volumeOpts(), ...(isVolume.value && first.value.cap_enabled ? { cost_cap_usd: Math.round(costCap.value / Math.max(1, plans.value.size) * 100) / 100 } : {}) })) } catch (e) { error.value = errorText(e) }
   estimates.value = m
 }
 const canNext = computed(() => (step.value === 1 ? chosen.value.size > 0 : totalShots.value > 0 && !loadingPlan.value))
@@ -355,7 +387,7 @@ function tick(ev, ref_) { if (ev.target.checked && !approvedBy.value.trim()) { e
 const onGenerate = (ev) => tick(ev, generateOutputs), onPublish = (ev) => tick(ev, publishOut), onRec709 = (ev) => { convertRec709.value = ev.target.checked }
 onMounted(() => { publishStore.loadSettings() })
 const maxPods = ref(2), costCap = ref(50), approvedBy = ref(''), error = ref(''), starting = ref(false)
-watch([cards, picked, runWorkflows, costCap, autoSyncOpt, generateOutputs, publishOut, convertRec709], () => { if (step.value === 3) replan() }, { deep: true })
+watch([cards, picked, runWorkflows, costCap, autoSyncOpt, generateOutputs, publishOut, convertRec709, gpusPerPod, onOom, maxGpus, shotGpus, maxPods], () => { if (step.value === 3) replan() }, { deep: true })
 const pending = ref(new Set())   // rounds whose plan is still being read (a big round takes seconds): step 2 can be opened meanwhile
 const loadingPlan = computed(() => pending.value.size > 0)
 try { approvedBy.value = localStorage.getItem('runpod-manager.approved-by') || '' } catch { /* storage blocked */ }
@@ -470,9 +502,9 @@ async function start() {
   try { localStorage.setItem('runpod-manager.approved-by', approvedBy.value.trim()) } catch { /* storage blocked */ }
   const todo = [...plans.value.keys()].filter((r) => shotCount(r) > 0)
   const capOn = first.value.cap_enabled
-  const items = todo.map((r) => ({ round: r, shots: [...picked.value.get(r)], cards: cardsFor(r), ...autoSyncKey(), max_pods: todo.length > 1 && !podsEdited.value ? shotCount(r) : Math.min(20, Math.max(1, Math.round(Number(maxPods.value)) || 1)) }))   // always sent: the pod limit is not the dollar cap (with the cap off it was dropped and the queue started as many pods as it liked)
+  const items = todo.map((r) => ({ round: r, shots: [...picked.value.get(r)], cards: cardsFor(r), ...gpuRoundKey(r), ...autoSyncKey(), max_pods: todo.length > 1 && !podsEdited.value ? shotCount(r) : Math.min(20, Math.max(1, Math.round(Number(maxPods.value)) || 1)) }))   // always sent: the pod limit is not the dollar cap (with the cap off it was dropped and the queue started as many pods as it liked)
   const makeVol = !isVolume.value && newVolOk.value ? { name: newVolName.value.trim(), size_gb: newVolSize.value, datacenter: dcChoice.value } : null
-  const opts = { run_workflows: isVolume.value ? true : runWorkflows.value, volume_id: isVolume.value ? sourceVolumeId.value : volumeId.value, approved_by: approvedBy.value.trim(), ...autoSyncKey(), ...outputsKey(), ...(isVolume.value ? { source: 'volume' } : {}), ...(capOn ? { cost_cap_usd: costCap.value } : {}) }
+  const opts = { run_workflows: isVolume.value ? true : runWorkflows.value, volume_id: isVolume.value ? sourceVolumeId.value : volumeId.value, approved_by: approvedBy.value.trim(), ...autoSyncKey(), ...outputsKey(), ...gpuKey(), ...(isVolume.value ? { source: 'volume' } : {}), ...(capOn ? { cost_cap_usd: costCap.value } : {}) }
   // The Queue opens at once and says it is queueing: reading and planning the rounds takes a while, and the button alone says nothing.
   ui.queueStartError = ''; ui.queueStarting = todo; open.value = false; ui.queueTab = 'imports'; ui.queueOpen = true
   try { if (makeVol) { const v = await volumesAPI.create(makeVol); opts.volume_id = v.id }; await queueAPI.importMany(items, opts) } catch (e) { ui.queueStartError = errorText(e) } finally { ui.queueStarting = []; ui.queueVersion++; starting.value = false }
@@ -480,6 +512,7 @@ async function start() {
 </script>
 
 <style scoped>
+.gpu-shot { width: 9rem; }
 .drop-zone { border: 2px dashed rgba(255, 255, 255, 0.3); color: var(--bs-secondary-color); }
 .drop-zone.over { border-color: #508cff; background: rgba(80, 140, 255, 0.12); color: inherit; }
 .round-list { max-height: 14rem; overflow: auto; }

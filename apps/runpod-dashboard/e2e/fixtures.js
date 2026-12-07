@@ -1295,6 +1295,7 @@ export async function mockApi(page, state) {
       return json(pod)
     }
     if ((m = path.match(/^\/pods\/([^/]+)$/)) && method === 'DELETE') {
+      if (state.refuseDelete?.includes(m[1])) return json({ detail: 'RunPod says no' }, 502)
       state.pods = state.pods.filter((p) => p.id !== m[1])
       return json({ ok: true })
     }
