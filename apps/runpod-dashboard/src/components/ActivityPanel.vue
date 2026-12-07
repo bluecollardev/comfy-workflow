@@ -77,13 +77,21 @@
         <div v-else-if="!selected.size" class="text-body-secondary py-4 text-center" data-testid="activity-pick">{{ $t('activity.pickPods') }}</div>
         <div v-else-if="!entries.length" class="text-body-secondary py-4 text-center" data-testid="activity-empty">{{ text || level !== 'all' ? $t('activity.noMatch') : $t('activity.empty') }}</div>
         <div v-else ref="scroller" class="activity-stream font-monospace small" data-testid="activity-stream">
-          <div v-for="(e, i) in entries" :key="i" class="activity-line d-flex gap-2" :class="`lv-${e.level}`" data-testid="activity-line" :data-level="e.level" :data-source="e.source" :data-state="e.state || ''">
+          <template v-for="(e, i) in rows" :key="e.roll ? e.key : i">
+          <div v-if="e.roll" class="activity-line d-flex gap-2" data-testid="activity-layers">
+            <span class="text-body-secondary text-nowrap">{{ when(e.items[0].ts) }}</span>
+            <span class="chip text-nowrap" :style="{ borderColor: colorOf(e.pod), color: colorOf(e.pod) }" :title="e.pod">{{ e.items[0].pod_name }}</span>
+            <button type="button" class="btn btn-link btn-sm p-0 text-start font-monospace" data-testid="activity-layers-toggle" :aria-expanded="openRolls.has(e.key)" @click="toggleRoll(e.key)"><i class="fa-solid me-1" :class="openRolls.has(e.key) ? 'fa-chevron-down' : 'fa-chevron-right'"></i>{{ $t('activity.layers', { layers: e.layers, done: e.done, n: e.items.length }) }}</button>
+          </div>
+          <div v-if="e.roll && openRolls.has(e.key)" class="ps-4 text-body-secondary" data-testid="activity-layers-lines"><div v-for="(x, k) in e.items" :key="k">{{ when(x.ts) }} {{ x.text }}</div></div>
+          <div v-else-if="!e.roll" class="activity-line d-flex gap-2" :class="`lv-${e.level}`" data-testid="activity-line" :data-level="e.level" :data-source="e.source" :data-state="e.state || ''">
             <span class="text-body-secondary text-nowrap">{{ when(e.ts) }}</span>
             <span class="chip text-nowrap" :style="{ borderColor: colorOf(e.pod_id), color: colorOf(e.pod_id) }" :title="e.pod_id">{{ e.pod_name }}</span>
             <span v-if="e.source === 'event'" class="badge text-nowrap" :class="e.state === 'failed' ? 'text-bg-danger' : e.state === 'done' ? 'text-bg-success' : 'text-bg-secondary'" data-testid="activity-event">{{ e.state === 'done' ? '✓' : e.state === 'failed' ? '✗' : '•' }} {{ e.what }}</span>
             <span v-else class="text-body-secondary text-nowrap">{{ e.source }}</span>
             <span class="activity-text"><template v-for="(part, k) in highlight(e.text)" :key="k"><mark v-if="part.hit">{{ part.t }}</mark><template v-else>{{ part.t }}</template></template></span>
           </div>
+          </template>
         </div>
       </section>
     </div>
@@ -103,6 +111,7 @@ import { useUiStore } from '../stores/ui'
 import { usePodsStore } from '../stores/pods'
 import { t } from '../i18n'
 import { historyAPI } from '../api/history'
+import { rollLayers } from '../utils/rolllayers'
 
 const props = defineProps({ active: { type: Boolean, default: true }, mode: { type: String, default: 'live' }, only: { type: Array, default: null } })   // one panel per tab: Live logs, or the History (saved logs and events)
 
@@ -129,6 +138,10 @@ const entries = computed(() => (gotKey.value === `${level.value}|${text.value.tr
 const podNotes = ref([]), total = ref(0)
 const truncated = ref(false), error = ref('')
 const scroller = ref(null)
+/** The screen's rows: the image pull's layer lines as one row each (all of them while searching or filtering, so a match is never hidden). */
+const rows = computed(() => (text.value.trim() || level.value !== 'all' ? entries.value : rollLayers(entries.value, (e) => (e.source === 'event' ? '' : e.text), (e) => e.pod_id)))
+const openRolls = ref(new Set())
+const toggleRoll = (key) => { const n = new Set(openRolls.value); n.has(key) ? n.delete(key) : n.add(key); openRolls.value = n }
 const watch = ref({ enabled: false, every_s: 60, totals: { succeeded: 0, failed: 0, running: 0 }, runs: [] })
 const allIds = computed(() => listed.value.map((p) => p.id)), runningIds = computed(() => listed.value.filter((p) => p.status === 'running').map((p) => p.id))
 const notedPods = computed(() => podNotes.value.filter((p) => p.note && selected.value.has(p.id) && !/is not running|could not be read/.test(p.note)))
