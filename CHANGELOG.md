@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.3 (2026-12-07)
+
+- **fix(image): an odd-sized video no longer comes out empty.** OCIO Write pads one column or row (the edge pixel repeated; nothing scaled, no value changed) when x264 / x265 need even sizes; a 963x269 side-by-side proxy was a 0-byte file and failed the run. Node packs `packs-2026-12-07`; pod image 1.11.3, which also carries the `frame_interpolation` mapping. Not yet run on a pod.
+
 ## v1.11.2 (2026-12-07)
 
 - **fix(pods): a stack's Logs shows every pod's lines.** The window loaded nothing (it waited for the Activity window to be open); then one long log could fill the whole list (each pod now keeps its share of the newest 1,000 lines), and a stopped pod that still returned its shutdown lines hid its saved logs. The stack's window lists only its pods, with each one's id and line count.
