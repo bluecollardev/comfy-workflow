@@ -3,6 +3,13 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.5 (2026-12-07)
+
+- **feat(queue): GPUs per pod, and what an out-of-memory run does** (docs/ADR-087): in Import Round(s), per import and per shot; *Retry With 2x / 4x GPUs* in the Queue with the price first. A multi-GPU pod is now priced as all its GPUs in the estimate, spend and cap.
+- **fix(dashboard): a deleted round stays deleted**, and can delete its stopped pods (*Delete Round And N Pods* or *Remove Round Only*); queue pods no longer come back into it by their name; a refused delete is shown and keeps the pod's name and round.
+- **fix(dashboard): select mode has Exit Selection** beside Delete Selected (the bar stays in view), and Esc leaves it.
+- **fix(queue): a volume that does not take writes is said as such** (not memory), and after two such failures no more pods are started for that import.
+
 ## v1.11.4 (2026-12-07)
 
 - **fix(outputs): room under the Both / Left Eye / Right Eye buttons** of DPX Frame Outputs.

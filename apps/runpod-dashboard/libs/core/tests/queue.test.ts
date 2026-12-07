@@ -5,6 +5,7 @@ import * as history from '../src/history.js'
 import * as mounts from '../src/mounts.js'
 import * as queue from '../src/queue.js'
 import * as cards from '../src/cards.js'
+import * as failures from '../src/failures.js'
 import { CoreError } from '../src/errors.js'
 import { scratch } from './helpers.js'
 
@@ -624,6 +625,56 @@ describe('out of memory: the next card up, on its own', () => {
     await go(); w.pull.state = 'done'; await go(10)
     const t = tasks().find((x) => x.kind === 'run')!
     expect(t.state).toBe('failed'); expect(t.escalations ?? 0).toBe(0); expect(evs().join(' | ')).toMatch(/no bigger card is allowed/)
+  })
+  // ----- ADR-087: GPUs per pod, what an out-of-memory run does, and a person's retry -----
+  const PRO = { cardPrice: async (g: string) => (g === 'rtxpro4500' ? 0.5 : null) }
+  const start = async (o: Parameters<typeof queue.importRound>[1], w: ReturnType<typeof world>) => { await queue.importRound(ROUND, { approved_by: 'Lucas', shots: ['cgi-042'], cards: { 'cgi-042': 'rtxpro4500' }, ...o }); await go(); w.pull.state = 'done'; await go(12) }
+  const run = () => tasks().find((x) => x.kind === 'run')!
+
+  it('GPUs per pod: the pod is asked with them and priced whole, in the estimate and on the task', async () => {
+    const w = oomWorld(['ok'], PRO)
+    const p = await queue.planImport(ROUND, { shots: ['cgi-042'], cards: { 'cgi-042': 'rtxpro4500' }, gpu_count: 4, on_oom: 'step' })
+    expect(p.est_total_usd).toBe(4 * 1 + 0.5 * 4 * queue.RUN_ESTIMATE_H)
+    expect(p.hourly).toMatchObject({ gpus: 4, usd: 2, worst_gpus: 4, worst_usd: 2 })
+    await start({ gpu_count: 4 }, w)
+    expect((w as any).counts).toEqual([4]); expect(run()).toMatchObject({ state: 'done', gpu_count: 4, price: 2 })
+    await expect(queue.planImport(ROUND, { gpu_count: 3 })).rejects.toThrow(/GPUs per pod/)
+  })
+  it('on_oom max goes straight to the maximum; a second failure there ends the task, on the same card', async () => {
+    const w = oomWorld(['oom', 'oom'], PRO)
+    await start({ on_oom: 'max', max_gpus: 4 }, w)
+    expect((w as any).counts).toEqual([1, 4]); expect(run()).toMatchObject({ state: 'failed', gpu_count: 4, price: 2, oom: true })
+    expect(evs().join(' | ')).toMatch(/the most GPUs this import allows \(4x\)/)
+  })
+  it('on_oom step stops at max_gpus', async () => {
+    const w = oomWorld(['oom', 'oom', 'oom'], PRO)
+    await start({ on_oom: 'step', max_gpus: 2 }, w)
+    expect((w as any).counts).toEqual([1, 2]); expect(run().state).toBe('failed')
+  })
+  it('on_oom ask retries nothing; Retry With 4x runs it again, stops the failed pod and prices four GPUs', async () => {
+    const w = oomWorld(['oom', 'ok'], PRO)
+    await start({ on_oom: 'ask' }, w)
+    expect(run()).toMatchObject({ state: 'failed', oom: true }); expect((w as any).counts).toEqual([1])
+    expect((await queue.gpuOptions(run().id)).options).toEqual([{ gpus: 1, usd_per_hour: 0.5 }, { gpus: 2, usd_per_hour: 1 }, { gpus: 4, usd_per_hour: 2 }])
+    await queue.retryWithGpus(run().id, 4)
+    expect(w.stopped).toEqual(['new1'])
+    await go(12)
+    expect((w as any).counts).toEqual([1, 4]); expect(run()).toMatchObject({ state: 'done', gpu_count: 4, price: 2 })
+    await expect(queue.retryWithGpus(run().id, 2)).rejects.toThrow(/is done/)
+  })
+  it('a run that asks several GPUs never takes a smaller pool pod', async () => {
+    const w = oomWorld(['ok'], PRO)
+    w.pods.push({ id: 'small', name: 'small', state: 'running', price: 4 }); w.ready.add('small')
+    await queue.importRound(ROUND, { approved_by: 'Lucas', shots: ['cgi-042'], gpu_count: 2 }); await go(); w.pull.state = 'done'; await go(12)
+    expect(w.created).toEqual(['new1']); expect(run().pod_id).toBe('new1')
+  })
+  it('two runs that could not write to the volume hold the waiting ones: no more pods are started, and it is not called memory', async () => {
+    const msg = 'write failed /workspace/comfy-shared/output/r/nf-48/depth_cache/depth/136013.exr: Failed OpenEXR write: Failed to write pixel data'
+    expect(failures.explain(msg).recovery).toMatch(/volume did not take the write/)
+    const failed = (id: string) => ({ id, kind: 'run', state: 'failed', error: msg }) as queue.Task
+    const waiting = { id: 'c', kind: 'run', state: 'waiting' } as queue.Task
+    expect(queue.storageGuard([failed('a'), waiting], waiting)).toBe('')
+    expect(queue.storageGuard([failed('a'), failed('b'), waiting], waiting)).toMatch(/2 runs could not write to the volume/)
   })
   it('a graph error is not an out-of-memory error: no bigger card is asked for', async () => {
     const w = oomWorld(['graph'])

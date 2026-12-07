@@ -53,12 +53,16 @@
         </div>
       </BCardHeader>
       <BCardBody>
-        <div v-if="selecting" class="d-flex align-items-center flex-wrap gap-2 mb-3" data-testid="pods-select-bar">
+        <div v-if="selecting" class="d-flex align-items-center flex-wrap gap-2 mb-3 py-2 bg-body select-bar" data-testid="pods-select-bar">
           <span class="small" data-testid="pods-select-count">{{ $t('dashboard.selectedCount', { n: picked.size, total: stoppedPods.length }) }}</span>
           <BButton size="sm" variant="outline-light" :disabled="!stoppedPods.length" data-testid="pods-select-all" @click="pickAllStopped">{{ $t('dashboard.selectAllStopped') }}</BButton>
           <BButton size="sm" variant="outline-light" :disabled="!picked.size" data-testid="pods-select-clear" @click="picked = new Set()">{{ $t('dashboard.selectClear') }}</BButton>
-          <BButton size="sm" variant="danger" class="ms-auto" :disabled="!picked.size" data-testid="pods-delete-selected" @click="deletePicked"><i class="fa-solid fa-trash me-1"></i>{{ $t('dashboard.deleteSelected', { n: picked.size }) }}</BButton>
+          <BButton size="sm" variant="outline-light" class="ms-auto" data-testid="pods-select-exit" @click="endSelecting"><i class="fa-solid fa-xmark me-1"></i>{{ $t('dashboard.selectExit') }}</BButton>
+          <BButton size="sm" variant="danger" :disabled="!picked.size" data-testid="pods-delete-selected" @click="deletePicked"><i class="fa-solid fa-trash me-1"></i>{{ $t('dashboard.deleteSelected', { n: picked.size }) }}</BButton>
         </div>
+        <BAlert :model-value="!!deleting.total" variant="warning" class="small py-2" data-testid="pods-deleting">
+          <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>{{ $t('dashboard.deletingPods', { done: deleting.done, total: deleting.total }) }}
+        </BAlert>
         <div v-if="!sections.length" class="text-center text-body-secondary py-4" data-testid="pods-empty">
           {{ filtering && pods.pods.length ? $t('dashboard.filterNone', { q: roundFilter.trim() }) : $t('dashboard.noPods') }}
         </div>
@@ -148,6 +152,7 @@ import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
 import { usePodsStore } from '../stores/pods'
 import { useConfirmStore } from '../stores/confirm'
+import { useToastStore } from '../stores/toast'
 import { useQueueWaitStore } from '../stores/queuewait'
 import PodWaitCard from './PodWaitCard.vue'
 import PodStackCard from './PodStackCard.vue'
@@ -160,6 +165,7 @@ import RunWorkflowsModal from './RunWorkflowsModal.vue'
 
 const pods = usePodsStore()
 const confirm = useConfirmStore()
+const toast = useToastStore()
 const panama = usePanamaStore()
 /** The pods grouped by datacenter, in name order, the ones with no datacenter last; pods keep their order inside a group. */
 const dcGroups = (list) => {
@@ -194,16 +200,18 @@ watch(roundFilter, () => { picked.value = new Set([...picked.value].filter((id) 
 const togglePick = (id) => { const n = new Set(picked.value); n.has(id) ? n.delete(id) : n.add(id); picked.value = n }
 const pickAllStopped = () => { picked.value = new Set(stoppedPods.value.map((p) => p.id)) }
 const endSelecting = () => { selecting.value = false; picked.value = new Set() }
+// Esc leaves select mode; with a window open, Esc is that window's
+const onEscape = (e) => { if (e.key === 'Escape' && selecting.value && !document.querySelector('.modal.show')) endSelecting() }
+onMounted(() => window.addEventListener('keydown', onEscape))
+onBeforeUnmount(() => window.removeEventListener('keydown', onEscape))
 async function deletePicked() {
   const failed = await deletePods([...picked.value])
   if (!failed) return
   picked.value = new Set(failed)
   if (!failed.length) endSelecting()
 }
-/** Delete stopped pods after one confirmation naming them; returns the ids that failed, or null when nothing was done. */
-async function deletePods(wanted) {
-  const ids = wanted.filter((id) => stoppedPods.value.some((p) => p.id === id))   // only those still stopped (one resumed meanwhile is left alone)
-  if (!ids.length) return null
+/** The stopped pods named for a confirmation, with what is known of their saved logs. */
+async function describeStopped(ids) {
   const nameOf = (id) => pods.pods.find((p) => p.id === id)?.name || id
   // The log of a stopped pod cannot be read from RunPod, so say which pods already have a saved log (the app saves one just before each delete too, but a stopped pod's is nearly empty).
   let saved = null
@@ -214,13 +222,36 @@ async function deletePods(wanted) {
   const lines = ids.slice(0, SHOW).map((id) => `• ${nameOf(id)}${saved && !hasLog(id) ? `  (${t('dashboard.noSavedLog')})` : ''}`)
   if (ids.length > SHOW) lines.push(t('dashboard.andMore', { n: ids.length - SHOW }))
   const logNote = !saved ? '' : missing ? t('dashboard.logsMissing', { n: missing, total: ids.length }) : t('dashboard.logsAllSaved')
-  const message = [t('dashboard.confirmDeleteMany', { n: ids.length }), '', ...lines, '', t('dashboard.confirmDeleteManyNote'), ...(logNote ? [logNote] : [])].join('\n')
-  if (!(await confirm.ask(message, { okLabel: t('dashboard.deleteManyOk', { n: ids.length }) }))) return null
-  const failed = []
-  let next = 0   // eight deletes at a time, the list reloaded once at the end
-  await Promise.all(Array.from({ length: Math.min(8, ids.length) }, async () => { while (next < ids.length) { const id = ids[next++]; const r = await pods.remove(id, { noLoad: true }); if (!r?.ok) failed.push(id) } }))
+  return { lines, notes: [t('dashboard.confirmDeleteManyNote'), ...(logNote ? [logNote] : [])] }
+}
+/** Each delete can take the better part of a minute (the log is saved first), so say how far a batch is: closing the app stops it. */
+const deleting = ref({ total: 0, done: 0 })
+/** Delete these pods, eight at a time, the list reloaded once at the end; returns the ids that failed and says which pods are left. */
+async function runDeletes(ids) {
+  const failed = [], names = []
+  let next = 0
+  deleting.value = { total: deleting.value.total + ids.length, done: deleting.value.done }
+  await Promise.all(Array.from({ length: Math.min(8, ids.length) }, async () => {
+    while (next < ids.length) {
+      const id = ids[next++], name = pods.pods.find((p) => p.id === id)?.name || id
+      const r = await pods.remove(id, { noLoad: true })
+      if (!r?.ok) { failed.push(id); names.push(name) }
+      deleting.value = { ...deleting.value, done: deleting.value.done + 1 }
+    }
+  }))
+  if (deleting.value.done >= deleting.value.total) deleting.value = { total: 0, done: 0 }
   await pods.load()
+  if (failed.length) toast.error(t('dashboard.deleteLeft', { n: failed.length, total: ids.length, names: names.slice(0, 10).join(', ') + (names.length > 10 ? ` ${t('dashboard.andMore', { n: names.length - 10 })}` : '') }))
   return failed
+}
+/** Delete stopped pods after one confirmation naming them; returns the ids that failed, or null when nothing was done. */
+async function deletePods(wanted) {
+  const ids = wanted.filter((id) => stoppedPods.value.some((p) => p.id === id))   // only those still stopped (one resumed meanwhile is left alone)
+  if (!ids.length) return null
+  const { lines, notes } = await describeStopped(ids)
+  const message = [t('dashboard.confirmDeleteMany', { n: ids.length }), '', ...lines, '', ...notes].join('\n')
+  if (!(await confirm.ask(message, { okLabel: t('dashboard.deleteManyOk', { n: ids.length }) }))) return null
+  return runDeletes(ids)
 }
 const toggleRound = (sec) => { const n = new Set(collapsed.value); n.has(sec.key) ? n.delete(sec.key) : n.add(sec.key); collapsed.value = n; localStorage.setItem('pods.collapsedRounds', JSON.stringify([...n])) }
 /** The rounds a pod can be dropped into: the bucket's rounds, as far as the exchange is set up, and any round that already has pods. Each with the name this app shows. */
@@ -287,7 +318,28 @@ const runFlows = ref(null)
 const runningPod = (sec) => sec.pods.find((p) => p.status === 'running') || null
 const runRound = (sec) => { const pod = runningPod(sec); if (pod) runFlows.value = { pod: { id: pod.id, name: pod.name }, round: sec.round }; else reimportRound(sec) }
 const reimportRound = (sec) => { hideRound(sec.round, false); ui.importRoundPreset = sec.round; ui.importRoundOpen = true }
-const deleteRound = async (sec) => { if (await confirm.ask(t('dashboard.confirmDeleteRound', { name: sec.label, n: sec.pods.length }), { okLabel: t('dashboard.roundDeleteOk') })) { hideRound(sec.round, true); pods.deleteRound(sec.round) } }
+/** The round leaves the list: the pods still in it go to "No round"; it is kept out of the list on this PC until imported again. */
+const removeRound = async (round) => { if ((await pods.deleteRound(round)).ok) hideRound(round, true) }
+/** Delete a round (a group). With stopped pods in it, one confirmation offers the round with those pods, or the round alone. Running pods are never deleted here. */
+const deleteRound = async (sec) => {
+  const { round, label } = sec
+  const stopped = sec.pods.filter((p) => p.status === 'stopped').map((p) => p.id)
+  const kept = sec.pods.length - stopped.length
+  const waiting = sec.waiting.length ? ['', t('dashboard.roundStillWaiting', { n: sec.waiting.length })] : []
+  if (!stopped.length) {
+    if (await confirm.ask([t('dashboard.confirmDeleteRound', { name: label, n: sec.pods.length }), ...waiting].join('\n'), { okLabel: t('dashboard.roundDeleteOk') })) await removeRound(round)
+    return
+  }
+  const { lines, notes } = await describeStopped(stopped)
+  const message = [t('dashboard.confirmDeleteRoundPods', { name: label, n: stopped.length }), '', ...lines, '', ...(kept ? [t('dashboard.roundKeepsRunning', { n: kept })] : []), t('dashboard.roundOnlyNote'), ...notes, ...waiting].join('\n')
+  const answer = await confirm.ask(message, { okLabel: t('dashboard.roundDeleteAll', { n: stopped.length }), altLabel: t('dashboard.roundRemoveOnly') })
+  if (!answer) return
+  if (answer === true) {
+    const still = stopped.filter((id) => pods.pods.some((p) => p.id === id && p.status === 'stopped'))   // one resumed meanwhile is left alone
+    if ((await runDeletes(still)).length) return   // the round stays, with the pods that are left
+  }
+  await removeRound(round)
+}
 /** A round is renamable: the name is ours (the delivery round keeps its own); empty goes back to it. */
 const renamingRound = ref('')
 const roundDraft = ref('')
@@ -341,6 +393,7 @@ function handlePodCreated() {
 </script>
 
 <style scoped>
+.select-bar { position: sticky; top: var(--app-top-height, 0px); z-index: 5; }
 .pod-drag { position: relative; }
 .pod-drag.picked :deep(.card) { outline: 2px solid var(--bs-danger); outline-offset: -2px; }
 .pod-drag.dragging { opacity: 0.45; }

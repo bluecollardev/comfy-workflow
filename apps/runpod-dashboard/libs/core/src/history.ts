@@ -48,7 +48,7 @@ export function announce(s: StartNote): void { for (const l of starts) { try { l
 
 export function record(e: Without<HistoryEvent>, now: () => Date = () => new Date()): void {
   try {
-    if (e.kind === 'pod' && sameAsLast(e.pod_id, e.action, e.ts ? new Date(e.ts) : now())) return   // observed and recorded for the same change: once
+    if (e.kind === 'pod' && e.pod_id !== '-' && sameAsLast(e.pod_id, e.action, e.ts ? new Date(e.ts) : now())) return   // observed and recorded for the same change: once
     const f = historyFile()
     mkdirSync(dirname(f), { recursive: true })
     const who = origin.getStore()
@@ -189,7 +189,7 @@ export function observe(live: LivePod[], now: () => Date = () => new Date()): nu
     if (on && known !== 'running') rec({ ...base, cost_per_hr: p.cost_per_hr ?? null, action: known === undefined ? 'created' : 'started' })
     else if (!on && known === 'running') rec({ ...base, action: 'stopped' })
   }
-  for (const [id, s] of state) if (s.known !== 'gone' && !seen.has(id)) rec({ kind: 'pod', action: 'deleted', pod_id: id, name: s.name, detail: 'no longer on the account' })
+  for (const [id, s] of state) if (id !== '-' && s.known !== 'gone' && !seen.has(id)) rec({ kind: 'pod', action: 'deleted', pod_id: id, name: s.name, detail: 'no longer on the account' })
   return n
 }
 

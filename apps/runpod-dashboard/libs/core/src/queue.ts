@@ -47,7 +47,9 @@ export interface Task {
   retry_at?: string; attempts?: number
   /** Out of memory (cards.ts): how many times this task moved to a bigger card (at most MAX_ESCALATIONS) and the cards that ran out, so none is asked again. */
   escalations?: number; tried_cards?: string[]
-  /** GPUs on the pod this task asks for (ADR-056: RAM comes with the GPU count); absent = 1 */ gpu_count?: number
+  /** GPUs on the pod this task asks for (ADR-056: RAM comes with the GPU count); absent = 1. `price` is the whole pod's, all GPUs. */ gpu_count?: number
+  /** the pod the queue itself created or restarted for this task (the import forgets its list when it ends): only such a pod is stopped by a retry with more GPUs */ own_pod?: string
+  /** the run failed on memory: more GPUs can help (any other failure would fail the same way) */ oom?: boolean
   /** The pod this task ran on before a person retried it: the retry takes it again (restarted if stopped) when it has the card the task wants, instead of paying for a second pod. */
   reuse_pod?: string
   /** set by Retry on a task held for missing inputs: start it anyway, once */
@@ -59,6 +61,7 @@ export interface Task {
 /** What happens on one pod after its run finished, when the import asked for Generate Outputs (and Publish). Failures are here and in the History; they never fail the run. */
 export interface PostStep { state: 'rendering' | 'publishing' | 'done' | 'failed' | 'skipped'; render_job_id?: string; publish_job_ids?: string[]; /** plain words: what happened or why a step could not run */ note?: string; started_at?: string }
 export interface PublishChoice { s3: boolean; slack: boolean }
+export type OnOom = 'step' | 'max' | 'ask'
 export interface ImportRec {
   id: string; round: string; approved_by: string; created_at: string; state: 'active' | 'done' | 'cancelled'
   /** Auto sync for every pod this import CREATES (docs/ADR-046), with this import's approver as the named yes; pods reused from the pool are not changed */
@@ -80,6 +83,8 @@ export interface ImportRec {
   price_per_hour: number | null
   /** `volume`: a round that already sits on a network volume, run in place (ADR-044): no pull task, the graphs are named at the start; `volume_id` is where. */
   source?: 'volume'; volume_id?: string; graphs?: number; seconds_per_graph?: number
+  /** What a run that ran out of memory does (ADR-087): `step` 1x -> 2x -> 4x, `max` straight to max_gpus, `ask` nothing until a person retries. Absent (imports from before, and callers that say nothing): the ADR-056 ladder. */
+  on_oom?: OnOom; max_gpus?: number
 }
 interface QueueFile { version: 1; imports: ImportRec[]; tasks: Task[] }
 
@@ -219,6 +224,7 @@ export function list(): QueueView {
 export interface ImportPlan {
   round: string; shots: string[]; price_per_hour: number | null; pull_hours: number; est_total_usd: number | null
   max_pods: number | null; cost_cap_usd: number | null; cap_enabled: boolean; over_cap: boolean
+  /** pods running at once at their dearest: as asked, and if every run had to step up (ADR-087) */ hourly?: { gpus: number; usd: number | null; worst_gpus: number; worst_usd: number | null; gpu_limit: number }
   /** what the import will do after the runs (shown in the plan and the dry run) */
   generate_outputs?: boolean; publish?: PublishChoice; convert_rec709?: boolean
   /** ADR-044 volume source only: what was assumed, what was refused, and the cap left. */
@@ -229,7 +235,7 @@ export interface ImportPlan {
   /** What is left of the caps: the import's cap, and Binc's USD 100 rule (the History's spend against it). */
   remaining_usd?: number | null; assumption?: string; blocked?: string
 }
-export interface ImportOpts { /** true: every pod this import creates pulls its volume's changes to this PC (Auto sync, ADR-046); { pull, push } to choose. Needs approved_by (already required). */ auto_sync?: boolean | { pull?: boolean; push?: boolean }; /** the network volume the pods and the pull use; it becomes the default volume */ volume_id?: string; /** shot -> card (a GPU key); a shot without one takes the pool */ cards?: Record<string, string | string[]>; shots?: string[]; run_workflows?: boolean; /** after a pod's workflows finish, render the review videos of the new DPX sequences on that pod (needs run_workflows and approved_by) */ generate_outputs?: boolean; /** convert the generated review and proxy videos to Rec.709 (default off: the frames' signal is kept and stated); needs generate_outputs */ convert_rec709?: boolean; /** then publish them: true = S3 (+ Slack when the Default Configuration's render.publish.slack is on), or { s3, slack }; needs generate_outputs. A person's act: the MCP refuses it */ publish?: boolean | { s3?: boolean; slack?: boolean }; max_pods?: number; cost_cap_usd?: number; approved_by?: string
+export interface ImportOpts { /** GPUs per pod for every shot (1, 2 or 4; ADR-087) */ gpu_count?: number; /** shot -> GPUs, over gpu_count */ gpu_counts?: Record<string, number>; /** after an out-of-memory failure (ADR-087) */ on_oom?: OnOom; /** the most GPUs a retry may take (2 or 4; default 4) */ max_gpus?: number; /** true: every pod this import creates pulls its volume's changes to this PC (Auto sync, ADR-046); { pull, push } to choose. Needs approved_by (already required). */ auto_sync?: boolean | { pull?: boolean; push?: boolean }; /** the network volume the pods and the pull use; it becomes the default volume */ volume_id?: string; /** shot -> card (a GPU key); a shot without one takes the pool */ cards?: Record<string, string | string[]>; shots?: string[]; run_workflows?: boolean; /** after a pod's workflows finish, render the review videos of the new DPX sequences on that pod (needs run_workflows and approved_by) */ generate_outputs?: boolean; /** convert the generated review and proxy videos to Rec.709 (default off: the frames' signal is kept and stated); needs generate_outputs */ convert_rec709?: boolean; /** then publish them: true = S3 (+ Slack when the Default Configuration's render.publish.slack is on), or { s3, slack }; needs generate_outputs. A person's act: the MCP refuses it */ publish?: boolean | { s3?: boolean; slack?: boolean }; max_pods?: number; cost_cap_usd?: number; approved_by?: string
   /** `volume`: the round already sits on `volume_id` and is run in place (ADR-044). Default: a BH round, pulled first. */ source?: string
   /** Refused on a volume source (guard a): Binc's rule, nothing on the volume is overwritten. Accepted by nothing; named so a caller that sends it gets a clear error. */ replace?: boolean; overwrite?: boolean }
 
@@ -257,9 +263,35 @@ async function cardPrices(shots: string[], o: ImportOpts): Promise<Record<string
 const severalCards = (o: ImportOpts) => Object.values(o.cards ?? {}).some((v) => cardList(v).length > 1)
 const MOST_EXPENSIVE = 'Where a shot has several cards, the most expensive one is priced (a pod may get any of them, so the cap is never passed).'
 const taskCards = (o: ImportOpts, shot: string | null) => { const l = shot ? cardList(o.cards?.[shot]) : []; return l.length ? { gpu: l[0], ...(l.length > 1 ? { gpus: l } : {}) } : {} }
+const countFor = (o: ImportOpts, shot: string | null): number => (shot && o.gpu_counts?.[shot]) || o.gpu_count || 1
+function checkGpus(o: ImportOpts) {
+  const ok = (n: unknown) => n === undefined || cards.GPU_COUNTS.includes(n as number)
+  for (const n of [o.gpu_count, o.max_gpus, ...Object.values(o.gpu_counts ?? {})]) if (!ok(n)) throw new CoreError(400, `GPUs per pod is ${cards.GPU_COUNTS.join(', ')} (got ${JSON.stringify(n)}).`)
+  if (o.on_oom !== undefined && !['step', 'max', 'ask'].includes(o.on_oom)) throw new CoreError(400, 'on_oom is step, max or ask.')
+}
+const oomRec = (o: ImportOpts) => ({ ...(o.on_oom ? { on_oom: o.on_oom, max_gpus: o.max_gpus ?? 4 } : {}) })
+/** What the pods of this import cost per hour while they run: the dearest `pods` shots, as asked and stepped up. */
+function hourlyOf(shots: string[], o: ImportOpts, prices: Record<string, number | null>, poolPrice: number | null, maxPods: number | null): ImportPlan['hourly'] {
+  if (o.run_workflows === false || !shots.length) return undefined
+  const pods = Math.min(maxPods ?? shots.length, shots.length)
+  const top = (count: (s: string) => number) => {
+    const each = shots.map((s) => { const unit = prices[s] ?? poolPrice; return { gpus: count(s), usd: unit == null ? null : unit * count(s) } }).sort((a, b) => b.gpus - a.gpus || (b.usd ?? 0) - (a.usd ?? 0)).slice(0, pods)
+    return { gpus: each.reduce((a, x) => a + x.gpus, 0), usd: each.some((x) => x.usd == null) ? null : Math.round(each.reduce((a, x) => a + x.usd!, 0) * 100) / 100 }
+  }
+  const now = top((s) => countFor(o, s)), worst = top((s) => (o.on_oom === 'ask' ? countFor(o, s) : Math.max(countFor(o, s), o.max_gpus ?? 4)))
+  return { gpus: now.gpus, usd: now.usd, worst_gpus: worst.gpus, worst_usd: worst.usd, gpu_limit: accountGpuLimit }
+}
+/** The task fields for the GPUs asked: the count, and the price of the whole pod. */
+async function taskGpus(o: ImportOpts, shot: string, cardPrice: number | null | undefined, fallback: number | null): Promise<{ gpu_count?: number; price?: number | null }> {
+  const n = countFor(o, shot)
+  if (n <= 1) return {}
+  const unit = cardPrice ?? (await deps.cardPrice(poolGpu()).catch(() => null)) ?? fallback
+  return { gpu_count: n, price: unit == null ? null : Math.round(unit * n * 100) / 100 }
+}
 /** What importing the round would do and cost, before it does anything. */
 export async function planImport(round: string, o: ImportOpts = {}): Promise<ImportPlan> {
   const out = checkOutputs(o)
+  checkGpus(o)
   const p = await planBase(round, o)
   return { ...p, ...(out.generate_outputs ? { generate_outputs: true } : {}), ...(out.publish ? { publish: out.publish } : {}), ...(out.generate_outputs && out.convert_rec709 !== undefined ? { convert_rec709: out.convert_rec709 } : {}) }
 }
@@ -306,12 +338,12 @@ async function planBase(round: string, o: ImportOpts = {}): Promise<ImportPlan> 
   const shots = o.shots?.length ? all.filter((s) => o.shots!.includes(s)) : all
   const pullH = p.ceiling_minutes / 60
   const prices = await cardPrices(shots, o)
-  const runCost = o.run_workflows === false ? 0 : shots.reduce((a, s) => a + (prices[s] ?? p.price_per_hour ?? 0) * RUN_ESTIMATE_H, 0)
+  const runCost = o.run_workflows === false ? 0 : shots.reduce((a, s) => a + (prices[s] ?? p.price_per_hour ?? 0) * countFor(o, s) * RUN_ESTIMATE_H, 0)
   const est = p.price_per_hour == null ? null : Math.round((p.price_per_hour * pullH + runCost) * 100) / 100
   const capOn = cfg.import_cap_enabled
   const max = capOn ? (o.max_pods ?? cfg.import_max_pods) : (o.max_pods ?? null)
   const cap = capOn ? (o.cost_cap_usd ?? cfg.import_cost_cap_usd) : null
-  return { round, shots, price_per_hour: p.price_per_hour, pull_hours: Math.round(pullH * 100) / 100, est_total_usd: est, max_pods: max, cost_cap_usd: cap, cap_enabled: capOn, over_cap: cap != null && est != null && est > cap, ...(severalCards(o) ? { assumption: MOST_EXPENSIVE } : {}) }
+  return { round, shots, price_per_hour: p.price_per_hour, pull_hours: Math.round(pullH * 100) / 100, est_total_usd: est, max_pods: max, cost_cap_usd: cap, cap_enabled: capOn, over_cap: cap != null && est != null && est > cap, ...(o.run_workflows === false ? {} : { hourly: hourlyOf(shots, o, prices, p.price_per_hour, max) }), ...(severalCards(o) ? { assumption: MOST_EXPENSIVE } : {}) }
 }
 
 // ----- a round that already sits on a volume (ADR-044): run in place, never pulled, never written -----
@@ -346,17 +378,17 @@ export async function planVolumeImport(round: string, o: ImportOpts = {}): Promi
   let priceGuess = false
   if (poolPrice == null) { const d = await deps.cardPrice('dearest').catch(() => null); if (d != null) { poolPrice = d; priceGuess = true } }
   const prices = await cardPrices(shots, o)
-  const est = poolPrice == null && shots.some((s) => prices[s] == null) ? null : Math.round(shots.reduce((a, s) => a + graphsBy[s] * (secs / 3600) * ((prices[s] ?? poolPrice) as number), 0) * 100) / 100
+  const est = poolPrice == null && shots.some((s) => prices[s] == null) ? null : Math.round(shots.reduce((a, s) => a + graphsBy[s] * (secs / 3600) * ((prices[s] ?? poolPrice) as number) * countFor(o, s), 0) * 100) / 100
   const capOn = cfg.import_cap_enabled
   const max = capOn ? (o.max_pods ?? cfg.import_max_pods) : (o.max_pods ?? null)
   const cap = capOn ? (o.cost_cap_usd ?? cfg.import_cost_cap_usd) : (o.cost_cap_usd ?? null)
   const remaining = deps.remainingUsd()
   const limit = [cap, remaining].filter((x): x is number => x != null).reduce<number | null>((a, x) => (a == null ? x : Math.min(a, x)), null)
   const over = limit != null && est != null && est > limit
-  const assumption = `${graphs} graph(s) x ${secs} s each (${med.seconds != null ? `the median of ${med.samples} run(s) in the History` : `no run in the History: the default ${volumeround.DEFAULT_SECONDS_PER_GRAPH} s`}) x the pod's hourly price (${poolPrice != null ? (priceGuess ? `$${poolPrice}/h, the dearest card with a price, because the pool card ${poolGpu()} has none in stock right now: the run waits for one to be free` : `$${poolPrice}/h for the pool card ${poolGpu()}`) : 'the pool card has no price'}; a card chosen for a shot is priced at its own).${severalCards(o) ? ` ${MOST_EXPENSIVE}` : ''}`
+  const assumption = `${graphs} graph(s) x ${secs} s each (${med.seconds != null ? `the median of ${med.samples} run(s) in the History` : `no run in the History: the default ${volumeround.DEFAULT_SECONDS_PER_GRAPH} s`}) x the pod's hourly price (${poolPrice != null ? (priceGuess ? `$${poolPrice}/h, the dearest card with a price, because the pool card ${poolGpu()} has none in stock right now: the run waits for one to be free` : `$${poolPrice}/h for the pool card ${poolGpu()}`) : 'the pool card has no price'}; a card chosen for a shot is priced at its own)${shots.some((s) => countFor(o, s) > 1) ? ', times the GPUs on its pod (extra GPUs may shorten a run: not counted)' : ''}.${severalCards(o) ? ` ${MOST_EXPENSIVE}` : ''}`
   const blocked = refused.length ? `${refused.join(', ')} ${refused.length === 1 ? 'is' : 'are'} locked (client-approved, or under 04_GRAPH): listed for reference, never run (Binc's rules).` : over ? `The estimate $${est} passes the ${cap != null && est! > cap ? `cap $${cap}` : `USD ${remaining} left of the agent spend cap`}: raise the cap on purpose, or choose fewer shots.` : est == null ? `The pool card (${poolGpu()}) has no price right now: it is not in stock at the volume's datacenter, or RunPod could not be reached. Choose a card for each shot, or change the default card in Default Configuration.` : undefined
   return { round, shots, price_per_hour: poolPrice, pull_hours: 0, est_total_usd: est, max_pods: max, cost_cap_usd: cap, cap_enabled: capOn, over_cap: over,
-    source: 'volume', volume_id: volumeId, graphs, graphs_by_shot: graphsBy, seconds_per_graph: secs, samples: med.samples, locked: info.locked, refused, remaining_usd: remaining, assumption, ...(blocked ? { blocked } : {}) }
+    hourly: hourlyOf(shots, o, prices, poolPrice, max), source: 'volume', volume_id: volumeId, graphs, graphs_by_shot: graphsBy, seconds_per_graph: secs, samples: med.samples, locked: info.locked, refused, remaining_usd: remaining, assumption, ...(blocked ? { blocked } : {}) }
 }
 
 /** Queue a volume round: NO pull (nothing is copied, nothing on the volume is touched); one run task per shot, with the shot's graph paths as the Workflows panel names them. Guards (b) locked shots and (c) the cap are enforced here, before anything starts. */
@@ -377,12 +409,12 @@ async function importVolumeRound(round: string, o: ImportOpts): Promise<ImportRe
   if (q.imports.some((i) => i.round === round && i.state === 'active')) throw new CoreError(409, `${round} is already being imported: see the queue.`)
   const info = await deps.describeVolumeRound(volumeId, round)
   const imp: ImportRec = { id: newId('imp'), round, approved_by: by, created_at: deps.now().toISOString(), state: 'active', ...(autoOf(o.auto_sync) ? { auto_sync: autoOf(o.auto_sync) } : {}), ...outputsRec(out), max_pods: plan.max_pods, cost_cap_usd: plan.cost_cap_usd, cap_enabled: plan.cap_enabled, est_total_usd: plan.est_total_usd, spent_usd: 0, started_pods: [], shots: [...plan.shots], price_per_hour: plan.price_per_hour,
-    source: 'volume', volume_id: volumeId, graphs: plan.graphs, seconds_per_graph: plan.seconds_per_graph }
+    source: 'volume', volume_id: volumeId, graphs: plan.graphs, seconds_per_graph: plan.seconds_per_graph, ...oomRec(o) }
   q.imports.push(imp)
   const prices = await cardPrices(plan.shots, o)
   for (const shot of plan.shots) {
     const graphs = (info.by_shot[shot] ?? []).filter((g) => !volumeround.isLockedPath(g) && !info.locked.includes(shot))   // paths relative to workflows/, as the pod's panel names them
-    q.tasks.push({ id: newId('t'), import_id: imp.id, round, shot, kind: 'run', state: 'waiting', depends_on: [], pod_id: null, pod_name: null, graphs, ...(cardList(o.cards?.[shot]).length ? { ...taskCards(o, shot), price: prices[shot] ?? null } : {}) })
+    q.tasks.push({ id: newId('t'), import_id: imp.id, round, shot, kind: 'run', state: 'waiting', depends_on: [], pod_id: null, pod_name: null, graphs, ...(cardList(o.cards?.[shot]).length ? { ...taskCards(o, shot), price: prices[shot] ?? null } : {}), ...(await taskGpus(o, shot, prices[shot], plan.price_per_hour)) })
   }
   history.record({ kind: 'change', area: 'import', action: 'queued a volume round', what: `${round} on ${volumeId}`, detail: `${plan.shots.length} shot(s), ${plan.graphs} graph(s), est $${plan.est_total_usd}; run in place, nothing copied or written${outputsWords(out)}`, approved_by: by } as never)
   save(); start()
@@ -407,17 +439,17 @@ export async function importRound(round: string, o: ImportOpts = {}): Promise<Im
   if (!plan.shots.length) throw new CoreError(404, `No shots found in ${round}.`)
   const q = state()
   if (q.imports.some((i) => i.round === round && i.state === 'active')) throw new CoreError(409, `${round} is already being imported: see the queue.`)
-  const imp: ImportRec = { id: newId('imp'), round, approved_by: by, created_at: deps.now().toISOString(), state: 'active', ...(autoOf(o.auto_sync) ? { auto_sync: autoOf(o.auto_sync) } : {}), ...outputsRec(out), max_pods: plan.max_pods, cost_cap_usd: plan.cost_cap_usd, cap_enabled: plan.cap_enabled, est_total_usd: plan.est_total_usd, spent_usd: 0, started_pods: [], shots: [...plan.shots], price_per_hour: plan.price_per_hour }
+  const imp: ImportRec = { id: newId('imp'), round, approved_by: by, created_at: deps.now().toISOString(), state: 'active', ...(autoOf(o.auto_sync) ? { auto_sync: autoOf(o.auto_sync) } : {}), ...outputsRec(out), max_pods: plan.max_pods, cost_cap_usd: plan.cost_cap_usd, cap_enabled: plan.cap_enabled, est_total_usd: plan.est_total_usd, spent_usd: 0, started_pods: [], shots: [...plan.shots], price_per_hour: plan.price_per_hour, ...oomRec(o) }
   const pull: Task = { id: newId('t'), import_id: imp.id, round, shot: null, kind: 'pull', state: 'waiting', depends_on: [], pod_id: null, pod_name: null }
   q.imports.push(imp); q.tasks.push(pull)
   const prices = await cardPrices(plan.shots, o)
-  if (o.run_workflows !== false) for (const shot of plan.shots) q.tasks.push({ id: newId('t'), import_id: imp.id, round, shot, kind: 'run', state: 'waiting', depends_on: [pull.id], pod_id: null, pod_name: null, ...(cardList(o.cards?.[shot]).length ? { ...taskCards(o, shot), price: prices[shot] ?? null } : {}) })
+  if (o.run_workflows !== false) for (const shot of plan.shots) q.tasks.push({ id: newId('t'), import_id: imp.id, round, shot, kind: 'run', state: 'waiting', depends_on: [pull.id], pod_id: null, pod_name: null, ...(cardList(o.cards?.[shot]).length ? { ...taskCards(o, shot), price: prices[shot] ?? null } : {}), ...(await taskGpus(o, shot, prices[shot], plan.price_per_hour)) })
   if (out.generate_outputs) history.record({ kind: 'change', area: 'import', action: 'queued an import with outputs', what: round, detail: `generate the outputs${out.convert_rec709 === false ? ' (tag only: the frames\' signal kept and stated)' : ' (converted to Rec.709)'}${out.publish ? ` and publish them to ${out.publish.slack ? 'S3 and Slack' : 'S3'}` : ''} after each pod's workflows`, approved_by: by } as never)
   save(); start()
   return imp
 }
 
-export interface RoundItem { generate_outputs?: boolean; convert_rec709?: boolean; publish?: ImportOpts['publish']; auto_sync?: boolean | { pull?: boolean; push?: boolean }; round: string; shots?: string[]; cards?: Record<string, string | string[]>; max_pods?: number }
+export interface RoundItem { generate_outputs?: boolean; convert_rec709?: boolean; publish?: ImportOpts['publish']; auto_sync?: boolean | { pull?: boolean; push?: boolean }; round: string; shots?: string[]; cards?: Record<string, string | string[]>; max_pods?: number; gpu_counts?: Record<string, number> }
 /** Several rounds on one approval (the window's and MCP's one path): each round is its own import; `cost_cap_usd` is the TOTAL and is split evenly, so the caps never add up to more.
  *  Every round is planned first, so a bad round or card queues nothing; `max_pods` (per round) may be set per item. */
 export async function importRounds(items: RoundItem[], o: Omit<ImportOpts, 'shots' | 'cards'> = {}): Promise<ImportRec[]> {
@@ -430,7 +462,7 @@ export async function importRounds(items: RoundItem[], o: Omit<ImportOpts, 'shot
   await deps.ensureVolume(o.source === 'volume' ? volumeIdOf(o) : o.volume_id)
   o = { ...o, ...(o.source === 'volume' ? { volume_id: volumeIdOf(o) } : { volume_id: undefined }) }   // done once for all the rounds (a volume round keeps its volume: it is where the round sits)
   const each = o.cost_cap_usd != null ? Math.round((o.cost_cap_usd / items.length) * 100) / 100 : undefined
-  const opts = (i: RoundItem): ImportOpts => ({ ...o, ...(i.auto_sync !== undefined ? { auto_sync: i.auto_sync } : {}), ...(i.generate_outputs !== undefined ? { generate_outputs: i.generate_outputs } : {}), ...(i.convert_rec709 !== undefined ? { convert_rec709: i.convert_rec709 } : {}), ...(i.publish !== undefined ? { publish: i.publish } : {}), shots: i.shots, cards: i.cards, ...(each != null ? { cost_cap_usd: each } : {}), ...(i.max_pods != null ? { max_pods: i.max_pods } : {}) })
+  const opts = (i: RoundItem): ImportOpts => ({ ...o, ...(i.auto_sync !== undefined ? { auto_sync: i.auto_sync } : {}), ...(i.generate_outputs !== undefined ? { generate_outputs: i.generate_outputs } : {}), ...(i.convert_rec709 !== undefined ? { convert_rec709: i.convert_rec709 } : {}), ...(i.publish !== undefined ? { publish: i.publish } : {}), shots: i.shots, cards: i.cards, ...(i.gpu_counts ? { gpu_counts: i.gpu_counts } : {}), ...(each != null ? { cost_cap_usd: each } : {}), ...(i.max_pods != null ? { max_pods: i.max_pods } : {}) })
   for (const i of items) { const p = await planImport(i.round, opts(i)); if (p.refused?.length) throw new CoreError(403, `Refused: ${p.blocked}`); if (p.source === 'volume' && p.over_cap) throw new CoreError(402, `Refused: ${p.blocked}`); if (!p.shots.length) throw new CoreError(404, `No shots found in ${i.round}.`); if (state().imports.some((x) => x.round === i.round && x.state === 'active')) throw new CoreError(409, `${i.round} is already being imported: see the queue.`) }
   const out: ImportRec[] = []
   for (const i of items) out.push(await importRound(i.round, opts(i)))
@@ -477,6 +509,16 @@ export function inputGuard(tasks: Task[], t: Task): string {
   return `held: ${bad.length} runs already failed because their input is not on the volume (${why}). No pod is started for this one; put the files on the volume, then Retry.`
 }
 
+/** Two runs of one import could not write to the volume: no more pods are started for it (a pod that cannot write only bills) until someone looks; Retry starts one anyway. */
+const storageFailed = (t: Task) => t.kind === 'run' && t.state === 'failed' && failures.STORAGE_FAILURE.test(`${t.error ?? ''} ${t.detail ?? ''}`)
+export function storageGuard(tasks: Task[], t: Task): string {
+  if (t.kind !== 'run' || t.skip_input_guard) return ''
+  const bad = tasks.filter(storageFailed)
+  if (bad.length < 2) return ''
+  const why = (bad[0].error || bad[0].detail || '').replace(/\s+/g, ' ').slice(0, 140)
+  return `held: ${bad.length} runs could not write to the volume (${why}). No pod is started for this one; check how full the volume is, then Retry.`
+}
+
 export async function tick(): Promise<void> {
   if (ticking) return
   ticking = true
@@ -492,7 +534,7 @@ export async function tick(): Promise<void> {
         const deps_ = t.depends_on.map((id) => q.tasks.find((x) => x.id === id))
         if (deps_.some((d) => d && (d.state === 'failed' || d.state === 'cancelled' || d.state === 'interrupted'))) { const why = deps_.find((d) => d && (d.state === 'failed' || d.state === 'cancelled' || d.state === 'interrupted')); finish(t, imp, 'failed', `${NOT_STARTED}${why?.error ? `: ${why.error}` : ''}`); dirty = true; continue }
         if (!deps_.every((d) => !d || d.state === 'done')) continue
-        const guard = inputGuard(tasks, t)
+        const guard = inputGuard(tasks, t) || storageGuard(tasks, t)
         if (guard) { t.state = 'held'; t.held_reason = guard; ev(t, guard); dirty = true; continue }
         if (await begin(t, imp, tasks)) dirty = true
       }
@@ -541,7 +583,8 @@ async function follow(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> 
   const hours = (deps.now().getTime() - new Date(t.started_at!).getTime()) / 3_600_000
   imp.spent_usd = Math.round((imp.spent_usd + (t.price ?? imp.price_per_hour ?? 0) * hours) * 100) / 100
   t.detail = `${j.ok} ok, ${failedN} failed of ${j.results.length}`
-  if (j.state !== 'cancelled' && j.results.some((r) => r.state === 'failed' && r.oom) && await escalateTask(t, imp, j)) return true   // out of memory: on to a bigger card, no person needed
+  t.oom = j.results.some((r) => r.state === 'failed' && r.oom) || undefined
+  if (j.state !== 'cancelled' && t.oom && await escalateTask(t, imp, j)) return true   // out of memory: on to a bigger card, no person needed
   const firstErr = j.results.find((r) => r.error && !/is not a (UI )?graph/i.test(r.error))
   finish(t, imp, j.state === 'cancelled' ? 'cancelled' : failedN > 0 ? 'failed' : 'done', failedN > 0 ? `${firstErr?.path}: ${firstErr?.error}` : undefined)
   if (t.state === 'done' && imp.generate_outputs) await startOutputs(t, imp)   // the completion hook: Generate Outputs (then Publish) on this pod
@@ -560,9 +603,17 @@ async function escalateTask(t: Task, imp: ImportRec, j: runflows.RunJob): Promis
     const cur = t.card ?? t.gpu ?? null
     if (n >= cards.MAX_ESCALATIONS) { ev(t, `out of memory on ${cards.nameOf(cur)} after ${n} bigger card${n === 1 ? '' : 's'}: giving up (the limit is ${cards.MAX_ESCALATIONS})`); return false }
     const tried = [...(t.tried_cards ?? []), ...(cur ? [cur] : [])]
+    if (imp.on_oom === 'ask') { ev(t, 'out of memory: not retried by itself, as this import asks. Use Retry With More GPUs on this task.'); return false }
+    const have = t.gpu_count ?? 1, curKey = cur ? cards.keyOf(cur) : null
+    let chosen: cards.RamStep | null = null
+    if (imp.on_oom && curKey) {   // ADR-087: the import said how far to go: more GPUs of the same card, never another card by surprise
+      const most = imp.max_gpus ?? 4, more = imp.on_oom === 'max' ? most : cards.GPU_COUNTS.find((c) => c > have && c <= most)
+      if (!more || more <= have) { ev(t, `out of memory on ${have}x ${cards.nameOf(cur)}: that is the most GPUs this import allows (${most}x)`); return false }
+      chosen = { kind: 'gpus', card: curKey, gpuCount: more, why: `${more} GPUs of the same card (RAM comes with the GPU count)` }
+    }
     // ADR-056 2.4: out of memory is a RAM problem, and RAM comes with the GPU count: first more GPUs of the same card (1 -> 2 -> 4; the runs already chunk smaller by themselves),
     // then a card with more RAM per GPU. The VRAM ladder below is only for a card whose RAM is not known.
-    const ramStep = cur && cards.RAM_GIB_PER_GPU[cards.keyOf(cur) ?? ''] ? cards.escalateRam({ card: cur, gpuCount: t.gpu_count ?? 1, chunk: 1 }) : null
+    const ramStep = chosen ?? (cur && cards.RAM_GIB_PER_GPU[curKey ?? ''] ? cards.escalateRam({ card: cur, gpuCount: have, chunk: 1 }) : null)
     if (ramStep) {
       const left = j.results.filter((r) => r.state !== 'done').map((r) => r.path)
       if (t.pod_id) { try { await deps.stopPod(t.pod_id); ev(t, `stopped ${t.pod_name ?? t.pod_id} (kept, not deleted: its logs and disk stay)`) } catch (e) { ev(t, `could not stop ${t.pod_name ?? t.pod_id}: ${(e as Error).message}`) } }
@@ -571,7 +622,7 @@ async function escalateTask(t: Task, imp: ImportRec, j: runflows.RunJob): Promis
       const text = `out of memory on ${t.gpu_count && t.gpu_count > 1 ? `${t.gpu_count}x ` : ''}${cards.nameOf(cur)}: ${ramStep.why}; ${left.length} graph${left.length === 1 ? '' : 's'} to run again [escalation ${n + 1} of ${cards.MAX_ESCALATIONS}]`
       ev(t, text)
       try { history.record({ kind: 'change', area: 'queue', action: 'out of memory: retried with more RAM', what: `${imp.round}${t.shot ? ` ${t.shot}` : ''}`, detail: text } as never) } catch { /* the History never blocks the queue */ }
-      Object.assign(t, { state: 'waiting', gpus: [ramStep.card!], gpu: ramStep.card, gpu_count: ramStep.gpuCount, card: undefined, price: price ?? t.price, escalations: n + 1, tried_cards: tried, graphs: left, pod_id: null, pod_name: null, job_id: undefined, phase: undefined, error: undefined, detail: undefined, finished_at: undefined, stage: undefined, retry_at: undefined, attempts: undefined })
+      Object.assign(t, { state: 'waiting', gpus: [ramStep.card!], gpu: ramStep.card, gpu_count: ramStep.gpuCount, card: undefined, price: price == null ? t.price : Math.round(price * (ramStep.gpuCount ?? 1) * 100) / 100, escalations: n + 1, tried_cards: tried, graphs: left, pod_id: null, pod_name: null, job_id: undefined, phase: undefined, error: undefined, detail: undefined, finished_at: undefined, stage: undefined, retry_at: undefined, attempts: undefined })
       imp.state = 'active'
       return true
     }
@@ -586,7 +637,7 @@ async function escalateTask(t: Task, imp: ImportRec, j: runflows.RunJob): Promis
     const text = `out of memory on ${cards.nameOf(cur)}: retried on ${cards.nameOf(next[0])}${next.length > 1 ? ` (or ${next.slice(1, 4).map(cards.nameOf).join(', ')}${next.length > 4 ? ', ...' : ''} if it is not free)` : ''}; ${left.length} graph${left.length === 1 ? '' : 's'} to run again [escalation ${n + 1} of ${cards.MAX_ESCALATIONS}]`
     ev(t, text)
     try { history.record({ kind: 'change', area: 'queue', action: 'out of memory: retried on a bigger card', what: `${imp.round}${t.shot ? ` ${t.shot}` : ''}`, detail: `${from}: ${oomRes?.recovery ?? oomRes?.error ?? 'out of memory'} -> ${cards.nameOf(next[0])}` } as never) } catch { /* the History never blocks the queue */ }
-    Object.assign(t, { state: 'waiting', gpus: next, gpu: next[0], card: undefined, price: price ?? t.price, escalations: n + 1, tried_cards: tried, graphs: left, pod_id: null, pod_name: null, job_id: undefined, phase: undefined, error: undefined, detail: undefined, finished_at: undefined, stage: undefined, retry_at: undefined, attempts: undefined })
+    Object.assign(t, { state: 'waiting', gpus: next, gpu: next[0], card: undefined, price: price == null ? t.price : Math.round(price * (t.gpu_count ?? 1) * 100) / 100, escalations: n + 1, tried_cards: tried, graphs: left, pod_id: null, pod_name: null, job_id: undefined, phase: undefined, error: undefined, detail: undefined, finished_at: undefined, stage: undefined, retry_at: undefined, attempts: undefined })
     imp.state = 'active'
     return true
   } catch (e) { ev(t, `out of memory, but the retry on a bigger card could not be set up: ${(e as Error).message}`); return false }
@@ -698,20 +749,20 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
   }
   try {
     const busy = new Set(q().tasks.filter((x) => x.state === 'running' && x.pod_id).map((x) => x.pod_id))
-    const pool = (await deps.volumePods()).filter((p) => !busy.has(p.id))
+    const pool = (await deps.volumePods()).filter((p) => !busy.has(p.id) && (p.gpu_count ?? 1) >= need)   // a run that asks several GPUs never takes a smaller pod
     let pick = (t.gpus?.length || t.gpu) ? undefined : pool.find((p) => p.state === 'running') ?? pool.find((p) => p.state === 'starting') ?? pool.find((p) => p.state === 'off')
     if (!pick && t.reuse_pod) {   // a retry: the pod this task had, when nobody else holds it and it is the card the task wants
       const old = pool.find((p) => p.id === t.reuse_pod), want = t.gpus?.[0] ?? t.gpu, same = !!old && (!want || !old.gpu || cards.gbOf(old.gpu) === cards.gbOf(want) && cards.nameOf(old.gpu).startsWith(cards.nameOf(want).split(' (')[0]))
       t.reuse_pod = undefined
       if (old && same) {
-        if (old.state === 'off') { try { await deps.resumePod(old.id); imp.started_pods.push(old.id); ev(t, `restarted ${old.name} for the retry (the same pod, not a second one)`); pick = { ...old, state: 'running' } } catch (e) { ev(t, `could not restart ${old.name} (${(e as Error).message.slice(0, 120)}): a new pod instead`) } }
+        if (old.state === 'off') { try { await deps.resumePod(old.id); imp.started_pods.push(old.id); t.own_pod = old.id; ev(t, `restarted ${old.name} for the retry (the same pod, not a second one)`); pick = { ...old, state: 'running' } } catch (e) { ev(t, `could not restart ${old.name} (${(e as Error).message.slice(0, 120)}): a new pod instead`) } }
         else pick = old
       }
     }
     let podId: string, podName: string
     if (pick) {
       podId = pick.id; podName = pick.name; if (pick.gpu) t.card = pick.gpu   // the card the reused pod really has
-      if (pick.state === 'off') { await deps.resumePod(pick.id); imp.started_pods.push(pick.id); ev(t, `restarted your stopped pod ${pick.name}${pick.gpu ? ` (${pick.gpu})` : ''}`) } else ev(t, `reusing the pod ${pick.name} (${pick.gpu ? `${pick.gpu}, ` : ''}${pick.state})`)
+      if (pick.state === 'off') { await deps.resumePod(pick.id); imp.started_pods.push(pick.id); t.own_pod = pick.id; ev(t, `restarted your stopped pod ${pick.name}${pick.gpu ? ` (${pick.gpu})` : ''}`) } else ev(t, `reusing the pod ${pick.name} (${pick.gpu ? `${pick.gpu}, ` : ''}${pick.state})`)
     } else {
       // Cards in the person's order, always from the FIRST (so every pod gets the first choice while RunPod has one free; later pods start again from the first). Only a definite no-card goes on to the next card: any other error stops here, so at most ONE pod is made per attempt.
       const order = t.gpus?.length ? t.gpus : [t.gpu]   // [undefined]: the pool's default card
@@ -723,7 +774,7 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
         }
       }
       if (!c) throw noCard
-      justStarted.set(c.id, { at: deps.now().getTime(), gpus: need }); podId = c.id; podName = c.name; t.card = got; imp.started_pods.push(c.id); ev(t, `created pod ${c.name} (${t.gpu_count && t.gpu_count > 1 ? `${t.gpu_count}x ` : ''}${got}) in round ${imp.round}`)
+      justStarted.set(c.id, { at: deps.now().getTime(), gpus: need }); podId = c.id; podName = c.name; t.card = got; imp.started_pods.push(c.id); t.own_pod = c.id; ev(t, `created pod ${c.name} (${t.gpu_count && t.gpu_count > 1 ? `${t.gpu_count}x ` : ''}${got}) in round ${imp.round}`)
       if (imp.auto_sync) { try { if (deps.autoSync(c.id, imp.approved_by, imp.auto_sync)) ev(t, 'Auto sync on for this pod (pull' + (imp.auto_sync.push ? ' and push' : '') + `), named yes: ${imp.approved_by}`) } catch { /* never fails a run */ } }
     }
     if (t.shot) { try { deps.assignShot(podId, imp.round, t.shot); ev(t, `pod card: round ${imp.round}, shot ${t.shot}`) } catch { /* the card label is ours only: never fail a run over it */ } }
@@ -733,7 +784,7 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
     if (/concurrent GPUs/i.test(msg)) learnGpuLimit(msg)
     if (/No card available|concurrent GPUs|limiting requests|Too Many Requests/i.test(msg) && (t.attempts ?? 0) < MAX_CARD_WAITS) {   // RunPod has none free right now: wait and ask again, as the datacenter table says "if we have to wait we have to wait"
       t.attempts = (t.attempts ?? 0) + 1; t.retry_at = new Date(deps.now().getTime() + CARD_RETRY_MS).toISOString()
-      t.stage = /concurrent GPUs/i.test(msg) ? `waiting: the account's GPU limit is reached (${msg.slice(0, 90)}); next at ${t.retry_at.slice(11, 19)} UTC` : /limiting requests|Too Many Requests/i.test(msg) ? `waiting: RunPod is limiting requests; next at ${t.retry_at.slice(11, 19)} UTC` : `waiting for a free ${t.gpus && t.gpus.length > 1 ? t.gpus.join(' or ') : t.gpu || poolGpu()}${t.gpu ? '' : ' (the pool default: no card was chosen for this shot)'} (try ${t.attempts} of ${MAX_CARD_WAITS}, next at ${t.retry_at.slice(11, 19)} UTC)`
+      t.stage = /concurrent GPUs/i.test(msg) ? `waiting: the account's GPU limit is reached (${msg.slice(0, 90)}); next at ${t.retry_at.slice(11, 19)} UTC` : /limiting requests|Too Many Requests/i.test(msg) ? `waiting: RunPod is limiting requests; next at ${t.retry_at.slice(11, 19)} UTC` : `waiting for a free ${need > 1 ? `${need}x ` : ''}${t.gpus && t.gpus.length > 1 ? t.gpus.join(' or ') : t.gpu || poolGpu()}${t.gpu ? '' : ' (the pool default: no card was chosen for this shot)'} (try ${t.attempts} of ${MAX_CARD_WAITS}, next at ${t.retry_at.slice(11, 19)} UTC)`
       if (t.attempts === 1) ev(t, `no card free right now: ${msg.slice(0, 160)}. Waiting and asking again every minute.`)
       return true
     }
@@ -796,11 +847,57 @@ export function retryTask(id: string): Task {
   const t = state().tasks.find((x) => x.id === id); if (!t) throw new CoreError(404, `No such task: ${id}`)
   if (live(t) && t.state !== 'held' && t.state !== 'interrupted') throw new CoreError(409, `Task ${id} is ${t.state}: nothing to retry.`)
   const before = t.kind === 'run' && t.pod_id ? t.pod_id : undefined   // the retry asks for this pod first (begin), so a retry does not leave a second pod billing next to the first
-  Object.assign(t, { skip_input_guard: t.state === 'held' && /input is not on the volume/.test(t.held_reason ?? '') ? true : undefined, state: 'waiting', error: undefined, detail: undefined, held_reason: undefined, job_id: undefined, phase: undefined, pod_id: null, pod_name: null, finished_at: undefined, reuse_pod: before })
+  Object.assign(t, { skip_input_guard: t.state === 'held' && /input is not on the volume|could not write to the volume/.test(t.held_reason ?? '') ? true : undefined, state: 'waiting', error: undefined, detail: undefined, held_reason: undefined, job_id: undefined, phase: undefined, pod_id: null, pod_name: null, finished_at: undefined, reuse_pod: before, oom: undefined })
   // retrying a pull also puts back the runs that failed only because it did not finish
   if (t.kind === 'pull') for (const r of state().tasks) if (r.import_id === t.import_id && r.kind === 'run' && r.state === 'failed' && (!!r.error?.startsWith(NOT_STARTED) || r.error === 'Its pull did not finish.')) Object.assign(r, { state: 'waiting', error: undefined, finished_at: undefined, events: [...(r.events ?? []), { at: deps.now().toISOString(), text: 'its pull was retried: waiting for it again' }] })
   const imp = state().imports.find((i) => i.id === t.import_id)!; imp.state = 'active'
   save(); start(); return t
+}
+
+const GPU_CHANGE_STATES: TaskState[] = ['failed', 'held', 'interrupted', 'cancelled', 'waiting']
+/** The card a task ran on or asks for, as a key; null when it takes whatever the pool gives. */
+const taskCardKey = (t: Task) => cards.keyOf(t.card ?? t.gpu ?? '') ?? cards.keyOf(poolGpu())
+const runTaskOf = (id: string): Task => {
+  const t = state().tasks.find((x) => x.id === id); if (!t) throw new CoreError(404, `No such task: ${id}`)
+  if (t.kind !== 'run') throw new CoreError(400, 'Only a run takes more GPUs: a pull needs none.')
+  if (!GPU_CHANGE_STATES.includes(t.state)) throw new CoreError(409, `Task ${id} is ${t.state}: its GPUs cannot change now.`)
+  return t
+}
+/** What a task can be run again with, and what each costs per hour (ADR-087). `oom`: it failed on memory, so more GPUs can help. */
+export async function gpuOptions(id: string): Promise<{ current: number; oom: boolean; card: string | null; options: { gpus: number; usd_per_hour: number | null }[] }> {
+  const t = runTaskOf(id), key = taskCardKey(t)
+  const unit = await deps.cardPrice(key ?? poolGpu()).catch(() => null)
+  return { current: t.gpu_count ?? 1, oom: !!t.oom, card: key ? cards.nameOf(key) : null, options: cards.GPU_COUNTS.map((n) => ({ gpus: n, usd_per_hour: unit == null ? null : Math.round(unit * n * 100) / 100 })) }
+}
+/**
+ * Run a task with another GPU count, a person's choice (ADR-087): retries a failed, held, interrupted or cancelled run with the graphs that did not finish, or changes a waiting one (Use 2x Instead).
+ * The pod it failed on is stopped when this import started it and nothing else runs there; it is never deleted.
+ */
+export async function retryWithGpus(id: string, gpuCount: number): Promise<Task> {
+  if (!cards.GPU_COUNTS.includes(gpuCount)) throw new CoreError(400, `GPUs per pod is ${cards.GPU_COUNTS.join(', ')} (got ${JSON.stringify(gpuCount)}).`)
+  const first = runTaskOf(id), key = taskCardKey(first)
+  const unit = await deps.cardPrice(key ?? poolGpu()).catch(() => null)
+  const t = runTaskOf(id)   // asked again: the scheduler may have started it while the price was read
+  const imp = state().imports.find((i) => i.id === t.import_id)!
+  const failedPod = t.state === 'waiting' ? null : t.pod_id, failedName = t.pod_name ?? t.pod_id
+  const results = t.job_id ? deps.runJob(t.job_id)?.results : undefined
+  const left = results?.filter((r) => r.state !== 'done').map((r) => r.path)
+  const was = `${t.gpu_count ?? 1}x`
+  Object.assign(t, {
+    state: 'waiting', gpu_count: gpuCount, price: unit == null ? t.price : Math.round(unit * gpuCount * 100) / 100, ...(key ? { gpu: key, gpus: [key] } : {}), ...(left?.length ? { graphs: left } : {}),
+    skip_input_guard: t.state === 'held' && /input is not on the volume|could not write to the volume/.test(t.held_reason ?? '') ? true : t.skip_input_guard,
+    card: undefined, error: undefined, detail: undefined, held_reason: undefined, job_id: undefined, phase: undefined, pod_id: null, pod_name: null, finished_at: undefined, stage: undefined, retry_at: undefined, attempts: undefined, reuse_pod: undefined, oom: undefined, failure: undefined,
+  })
+  const text = `asked for ${gpuCount}x${key ? ` ${cards.nameOf(key)}` : ''} (was ${was})${left?.length ? `; ${left.length} graph${left.length === 1 ? '' : 's'} that did not finish` : ''}`
+  ev(t, text)
+  imp.state = 'active'
+  try { history.record({ kind: 'change', area: 'queue', action: 'run asked with more or fewer GPUs', what: `${imp.round}${t.shot ? ` ${t.shot}` : ''}`, detail: text } as never) } catch { /* the History never blocks the queue */ }
+  save()
+  if (failedPod && (t.own_pod === failedPod || imp.started_pods.includes(failedPod)) && !state().tasks.some((x) => x.id !== t.id && x.state === 'running' && x.pod_id === failedPod)) {
+    try { await deps.stopPod(failedPod); ev(t, `stopped ${failedName} (kept, not deleted: its logs and disk stay)`) } catch (e) { ev(t, `could not stop ${failedName}: ${(e as Error).message}`) }
+    save()
+  }
+  start(); return t
 }
 
 /**

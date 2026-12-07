@@ -272,7 +272,7 @@ test.describe('Rounds: a round holds a series of pods (ADR-039)', () => {
     expect(await answerConfirm(page, false)).toContain('brynley-comfy-2026-11-06')
     await expect(round.getByTestId('pod-card')).toHaveCount(1)
     await round.getByTestId('round-delete').click()
-    await answerConfirm(page, true)
+    await page.getByTestId('confirm-alt').click()   // the round only: its stopped pod is not deleted (round-delete.spec.js has the other choice)
     await expect(round).toHaveCount(0)
     await expect(podCard(page, 'ComfyUI-Batch')).toBeVisible()   // the pod is still there, in "No round"
   })
