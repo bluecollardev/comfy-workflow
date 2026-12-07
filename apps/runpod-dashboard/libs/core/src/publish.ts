@@ -33,7 +33,7 @@ export const DEFAULT_MESSAGE = 'Approved by {approved_by} on {date}\n{count} fil
 export const DESTINATION_NOTE = 'Lucas, 2026-11-19: Panama exchange bucket, returns/BKK/'
 export const PUBLISH_DEFAULTS = {
   s3: { bucket: '', prefix: 'returns/BKK/', region: '', endpoint: '', credentials: 'panama' as 'app' | 'panama', presign_hours: 72, transfer: 'auto' as Transfer, /** pods the uploads may use (empty = any running pod on the volume), best first by load */ transfer_pods: [] as string[], /** how many pods one job spreads its shots over at once */ parallel_pods: 2 },   // the bucket is the Panama exchange bucket's setting (not a second copy here), see effective()
-  slack: { channel: '', username: 'RunPod Manager', workspace_name: 'Beinghuman', workspace_url: 'https://beinghuman-hq.slack.com', preview_frame: true, volume_source: true, per_shot: true, file_links: true, file_link_count: 10, folder_link: true },
+  slack: { channel: '', username: 'RunPod Manager', workspace_name: 'Beinghuman', workspace_url: 'https://beinghuman-hq.slack.com', preview_frame: true, volume_source: true, per_shot: true, file_links: true, file_link_count: 10, folder_link: true, /** messages for the Queue's jobs when they end (slackjobs.ts): which jobs, none until chosen */ jobs_render: false, jobs_run: false, jobs_queue: false, jobs_transfer: false, jobs_pods: false, /** ...and when */ jobs_started: false, jobs_done: true, jobs_failed: true, jobs_cancelled: false },
   defaults: { targets: [] as Target[], message: DEFAULT_MESSAGE },
 }
 export type Target = 's3' | 'slack'
@@ -56,7 +56,7 @@ const TITLE = '*Published from RunPod Manager*'
 interface Stored { s3?: Partial<typeof PUBLISH_DEFAULTS.s3>; slack?: Partial<typeof PUBLISH_DEFAULTS.slack>; defaults?: { targets?: Target[]; message?: string } }
 export interface PublicSettings {
   s3: { /** where files go under the prefix: as they are, or the BKK return layout (round / shot / clip), default by prefix */ layout: layout.Layout; bucket: string; prefix: string; region: string; endpoint: string; credentials: 'app' | 'panama'; access_key_hint: string; presign_hours: number; transfer: Transfer; transfer_pods: string[]; parallel_pods: number; ready: boolean; problem?: string; /** documentation, not a gate: who confirmed the default destination */ note?: string; destination_confirmed?: string }
-  slack: { channel: string; username: string; workspace_name: string; workspace_url: string; /** post the first frame of what was published as an image (needs ffmpeg and S3) */ preview_frame: boolean; /** say where on the RunPod volume the files came from (never a link to a file, never a key) */ volume_source: boolean; /** one Slack message per shot (default on for the BKK return) or one per run */ per_shot: boolean; /** expiring links to the first `file_link_count` files (default on) */ file_links: boolean; file_link_count: number; /** a link to the destination folder in the AWS console (default on) */ folder_link: boolean; webhook_hint: string; ready: boolean; problem?: string }
+  slack: { channel: string; username: string; workspace_name: string; workspace_url: string; /** post the first frame of what was published as an image (needs ffmpeg and S3) */ preview_frame: boolean; /** say where on the RunPod volume the files came from (never a link to a file, never a key) */ volume_source: boolean; /** one Slack message per shot (default on for the BKK return) or one per run */ per_shot: boolean; /** expiring links to the first `file_link_count` files (default on) */ file_links: boolean; file_link_count: number; /** a link to the destination folder in the AWS console (default on) */ folder_link: boolean; webhook_hint: string; ready: boolean; problem?: string; jobs_render: boolean; jobs_run: boolean; jobs_queue: boolean; jobs_transfer: boolean; jobs_pods: boolean; jobs_started: boolean; jobs_done: boolean; jobs_failed: boolean; jobs_cancelled: boolean }
   defaults: { targets: Target[]; message: string }
 }
 
@@ -237,14 +237,14 @@ export async function settings(): Promise<PublicSettings> {
   const saved = await readJson<Stored>(cfgFile(), {}), usesDefault = e.s3.credentials === 'panama' && !saved.s3?.bucket
   return {
     s3: { layout: e.s3.layout, bucket: e.s3.bucket, prefix: e.s3.prefix, region: e.s3.region, endpoint: e.s3.endpoint, credentials: e.s3.credentials, access_key_hint: settingsEnv.secretHint(secret('PUBLISH_S3_ACCESS_KEY_ID')), presign_hours: e.s3.presign_hours, transfer: e.s3.transfer, transfer_pods: [...e.s3.transfer_pods], parallel_pods: e.s3.parallel_pods, ready: !sp, ...(sp ? { problem: sp } : {}), ...(usesDefault ? { note: DESTINATION_NOTE, destination_confirmed: DESTINATION_NOTE } : {}) },
-    slack: { channel: e.slack.channel, username: e.slack.username, workspace_name: e.slack.workspace_name, workspace_url: e.slack.workspace_url, preview_frame: e.slack.preview_frame, volume_source: e.slack.volume_source, per_shot: e.slack.per_shot, file_links: e.slack.file_links, file_link_count: e.slack.file_link_count, folder_link: e.slack.folder_link, webhook_hint: settingsEnv.secretHint(secret('PUBLISH_SLACK_WEBHOOK_URL')), ready: !lp, ...(lp ? { problem: lp } : {}) },
+    slack: { channel: e.slack.channel, username: e.slack.username, workspace_name: e.slack.workspace_name, workspace_url: e.slack.workspace_url, preview_frame: e.slack.preview_frame, volume_source: e.slack.volume_source, per_shot: e.slack.per_shot, file_links: e.slack.file_links, file_link_count: e.slack.file_link_count, folder_link: e.slack.folder_link, ...Object.fromEntries(JOB_KEYS.map((k) => [k, e.slack[k]])) as Record<(typeof JOB_KEYS)[number], boolean>, webhook_hint: settingsEnv.secretHint(secret('PUBLISH_SLACK_WEBHOOK_URL')), ready: !lp, ...(lp ? { problem: lp } : {}) },
     defaults: e.defaults,
   }
 }
 
 export interface SettingsInput {
   s3?: { layout?: string; bucket?: string; prefix?: string; region?: string; endpoint?: string; credentials?: string; presign_hours?: number; transfer?: string; transfer_pods?: string[]; parallel_pods?: number; access_key_id?: string; secret_access_key?: string }
-  slack?: { channel?: string; username?: string; workspace_name?: string; workspace_url?: string; preview_frame?: boolean; volume_source?: boolean; file_links?: boolean; file_link_count?: number; folder_link?: boolean; per_shot?: boolean; webhook_url?: string }
+  slack?: { channel?: string; username?: string; workspace_name?: string; workspace_url?: string; preview_frame?: boolean; volume_source?: boolean; file_links?: boolean; file_link_count?: number; folder_link?: boolean; per_shot?: boolean; jobs_render?: boolean; jobs_run?: boolean; jobs_queue?: boolean; jobs_transfer?: boolean; jobs_pods?: boolean; jobs_started?: boolean; jobs_done?: boolean; jobs_failed?: boolean; jobs_cancelled?: boolean; webhook_url?: string }
   defaults?: { targets?: string[]; message?: string }
   clear?: ('s3_keys' | 'slack_webhook')[]
 }
@@ -266,7 +266,7 @@ export async function setSettings(input: SettingsInput): Promise<PublicSettings>
     if (!(typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 25)) throw bad('slack.file_link_count is a whole number from 1 to 25')
     ;((st.slack ??= {}) as Record<string, unknown>).file_link_count = n; changedNames.push('slack.file_link_count')
   }
-  for (const k of ['preview_frame', 'volume_source', 'file_links', 'folder_link', 'per_shot'] as const) {
+  for (const k of ['preview_frame', 'volume_source', 'file_links', 'folder_link', 'per_shot', ...JOB_KEYS] as const) {
     const v = i.slack?.[k]; if (v === undefined) continue
     if (typeof v !== 'boolean') throw bad(`slack.${k} is true or false`)
     ;((st.slack ??= {}) as Record<string, unknown>)[k] = v; changedNames.push(`slack.${k}`)
@@ -372,6 +372,14 @@ export async function test(o: { target?: string }): Promise<{ ok: boolean; detai
   const r = await postSlack(TEST_MESSAGE)
   return r.ok ? { ok: true, detail: `Posted the test message to ${s.slack.workspace_name}${s.slack.channel ? `: ${s.slack.channel}` : ''}` } : { ok: false, detail: r.error }
 }
+
+export const JOB_KEYS = ['jobs_render', 'jobs_run', 'jobs_queue', 'jobs_transfer', 'jobs_pods', 'jobs_started', 'jobs_done', 'jobs_failed', 'jobs_cancelled'] as const
+/** What the job messages (slackjobs.ts) are allowed to say, and whether Slack is set up. */
+export async function jobMessageOptions(): Promise<{ ready: boolean; groups: Record<'render' | 'run' | 'queue' | 'transfer' | 'pods', boolean>; outcomes: Record<'started' | 'done' | 'failed' | 'cancelled', boolean> }> {
+  const s = (await effective()).slack
+  return { ready: !!secret('PUBLISH_SLACK_WEBHOOK_URL'), groups: { render: s.jobs_render, run: s.jobs_run, queue: s.jobs_queue, transfer: s.jobs_transfer, pods: s.jobs_pods }, outcomes: { started: s.jobs_started, done: s.jobs_done, failed: s.jobs_failed, cancelled: s.jobs_cancelled } }
+}
+export const postJobMessage = (text: string): Promise<{ ok: true } | { ok: false; error: string }> => postSlack(redact(text))
 
 /** One HTTPS POST of the JSON to the webhook: 15 s timeout, one retry on a network error. Errors say what happened, never where. */
 async function postSlack(text: string, blocks?: unknown[]): Promise<{ ok: true } | { ok: false; error: string }> {

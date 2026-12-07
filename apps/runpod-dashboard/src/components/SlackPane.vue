@@ -39,6 +39,15 @@
         <div v-if="countBad" class="text-danger small" data-testid="slack-file-link-count-error">{{ $t('publish.links.countBad') }}</div>
         <div class="form-text mt-0 ms-4" data-testid="slack-file-links-help">{{ $t('publish.links.filesHelp') }}</div>
       </div>
+      <div v-if="hasJobs" class="mt-2 border rounded p-2" data-testid="slack-jobs">
+        <div class="d-flex align-items-center gap-2"><span class="small fw-semibold">{{ $t('publish.jobs.title') }}</span>
+          <BButton variant="link" size="sm" class="p-0" data-testid="slack-jobs-everything" @click="JOB_KEYS.forEach((k) => (form[k] = true))">{{ $t('publish.jobs.everything') }}</BButton></div>
+        <div class="form-text mt-0 mb-1" data-testid="slack-jobs-help">{{ $t('publish.jobs.help') }}</div>
+        <div class="small">{{ $t('publish.jobs.which') }}</div>
+        <div class="d-flex flex-wrap gap-3"><label v-for="k in JOB_GROUPS" :key="k" class="d-flex align-items-center gap-2 small mb-0"><input v-model="form[`jobs_${k}`]" type="checkbox" class="form-check-input mt-0" :data-testid="`slack-jobs-${k}`" />{{ $t(`publish.jobs.${k}`) }}</label></div>
+        <div class="small mt-1">{{ $t('publish.jobs.when') }}</div>
+        <div class="d-flex flex-wrap gap-3"><label v-for="k in JOB_OUTCOMES" :key="k" class="d-flex align-items-center gap-2 small mb-0"><input v-model="form[`jobs_${k}`]" type="checkbox" class="form-check-input mt-0" :data-testid="`slack-jobs-${k}`" />{{ $t(`publish.jobs.${k}`) }}</label></div>
+      </div>
       <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
         <BButton variant="primary" size="sm" :disabled="saving" data-testid="publish-slack-save" @click="save()"><BSpinner v-if="saving" small class="me-1" />{{ $t('publish.save') }}</BButton>
         <span v-if="savedFlag" class="small text-success" data-testid="publish-slack-saved">{{ $t('publish.saved') }}</span>
@@ -66,6 +75,9 @@ import { publishAPI } from '../api/publish'
 
 const store = usePublishStore(), confirm = useConfirmStore()
 const form = ref(null), webhook = ref('')
+const JOB_GROUPS = ['run', 'render', 'queue', 'transfer', 'pods'], JOB_OUTCOMES = ['started', 'done', 'failed', 'cancelled']
+const JOB_KEYS = [...JOB_GROUPS, ...JOB_OUTCOMES].map((k) => `jobs_${k}`)
+const hasJobs = computed(() => typeof store.settings.slack?.jobs_run === 'boolean')   // an older core posts publish messages only
 const hasPerShot = computed(() => typeof store.settings.slack?.per_shot === 'boolean')   // an older core posts one message per publish
 const hasLinks = computed(() => typeof store.settings.slack?.file_links === 'boolean')   // an older core has no link settings
 const countBad = computed(() => hasLinks.value && !!form.value && form.value.file_links && !(Number.isInteger(form.value.file_link_count) && form.value.file_link_count >= 1 && form.value.file_link_count <= 25))
@@ -73,8 +85,8 @@ const hasVolumeSource = computed(() => typeof store.settings.slack?.volume_sourc
 const hasPreview = computed(() => typeof store.settings.slack?.preview_frame === 'boolean')   // an older core has no preview setting
 const saving = ref(false), savedFlag = ref(false), error = ref(''), errField = ref(''), testing = ref(false), result = ref(null)
 /** Edited and not saved: the test acts on the saved settings, so it waits for Save. */
-const dirty = computed(() => { const s = store.settings.slack, f = form.value; return !!f && (!!webhook.value || f.workspace_name !== (s.workspace_name || 'Beinghuman') || f.workspace_url !== (s.workspace_url || 'https://beinghuman-hq.slack.com') || (f.channel || '') !== (s.channel || '') || (f.username || '') !== (s.username || '') || (hasPreview.value && f.preview_frame !== (s.preview_frame !== false)) || (hasVolumeSource.value && f.volume_source !== (s.volume_source !== false)) || (hasPerShot.value && f.per_shot !== (s.per_shot !== false)) || (hasLinks.value && (f.file_links !== (s.file_links !== false) || f.folder_link !== (s.folder_link !== false) || f.file_link_count !== (s.file_link_count ?? 10)))) })
-function fill() { const s = store.settings.slack; form.value = { workspace_name: s.workspace_name || 'Beinghuman', workspace_url: s.workspace_url || 'https://beinghuman-hq.slack.com', channel: s.channel || '', username: s.username || '', ...(typeof s.preview_frame === 'boolean' ? { preview_frame: s.preview_frame } : {}), ...(typeof s.volume_source === 'boolean' ? { volume_source: s.volume_source } : {}), ...(typeof s.per_shot === 'boolean' ? { per_shot: s.per_shot } : {}), ...(typeof s.file_links === 'boolean' ? { file_links: s.file_links, folder_link: s.folder_link !== false, file_link_count: s.file_link_count ?? 10 } : {}) } }
+const dirty = computed(() => { const s = store.settings.slack, f = form.value; return !!f && (!!webhook.value || (hasJobs.value && JOB_KEYS.some((k) => f[k] !== (s[k] === true))) || f.workspace_name !== (s.workspace_name || 'Beinghuman') || f.workspace_url !== (s.workspace_url || 'https://beinghuman-hq.slack.com') || (f.channel || '') !== (s.channel || '') || (f.username || '') !== (s.username || '') || (hasPreview.value && f.preview_frame !== (s.preview_frame !== false)) || (hasVolumeSource.value && f.volume_source !== (s.volume_source !== false)) || (hasPerShot.value && f.per_shot !== (s.per_shot !== false)) || (hasLinks.value && (f.file_links !== (s.file_links !== false) || f.folder_link !== (s.folder_link !== false) || f.file_link_count !== (s.file_link_count ?? 10)))) })
+function fill() { const s = store.settings.slack; form.value = { workspace_name: s.workspace_name || 'Beinghuman', workspace_url: s.workspace_url || 'https://beinghuman-hq.slack.com', channel: s.channel || '', username: s.username || '', ...(typeof s.preview_frame === 'boolean' ? { preview_frame: s.preview_frame } : {}), ...(typeof s.volume_source === 'boolean' ? { volume_source: s.volume_source } : {}), ...(typeof s.per_shot === 'boolean' ? { per_shot: s.per_shot } : {}), ...(typeof s.file_links === 'boolean' ? { file_links: s.file_links, folder_link: s.folder_link !== false, file_link_count: s.file_link_count ?? 10 } : {}) }; if (hasJobs.value) for (const j of JOB_KEYS) form.value[j] = s[j] === true }
 onMounted(async () => { await store.loadSettings(); if (!store.old) fill() })
 const fieldError = (f) => (errField.value === `slack.${f}` ? error.value.replace(/^[\w.]+:\s*/, '') : '')
 async function save(extra = {}) {

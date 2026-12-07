@@ -13,7 +13,7 @@ import { historyFile } from './paths.js'
 
 export type PodAction = 'created' | 'started' | 'stopped' | 'recreated' | 'renamed' | 'moved' | 'deleted'
 export interface PodEvent { ts: string; kind: 'pod'; action: PodAction; pod_id: string; name: string; gpu?: string; datacenter?: string; cost_per_hr?: number | null; detail?: string }
-export interface JobEvent { ts: string; kind: 'job'; job: 'pull' | 'remove' | 'browse' | 'erase' | 'clone' | 'fetch' | 'delete-models' | 'sync' | 'run' | 'queue' | 'render' | 'publish'; state: 'done' | 'failed' | 'cancelled' | 'interrupted'; started_at?: string; what: string; pod_id?: string; pod_name?: string; files?: number; bytes?: number; detail?: string; error?: string
+export interface JobEvent { ts: string; kind: 'job'; job: 'pull' | 'remove' | 'browse' | 'erase' | 'clone' | 'fetch' | 'delete-models' | 'sync' | 'run' | 'queue' | 'render' | 'publish'; state: 'done' | 'failed' | 'cancelled' | 'interrupted'; started_at?: string; what: string; pod_id?: string; pod_name?: string; files?: number; bytes?: number; detail?: string; error?: string; /** what was made, in a few words (Slack job messages) */ made?: string
   /** What started a sync run (ADR-046): 'auto-sync:output' (a run's files, pulled at once), 'auto-sync:feed' (the change feed), 'auto-sync:reconcile' (found by the reconciler), 'auto-sync:push' (this PC's watcher), 'auto-sync:enable' (the catch-up pull when Auto sync was turned on). Absent: a person pressed Sync. Old entries have none. */
   trigger?: string }
 /** A change to something that is not a pod or a job: a volume made, resized, deleted or made the default; the configuration saved or imported; a shot pack imported; an adapter saved. */
@@ -36,13 +36,25 @@ const changed = () => { for (const l of listeners) { try { l() } catch { /* a li
 
 const MAX_LINES = 5000   // the file is trimmed to the newest this many when it grows past 1.5 times it
 
+const recorded = new Set<(e: HistoryEvent) => void>()
+/** Call `cb` with every event this process records (Slack job messages). Returns the unsubscribe. */
+export function onRecord(cb: (e: HistoryEvent) => void): () => void { recorded.add(cb); return () => { recorded.delete(cb) } }
+
+/** A job that is starting. Nothing is written to History (it holds what ended); only listeners hear it (Slack job messages). */
+export interface StartNote { kind: string; what: string; pod_name?: string; trigger?: string }
+const starts = new Set<(s: StartNote) => void>()
+export function onStart(cb: (s: StartNote) => void): () => void { starts.add(cb); return () => { starts.delete(cb) } }
+export function announce(s: StartNote): void { for (const l of starts) { try { l(s) } catch { /* a listener never breaks a job */ } } }
+
 export function record(e: Without<HistoryEvent>, now: () => Date = () => new Date()): void {
   try {
     if (e.kind === 'pod' && sameAsLast(e.pod_id, e.action, e.ts ? new Date(e.ts) : now())) return   // observed and recorded for the same change: once
     const f = historyFile()
     mkdirSync(dirname(f), { recursive: true })
     const who = origin.getStore()
-    appendFileSync(f, JSON.stringify({ ...e, ts: e.ts ?? now().toISOString(), ...(who?.source && e.source === undefined ? { source: who.source } : {}), ...(who?.tool && !e.tool ? { tool: who.tool } : {}), ...(who?.approved_by && !e.approved_by ? { approved_by: who.approved_by } : {}) }) + '\n')
+    const full = { ...e, ts: e.ts ?? now().toISOString(), ...(who?.source && e.source === undefined ? { source: who.source } : {}), ...(who?.tool && !e.tool ? { tool: who.tool } : {}), ...(who?.approved_by && !e.approved_by ? { approved_by: who.approved_by } : {}) } as HistoryEvent
+    appendFileSync(f, JSON.stringify(full) + '\n')
+    for (const l of recorded) { try { l(full) } catch { /* a listener never breaks a record */ } }
     trim(f)
     changed()
   } catch { /* never in the way */ }
