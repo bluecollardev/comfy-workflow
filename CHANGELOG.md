@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.4 (2026-12-07)
+
+- **fix(outputs): room under the Both / Left Eye / Right Eye buttons** of DPX Frame Outputs.
+
 ## v1.11.3 (2026-12-07)
 
 - **fix(image): an odd-sized video no longer comes out empty.** OCIO Write pads one column or row (the edge pixel repeated; nothing scaled, no value changed) when x264 / x265 need even sizes; a 963x269 side-by-side proxy was a 0-byte file and failed the run. Node packs `packs-2026-12-07`; pod image 1.11.3, which also carries the `frame_interpolation` mapping. Not yet run on a pod.

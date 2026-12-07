@@ -407,6 +407,7 @@ watch(() => props.files, () => { current.value = null; dpx.value = null; eyePair
 .pairframe { cursor: default; display: flex; flex-direction: column; gap: 0.2rem; }
 .pairbtns .btn { font-size: 0.7rem; flex: 1; }
 .eyeheading { margin: 0.6rem 0 0.1rem; font-size: 0.85rem; font-weight: 600; color: var(--bs-secondary-color); border-bottom: 1px solid var(--bs-border-color); padding-bottom: 0.2rem; overflow-wrap: anywhere; }
+.eyeheading:has(.btn-group) { padding-bottom: 0.55rem; margin-bottom: 0.35rem; }
 .eyeph .stilltag { position: absolute; right: 0.4rem; bottom: 0.4rem; z-index: 2; font-size: 0.75rem; padding: 0 0.4rem; border-radius: 0.25rem; background: rgba(0, 0, 0, 0.7); color: #fff; }
 .eyeph.filled { position: relative; padding: 0; overflow: hidden; border-style: solid; background: #20232a; cursor: pointer; }
 .eyeph.filled.video { display: block; position: relative; }
