@@ -78,6 +78,13 @@
     <!-- 2. Choose shots -->
     <template v-else-if="step === 2">
       <div class="small fw-semibold mb-1">{{ isVolume ? $t('importRound.shotsVolume') : $t('importRound.shots') }}</div>
+      <div v-if="(runWorkflows || isVolume) && allShots.length" class="d-flex align-items-center gap-2 small flex-wrap border rounded p-2 mb-2" data-testid="import-round-all-shots">
+        <span class="fw-semibold">{{ $t('importRound.allShots') }}</span>
+        <BButton :variant="allCards.length ? 'outline-success' : 'outline-light'" size="sm" data-testid="import-round-all-card" @click="cardModal = true"><i class="fa-solid fa-microchip me-1"></i>{{ $t('importRound.cardAll') }}</BButton>
+        <span v-if="allCards.length" data-testid="import-round-all-card-chosen"><strong>{{ allCardLabel }}</strong><span class="text-body-secondary"> · {{ dcChoice }}</span></span>
+        <label class="mb-0 ms-auto" for="irs-gpus">{{ $t('importRound.gpusPerPod') }}</label>
+        <BFormSelect id="irs-gpus" :model-value="allGpus" :options="allGpuOptions" size="sm" style="width: 7rem" data-testid="import-round-all-gpus" @update:model-value="setAllGpus" />
+      </div>
       <label v-if="allShots.length > 1" class="d-flex align-items-center gap-2 small mb-1" for="irs-all">   <!-- above the checkbox column of the shots -->
         <input id="irs-all" type="checkbox" class="form-check-input mt-0" :checked="allShotsPicked" :indeterminate.prop="pickedCount > 0 && !allShotsPicked" data-testid="import-round-shots-select-all" @change="toggleAllShots($event.target.checked)" />{{ $t('importRound.selectAll') }}
       </label>
@@ -286,6 +293,11 @@ const gpusPerPod = ref(1), onOom = ref('step'), maxGpus = ref(4), shotGpus = ref
 const gpuOptions = [1, 2, 4].map((n) => ({ value: n, text: `${n}x` })), maxGpuOptions = [2, 4].map((n) => ({ value: n, text: `${n}x` }))
 const shotGpuOptions = computed(() => [{ value: 0, text: t('importRound.gpusDefault', { n: gpusPerPod.value }) }, ...gpuOptions])
 const oomOptions = computed(() => ['step', 'max', 'ask'].map((v) => ({ value: v, text: t(`importRound.oom_${v}`) })))
+/** one choice for every shot: the shots' own counts are cleared, so all follow it */
+const setAllGpus = (n) => { if (!n) return; gpusPerPod.value = n; shotGpus.value = {} }
+const mixedGpus = computed(() => Object.keys(shotGpus.value).length > 0)
+const allGpus = computed(() => (mixedGpus.value ? 0 : gpusPerPod.value))   // 0 = the shots differ: any choice then sets them all
+const allGpuOptions = computed(() => (mixedGpus.value ? [{ value: 0, text: t('importRound.gpusMixed') }, ...gpuOptions] : gpuOptions))
 const setShotGpus = (r, s, n) => { const m = { ...shotGpus.value }; if (n) m[`${r}::${s}`] = n; else delete m[`${r}::${s}`]; shotGpus.value = m }
 const shotGpusFor = (r) => Object.fromEntries([...(picked.value.get(r) || [])].filter((s) => shotGpus.value[`${r}::${s}`]).map((s) => [s, shotGpus.value[`${r}::${s}`]]))
 const gpuRoundKey = (r) => (Object.keys(shotGpusFor(r)).length ? { gpu_counts: shotGpusFor(r) } : {})

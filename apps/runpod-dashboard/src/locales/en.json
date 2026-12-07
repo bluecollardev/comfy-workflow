@@ -194,6 +194,7 @@
     "round": "Round",
     "shot": "Shot",
     "allShots": "All Shots",
+    "gpusMixed": "Mixed",
     "shotPlaceholder": "type or pick a shot",
     "shotPick": "The shot this pod works on",
     "roundNone": "No round",
@@ -1207,6 +1208,8 @@
     "state": { "pending": "waiting", "running": "running", "done": "done", "failed": "failed", "skipped": "skipped" }
   },
   "importRound": {
+    "allShots": "All Shots",
+    "gpusMixed": "Mixed",
     "gpusPerPod": "GPUs Per Pod",
     "gpusDefault": "Default ({n}x)",
     "onOom": "If A Run Runs Out Of Memory",

@@ -18,6 +18,12 @@ test('Import Round: GPUs per pod, per shot, and the out-of-memory choice are sen
   await expect(dlg.getByTestId('import-round-max-gpus')).toHaveCount(0)
   await dlg.getByTestId('import-round-on-oom').selectOption('step')
   await dlg.locator('[data-testid="import-round-step"][data-step="2"]').click()
+  // one choice for all shots clears the shots' own, then a shot may differ again
+  await dlg.getByTestId('import-round-shot-gpus').first().selectOption('1')
+  await dlg.getByTestId('import-round-all-gpus').selectOption('2')
+  await expect(dlg.getByTestId('import-round-shot-gpus').first()).toHaveValue('0')
+  await expect(dlg.getByTestId('import-round-all-card')).toBeVisible()
+  await page.screenshot({ path: process.env.SHOT_STEP2 || 'test-results/gpus-step2.png' })
   await dlg.getByTestId('import-round-shot-gpus').first().selectOption('4')
   await dlg.locator('[data-testid="import-round-step"][data-step="3"]').click()
   await dlg.getByTestId('import-round-volume').selectOption('vol1')
