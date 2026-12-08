@@ -23,7 +23,14 @@
 ## Open
 
 1. Models: a RunPod volume or a Wasabi bucket (ADR-097).
-2. May a test pod hold the RunPod S3 keys for one copy, with a 50 GB test volume? No yes yet.
+2. (Settled, see below.)
 3. Release order: the cache clearing alone first, or together with ADR-095 and 096.
 4. Turn Auto Sync back on (it is paused on our Mac).
 5. The reports and availability files stay staged and uncommitted while the repository is public.
+
+## Settled later
+
+- Test pod and key: asked about the risk of the account-wide S3 key on a pod, the owner answered
+  "i don't care". Taken as a yes for the test as described: the one existing key, one temporary test pod,
+  sent over SSH and not saved there, read only from the models volume, with a 50 GB test volume.
+  It is not a decision to keep keys on working pods. Waiting for RunPod to accept requests.
