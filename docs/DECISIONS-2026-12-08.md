@@ -22,7 +22,7 @@
 
 ## Open
 
-1. Models: a RunPod volume or a Wasabi bucket (ADR-097).
+1. (Settled: a separate Wasabi bucket, set up; ADR-097.)
 2. (Settled, see below.)
 3. Release order: the cache clearing alone first, or together with ADR-095 and 096.
 4. Turn Auto Sync back on (it is paused on our Mac).
@@ -34,3 +34,5 @@
   "i don't care". Taken as a yes for the test as described: the one existing key, one temporary test pod,
   sent over SSH and not saved there, read only from the models volume, with a 50 GB test volume.
   It is not a decision to keep keys on working pods. Waiting for RunPod to accept requests.
+- Models store: a separate bucket, set up (ADR-097). The 50 GB RunPod test volume is therefore not
+  needed unless a speed comparison is wanted, and the test needs no S3 key on the pod.

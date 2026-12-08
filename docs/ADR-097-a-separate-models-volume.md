@@ -1,6 +1,6 @@
 # ADR-097: A separate volume for models
 
-Status: proposed, waiting for the owner's choice. Date: 2026-12-08.
+Status: option 4 (a separate Wasabi bucket) set up on the owner's word; fetching not built. Date: 2026-12-08.
 
 ## Asked
 
@@ -50,3 +50,12 @@ Whichever is chosen: refuse Erase and file deletion on the models volume too, an
 call clear its mark.
 
 Creating a volume spends money each month and waits for a yes with a size and a datacenter.
+
+## Set up, 2026-12-08
+
+- Owner: "different bucket if nececarry and set it up".
+- Bucket `bincvfx-models`, Wasabi `eu-central-1` (near the pods' EU-RO-1), private: only the account has access.
+- In the app as the storage **Wasabi Models**, switched off, no events, so no output is ever pushed to it.
+- Checked: a signed link downloads a file (200), the same address unsigned is refused (403).
+- Empty. Still to build: loading models into it, fetching them onto a pod, refusing deletion. To
+  measure: speed from the bucket to a pod.

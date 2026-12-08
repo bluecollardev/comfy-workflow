@@ -42,8 +42,8 @@ test the transport itself; the result is in the log below.
 
 ## Real pod test, to run when RunPod allows
 
-1. A small test models volume in EU-RO-1 (50 GB, about USD 3.50 a month), marked Shared.
-2. One small set of weights on it; measure a pod's transfer from it to its container disk (ADR-097 option 1).
+1. One small set of weights in the `bincvfx-models` bucket (ADR-097); no test volume.
+2. A pod fetches it with signed links onto its container disk; measure the speed. No keys on the pod.
 3. One short generation on a pod of the working volume, with the ADR-095 build: Generated fires and
    the output arrives on this PC.
-4. Save the pod's log, then delete the pod. The volume is removed only on a named yes.
+4. Save the pod's log, then delete the pod. Nothing else is removed.
