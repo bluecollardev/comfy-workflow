@@ -3,7 +3,7 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## v1.11.10 (unreleased)
+## v1.11.10 (2026-12-09)
 
 - **fix(outputs): an open viewer no longer closes while a render writes frames.** The list under an open viewer, and the pod cards under an open Outputs window, are held until it is closed; new frames show when it is opened again.
 - **feat(mcp): block any MCP tool from Connect > MCP** (ADR-096): a switch per tool, Block All, Allow All and a filter, for the pod manager and the ComfyUI bridge. A blocked tool is not listed and a call is refused and written to the History; both servers, stdio and HTTP, without a restart. Kept in `mcp-blocks.json`, which only the window changes; a damaged file blocks everything.
