@@ -199,6 +199,8 @@ export function jobsList(limit = 30): RunJobRow[] {
   } catch { /* no History file: only the runs in memory */ }
   return rows.sort((a, b) => (b.state === 'running' ? 1 : 0) - (a.state === 'running' ? 1 : 0) || b.started_at.localeCompare(a.started_at)).slice(0, limit)
 }
+/** The runs under way in this process (docs/ADR-098: nothing is removed from a cache one of them uses). */
+export const activeRuns = (): { id: string; pod_id: string; paths: string[] }[] => [...jobs.values()].filter((i) => i.job.state === 'running').map((i) => ({ id: i.job.id, pod_id: i.job.pod_id, paths: i.job.results.map((r) => r.path) }))
 export function job(id: string): RunJob | null { const i = jobs.get(id); return i ? view(i) : null }
 /** The pod's current run: the one still running, else the newest. Lets the window find its run again after it was closed (the jobs live here, in the core, not in the window). */
 export function latest(podId: string): RunJob | null {
@@ -568,12 +570,16 @@ const finishedListeners = new Set<(job: RunJob, ctx: { meta?: chunkrecord.Meta; 
 /** Told when a run on a pod ends, however it ended (the pod run analysis, docs/ADR-092). */
 export function onFinished(cb: (job: RunJob, ctx: { meta?: chunkrecord.Meta; approved_by?: string }) => void): () => void { finishedListeners.add(cb); return () => { finishedListeners.delete(cb) } }
 /** Generated for a run nobody queued: what the finished graphs wrote on the pod's volume since it started. */
-export async function afterRun(j: RunJob): Promise<void> {
+export async function afterRun(j: RunJob, /** only a frame range of a graph ran */ ranged = false): Promise<void> {
   const volume = podvolume.recall(j.pod_id), graphs = j.results.filter((r) => r.state === 'done').map((r) => r.path)
   if (j.state === 'cancelled' || !volume || !graphs.length || mounts.dryRun(mounts.load())) return
   const { raise } = await import('./rungenerated.js')
   const cfg = podconfigs.get(j.pod_id), own = cfg?.folders['comfy-shared'], output = cfg?.output_folder
   await raise({ volume_id: volume, shot: '', round: '', graphs, since: Date.parse(j.started_at), what: `run on ${j.pod_name}`, ...(own ? { shared: own } : {}), ...(output ? { output } : {}) })
+  // docs/ADR-098: only a run in which every graph finished
+  if (j.state !== 'done' || !j.results.every((r) => r.state === 'done')) return
+  const { afterSuccess } = await import('./depthcleanup.js')
+  await afterSuccess({ volume_id: volume, shot: '', graphs, what: `run on ${j.pod_name}`, job_id: j.id, pod_id: j.pod_id, ranged })
 }
 export async function guardOverwrite(volumeId: string, base: string, paths: string[], o: Pick<RunOpts, 'overwriteOk' | 'preflight'>, fetchFn: typeof fetch): Promise<void> {
   const graphs = await Promise.all(paths.map(async (path) => ({ path, text: await fetchFn(`${base}/api/userdata/${encodeURIComponent(`workflows/${path}`)}`, { signal: AbortSignal.timeout(20_000) }).then((r) => (r.ok ? r.text() : null)).catch(() => null) })))
@@ -696,6 +702,6 @@ export async function run(podId: string, paths: string[], o: RunOpts = {}): Prom
   })().catch((e) => { j.state = 'failed'; j.error = (e as Error).message; j.finished_at = new Date().toISOString() })   // whatever throws, the run never stays 'running'
     .then(() => { for (const l of finishedListeners) { try { l(view(i), { meta: o.meta, approved_by: o.approvedBy }) } catch { /* a listener never breaks a run */ } } })
     // docs/ADR-095: Generated for what the run wrote. A run of the queue's raises it there, where the import's choices are known.
-    .then(() => (o.meta?.task_id ? undefined : afterRun(view(i)))).catch(() => undefined)
+    .then(() => (o.meta?.task_id ? undefined : afterRun(view(i), !!o.ranges && Object.keys(o.ranges).length > 0))).catch(() => undefined)
   return view(i)
 }

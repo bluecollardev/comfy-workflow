@@ -115,6 +115,8 @@ export interface ChunkOpts extends runflows.RunOpts {
 interface Internal { job: ChunkJob; abort: AbortController }
 const jobs = new Map<string, Internal>()
 const view = (i: Internal): ChunkJob => JSON.parse(JSON.stringify(i.job))
+/** The chunked jobs under way in this process, with the graph each runs ('graph' when it was handed in as JSON). */
+export const activeRuns = (): { id: string; pod_id: string; path: string }[] => [...jobs.values()].filter((i) => i.job.state === 'running').map((i) => ({ id: i.job.id, pod_id: i.job.pod_id, path: i.job.what }))
 export const job = (id: string): ChunkJob | null => { const i = jobs.get(id); return i ? view(i) : null }
 export function cancel(id: string): ChunkJob {
   const i = jobs.get(id); if (!i) throw new CoreError(404, `No such chunked run: ${id}`)

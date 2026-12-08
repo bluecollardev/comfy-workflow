@@ -29,6 +29,7 @@ import * as runpush from './runpush.js'
 import * as storage from './storage.js'
 import * as syncrun from './syncrun.js'
 import * as rungenerated from './rungenerated.js'
+import * as depthcleanup from './depthcleanup.js'
 import * as volumes from './volumes.js'
 import * as volumeround from './volumeround.js'
 
@@ -128,6 +129,8 @@ export interface Deps {
   /** docs/ADR-095: the copy before a run (a push to the volume, no pod), and Generated for what a finished run wrote */
   syncBefore: (req: syncrun.SyncRequest, send: (e: syncrun.SyncEvent) => void, signal: AbortSignal) => Promise<syncrun.SyncResult>
   generated: (r: rungenerated.Ran) => Promise<void>
+  /** docs/ADR-098: remove a finished depth cache's working passes after a run that succeeded (a setting, off by default) */
+  clearDepth: (r: depthcleanup.Ran) => Promise<void>
   /** Turn Auto sync on for a pod this import created (ADR-046); true when it was switched on */
   autoSync: (podId: string, approvedBy: string, a: { pull: boolean; push: boolean }) => boolean
   cardPrice: (gpu: string) => Promise<number | null>
@@ -195,6 +198,7 @@ const realDeps: Deps = {
   createPod: async (name, round, gpu, gpuCount, localSync, folders) => { const p = await pods.create({ name, gpu: gpu || poolGpu(), ...(gpuCount && gpuCount > 1 ? { gpu_count: gpuCount } : {}), apply_mounts: true, round, ...(localSync === false ? { local_sync: false } : {}), ...(folders ? { folders } : {}) }); return { id: p.id, name: p.name } },
   syncBefore: (req, send, signal) => syncrun.run(req, send, signal),
   generated: (r) => rungenerated.raise(r),
+  clearDepth: (r) => depthcleanup.afterSuccess(r),
   assignShot: (podId, round, shot) => { if (podrounds.get(podId) !== round) podrounds.set(podId, round); podrounds.setShot(podId, shot) },
   ensureVolume: async (id) => {
     const want = (id || mounts.load().network_volume_id || '').trim()
@@ -765,6 +769,7 @@ async function follow(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> 
   const firstErr = j.results.find((r) => r.error && !/is not a (UI )?graph/i.test(r.error))
   finish(t, imp, j.state === 'cancelled' ? 'cancelled' : failedN > 0 ? 'failed' : 'done', failedN > 0 ? `${firstErr?.path}: ${firstErr?.error}` : undefined)
   if (t.state !== 'cancelled') raiseGenerated(t, imp, j)
+  if (t.state === 'done' && j.state === 'done' && j.results.every((r) => r.state === 'done' || (r.state === 'failed' && /is not a (UI )?graph/i.test(r.error ?? '')))) clearDepth(t, imp, j)
   if (t.state === 'done' && imp.generate_outputs) await startOutputs(t, imp)   // the completion hook: Generate Outputs (then Publish) on this pod
   return true
 }
@@ -817,6 +822,15 @@ function raiseGenerated(t: Task, imp: ImportRec, j: runflows.RunJob): void {
   const r: rungenerated.Ran = { volume_id: volume, shot: t.shot, round: imp.round, graphs, since: Date.parse(t.output_since), what: `${imp.round} ${t.shot}`, task_id: t.id, ...(imp.sync_to_pc === false ? { to_pc: false } : {}), ...(pushed.length ? { pushed_to: pushed } : {}), ...(to ?? {}) }
   const key = `generated:${t.id}`
   pushing.set(key, Promise.resolve().then(() => deps.generated(r)).catch(() => undefined).finally(() => pushing.delete(key)))
+}
+
+/** docs/ADR-098: after a run that succeeded. In the background: it never holds or fails the run. */
+function clearDepth(t: Task, imp: ImportRec, j: runflows.RunJob): void {
+  const graphs = j.results.filter((r) => r.state === 'done').map((r) => r.path), volume = volumeOfImport(imp)
+  if (!t.shot || !graphs.length || !volume) return
+  const r: depthcleanup.Ran = { volume_id: volume, shot: t.shot, graphs, what: `${imp.round} ${t.shot}`, task_id: t.id, job_id: j.id, ...(t.pod_id ? { pod_id: t.pod_id } : {}) }
+  const key = `depth:${t.id}`
+  pushing.set(key, Promise.resolve().then(() => deps.clearDepth(r)).catch(() => undefined).finally(() => pushing.delete(key)))
 }
 
 // ----- where a run's outputs go (docs/ADR-094) -----

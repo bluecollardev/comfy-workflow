@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.11 (unreleased)
+
+- **feat(volume): Clear Depth Working Passes After a Run** (ADR-098), a switch in Default Configuration, off by default: after a shot run that succeeded, `raw/`, `med/` and `fwd/` of its finished depth cache are removed from the network volume; `depth/` and the report stay, so the cache is still reused. Anything unclear removes nothing and the History says why. Every removed key is written down. Window only: no MCP tool can switch it.
+- **fix(outputs): the video player no longer throws when it is closed while playing** (`currentTime` of null).
+
 ## v1.11.10 (2026-12-09)
 
 - **fix(outputs): an open viewer no longer closes while a render writes frames.** The list under an open viewer, and the pod cards under an open Outputs window, are held until it is closed; new frames show when it is opened again.

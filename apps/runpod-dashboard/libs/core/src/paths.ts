@@ -18,6 +18,7 @@ export const idleFile = () => process.env.IDLE_FILE || join(configDir(), 'idle.j
 export const podConfigsFile = () => process.env.POD_CONFIGS_FILE || join(configDir(), 'pod-configs.json')
 export const queueFile = () => process.env.QUEUE_FILE || join(configDir(), 'queue.json')
 export const mcpBlocksFile = () => join(configDir(), 'mcp-blocks.json')   // the MCP tools a person blocked (docs/ADR-096): only the window writes it
+export const depthCleanupFile = () => join(configDir(), 'depth-cleanup.json')   // remove a finished depth cache's working passes after a run (docs/ADR-098): only the window writes it
 export const historyFile = () => process.env.HISTORY_FILE || join(configDir(), 'history.jsonl')
 export const podNamesFile = () => process.env.POD_NAMES_FILE || join(configDir(), 'pod-names.json')
 export const podRoundsFile = () => process.env.POD_ROUNDS_FILE || join(configDir(), 'pod-rounds.json')

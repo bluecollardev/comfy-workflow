@@ -1,6 +1,7 @@
 export * as mounts from './mounts.js'
 export * as emptyfiles from './emptyfiles.js'
 export * as preflight from './preflight.js'
+export * as depthcleanup from './depthcleanup.js'
 export * as gpus from './gpus.js'
 export * as governance from './governance.js'
 export * as idle from './idle.js'
