@@ -38,3 +38,5 @@
   needed unless a speed comparison is wanted, and the test needs no S3 key on the pod.
 - Later still, replacing the bucket choice above: models go on a RunPod volume in the same datacenter
   as the pods (ADR-097). Open: its size.
+- Models volume size: "whatever our current requirement is plus 250GB". Current model files are about
+  400 GB, so **650 GB** in EU-RO-1, about USD 45.50 a month. To be created when RunPod accepts requests.
