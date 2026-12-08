@@ -2,7 +2,7 @@
   <div data-testid="dpx-viewer-rendered">
     <div class="viewer-stage text-center position-relative" data-testid="dpx-viewer-rendered-stage">
       <video ref="video" :src="src" playsinline preload="auto" class="viewer-media" data-testid="dpx-viewer-video" :data-time="time.toFixed(3)" :data-fps="fps" :loop="loop"
-        @play="playing = true" @pause="playing = false" @loadedmetadata="onMeta" @durationchange="duration = video.duration || 0" @timeupdate="time = video.currentTime" @progress="onProgress" @error="failed = true; loading = false" @click="togglePlay" @loadstart="loading = true" @waiting="loading = true" @canplay="loading = false" @loadeddata="loading = false" @playing="loading = false"></video>
+        @play="playing = true" @pause="playing = false" @loadedmetadata="onMeta" @durationchange="duration = video?.duration || 0" @timeupdate="time = video?.currentTime ?? time" @progress="onProgress" @error="failed = true; loading = false" @click="togglePlay" @loadstart="loading = true" @waiting="loading = true" @canplay="loading = false" @loadeddata="loading = false" @playing="loading = false"></video>
       <div v-if="loading && !failed" class="loading-video" role="status" data-testid="dpx-viewer-rendered-loading"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>{{ $t('outputs.player.loadingVideo') }}</div>
       <div v-if="failed" class="failed" data-testid="dpx-viewer-rendered-error"><div><i class="fa-solid fa-triangle-exclamation fs-3 d-block mb-2 text-warning"></i>{{ $t('outputs.render.videoError') }}</div></div>
     </div>

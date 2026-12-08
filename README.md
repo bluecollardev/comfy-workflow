@@ -344,6 +344,7 @@ All of `docs/`: <https://github.com/bluecollardev/comfy-workflow/tree/develop/do
 | [`docs/ADR-095-which-folders-sync-and-where.md`](docs/ADR-095-which-folders-sync-and-where.md) | Editable default paths, which folders sync, a Folders And Sync step, and Generated for workflow runs |
 | [`docs/ADR-096-blocking-mcp-tools.md`](docs/ADR-096-blocking-mcp-tools.md) | Blocking MCP tools from Connect > MCP |
 | [`docs/ADR-097-a-separate-models-volume.md`](docs/ADR-097-a-separate-models-volume.md) | Proposed: a protected volume for models, and the one-volume-per-pod limit |
+| [`docs/ADR-098-clearing-depth-working-passes.md`](docs/ADR-098-clearing-depth-working-passes.md) | Off by default: after a successful run, remove a depth cache's working passes from the volume |
 | [`docs/ISSUES-2026-12-08-sync-and-mcp.md`](docs/ISSUES-2026-12-08-sync-and-mcp.md) | Outputs not arriving on this PC, and agents going around the MCP: what was found |
 | [`docs/DECISIONS-2026-12-08.md`](docs/DECISIONS-2026-12-08.md) | What was decided, proposed and left open on 2026-12-08 |
 | [`docs/CANALV2-V020-NOTES-2026-12-07.md`](docs/CANALV2-V020-NOTES-2026-12-07.md) | Client job: the v020 review videos, frame counts against the EDL, errors and warnings with their state, questions open |
