@@ -343,6 +343,7 @@ All of `docs/`: <https://github.com/bluecollardev/comfy-workflow/tree/develop/do
 | [`docs/ADR-094-where-a-runs-outputs-go.md`](docs/ADR-094-where-a-runs-outputs-go.md) | Import Rounds, per run: Sync To This PC (off by default, over every saved setting) and Push To Storage (Wasabi by default, never the client's bucket) |
 | [`docs/ADR-095-which-folders-sync-and-where.md`](docs/ADR-095-which-folders-sync-and-where.md) | Editable default paths, which folders sync, a Folders And Sync step, and Generated for workflow runs |
 | [`docs/ADR-096-blocking-mcp-tools.md`](docs/ADR-096-blocking-mcp-tools.md) | Blocking MCP tools from Connect > MCP |
+| [`docs/ADR-097-a-separate-models-volume.md`](docs/ADR-097-a-separate-models-volume.md) | Proposed: a protected volume for models, and the one-volume-per-pod limit |
 | [`docs/ISSUES-2026-12-08-sync-and-mcp.md`](docs/ISSUES-2026-12-08-sync-and-mcp.md) | Outputs not arriving on this PC, and agents going around the MCP: what was found |
 | [`docs/CANALV2-V020-NOTES-2026-12-07.md`](docs/CANALV2-V020-NOTES-2026-12-07.md) | Client job: the v020 review videos, frame counts against the EDL, errors and warnings with their state, questions open |
 | [`docs/ADR-081-skip-what-is-already-on-the-target.md`](docs/ADR-081-skip-what-is-already-on-the-target.md) | A push over S3 lists the target once and sends only the files that are not there at the same size, file by file when that saves a tenth of the bytes |
