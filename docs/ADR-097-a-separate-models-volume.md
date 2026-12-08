@@ -1,6 +1,6 @@
 # ADR-097: A separate volume for models
 
-Status: option 4 (a separate Wasabi bucket) set up on the owner's word; fetching not built. Date: 2026-12-08.
+Status: decided, a RunPod volume in the pods' datacenter (see the end); volume created 2026-12-09, fetching not built. Date: 2026-12-08.
 
 ## Asked
 
@@ -53,7 +53,7 @@ Creating a volume spends money each month and waits for a yes with a size and a 
 
 ## Set up, 2026-12-08
 
-- Owner: "different bucket if nececarry and set it up".
+- The owner asked for a separate bucket to be set up.
 - Bucket `bincvfx-models`, Wasabi `eu-central-1` (near the pods' EU-RO-1), private: only the account has access.
 - In the app as the storage **Wasabi Models**, switched off, no events, so no output is ever pushed to it.
 - Checked: a signed link downloads a file (200), the same address unsigned is refused (403).
@@ -68,11 +68,11 @@ Today's bucket was made by hand with a one-off script; that setup is not in the 
 
 ## Decided, 2026-12-08: a RunPod volume in the pods' datacenter
 
-Owner: "i care about models on runpod s3 bucket in same datacenter". This replaces option 4: the models
+The owner wants the models on RunPod storage in the same datacenter. This replaces option 4: the models
 store is its own RunPod network volume in EU-RO-1, read over RunPod's S3 API (option 1), so a pod holds
 the S3 key while it fetches. The Wasabi bucket stays empty and unused.
 
-- Size: the real model files on the working volume total about 400 GB. Proposed 600 GB, about USD 42
-  a month. Not created: the size needs a yes, and RunPod is refusing requests.
+- Size: the real model files on the working volume total about 400 GB, so 650 GB (that plus 250 GB),
+  about USD 45.50 a month. Created 2026-12-09 as `models-eu-ro-1`; empty.
 - Copying to the new volume does not remove anything from the working volume. Removing weights there
   needs its own explicit instruction.
