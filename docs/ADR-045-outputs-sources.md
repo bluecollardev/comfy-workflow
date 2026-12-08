@@ -81,3 +81,6 @@ Lucas: "why don't we load folders one level at a time in the file explorers ... 
 - **Previews.** A PNG or a video is a thumbnail that opens the viewer; a DPX frame opens the DPX viewer on that frame, the folder's DPX files as its sequence. Bytes are read by the main process over S3 (`s3file://<volume>/<key>`, GET and HEAD only, signed there).
 - **The guard is wider.** Decision 7's rule (only keys under `comfy-shared/output/`) is replaced by: any file of a known volume. A key still has to be a file (no trailing slash), at most 1,024 bytes, with no `.`, `..` or empty segment, no backslash or control character, no query; the host must be a volume the app knows; anything else is a 403. Reason: the explorer previews plates (`canalv2/plates/...`), inputs and graphs, not only outputs. The keys never reach the page.
 
+## Amendment (2026-12-08)
+
+`volume-s3` now lists any picked folder with everything under it (up to 25,000 files); only the root is one level (ADR-089).

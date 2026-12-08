@@ -1,5 +1,5 @@
 <template>
-  <BModal v-model="open" :title="$t('importRound.title')" size="lg" scrollable data-testid="import-round-modal" @hidden="open = false">
+  <BModal v-model="open" :title="$t('importRound.title')" size="xl" dialog-class="import-round-dialog" scrollable data-testid="import-round-modal" @hidden="open = false">
     <StepperNav testid="import-round" :steps="stepItems" :active="step" @go="goTo" />
     <div v-if="error" class="alert alert-danger small py-2" data-testid="import-round-error">{{ error }}</div>
 
@@ -85,23 +85,69 @@
         <label class="mb-0 ms-auto" for="irs-gpus">{{ $t('importRound.gpusPerPod') }}</label>
         <BFormSelect id="irs-gpus" :model-value="allGpus" :options="allGpuOptions" size="sm" style="width: 7rem" data-testid="import-round-all-gpus" @update:model-value="setAllGpus" />
       </div>
+      <div v-if="(runWorkflows || isVolume) && allShots.length" class="small border rounded p-2 mb-2" data-testid="import-round-video-options">   <!-- ADR-090: how this run's videos are made -->
+        <div class="fw-semibold"><i class="fa-solid fa-film me-1"></i>{{ $t('importRound.videos') }}</div>
+        <div class="text-body-secondary mb-2">{{ $t('importRound.videosHelp') }}</div>
+        <div class="row g-2">
+          <div class="col-md-4">
+            <label class="mb-0" for="irv-colour">{{ $t('importRound.colour') }}</label>
+            <select id="irv-colour" class="form-select form-select-sm" :value="colourAll" data-testid="import-round-colour-all" @change="setColourAll($event.target.value)">
+              <option value="">{{ $t('importRound.useGraph') }}</option><option v-for="c in COLOURS" :key="c" :value="c">{{ $t(`edl.colours.${c}`) }}</option>
+            </select>
+            <div class="text-body-secondary mt-1" data-testid="import-round-colour-help">{{ $t('importRound.colourHelp', { colour: defaultColourName }) }}</div>
+          </div>
+          <div class="col-md-4">
+            <label class="mb-0" for="irv-sbs">{{ $t('importRound.sbs') }}</label>
+            <select id="irv-sbs" v-model="sbsRun" class="form-select form-select-sm" data-testid="import-round-sbs">
+              <option value="">{{ $t('importRound.defaultIs', { value: $t(`importRound.sbs_${defaults.sbs}`) }) }}</option><option v-for="m in SBS" :key="m" :value="m">{{ $t(`importRound.sbs_${m}`) }}</option>
+            </select>
+            <div class="text-body-secondary mt-1">{{ $t('importRound.sbsHelp') }}</div>
+          </div>
+          <div class="col-md-4">
+            <label class="mb-0" for="irv-codecs">{{ $t('importRound.format') }}</label>
+            <select id="irv-codecs" v-model="formatRun" class="form-select form-select-sm" data-testid="import-round-codecs">
+              <option value="">{{ $t('importRound.defaultIs', { value: defaultFormatName }) }}</option><option v-for="f in Object.keys(FORMATS)" :key="f" :value="f">{{ $t(`importRound.format_${f}`) }}</option>
+            </select>
+            <div class="text-body-secondary mt-1">{{ $t('importRound.formatHelp') }}</div>
+          </div>
+        </div>
+        <div v-if="unstated.length" class="alert alert-warning py-1 px-2 mt-2 mb-0 d-flex align-items-center gap-2 flex-wrap" data-testid="import-round-colour-missing">
+          <span class="flex-grow-1"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('importRound.colourMissing', { n: unstated.length, colour: defaultColourName }) }}</span>
+          <select class="form-select form-select-sm" style="width: auto" :aria-label="$t('importRound.colourSetMissing')" data-testid="import-round-colour-missing-set" @change="setColourMissing($event.target.value); $event.target.value = '-'">
+            <option value="-">{{ $t('importRound.colourSetMissing') }}</option><option value="">{{ $t('importRound.useGraph') }}</option><option v-for="c in COLOURS" :key="c" :value="c">{{ $t(`edl.colours.${c}`) }}</option>
+          </select>
+        </div>
+      </div>
+      <div class="shot-table" :class="{ 'no-run': !(runWorkflows || isVolume) }">
       <label v-if="allShots.length > 1" class="d-flex align-items-center gap-2 small mb-1" for="irs-all">   <!-- above the checkbox column of the shots -->
         <input id="irs-all" type="checkbox" class="form-check-input mt-0" :checked="allShotsPicked" :indeterminate.prop="pickedCount > 0 && !allShotsPicked" data-testid="import-round-shots-select-all" @change="toggleAllShots($event.target.checked)" />{{ $t('importRound.selectAll') }}
       </label>
+      <div v-if="allShots.length" class="shot-row shot-head small text-body-secondary" data-testid="import-round-shot-head">
+        <span></span><span>{{ $t('importRound.colShot') }}</span><span>{{ $t('importRound.colGraphColour') }}</span>
+        <span v-if="runWorkflows || isVolume">{{ $t('importRound.colour') }}</span><span v-if="runWorkflows || isVolume">{{ $t('importRound.gpusPerPod') }}</span><span></span>
+      </div>
       <div v-for="r in [...chosen]" :key="r" class="mb-2" data-testid="import-round-group" :data-round="r">
         <div v-if="chosen.size > 1 || pending.has(r)" class="small text-body-secondary font-monospace">{{ r }}</div>
         <div v-if="pending.has(r)" class="small text-body-secondary" data-testid="import-round-reading"><BSpinner small class="me-2" />{{ $t('importRound.loadingPlan') }}</div>
-        <div v-for="s in plans.get(r)?.shots || []" :key="s" class="d-flex align-items-center gap-2 small round-row" data-testid="import-round-shot" :data-shot="s">
+        <div v-for="s in plans.get(r)?.shots || []" :key="s" class="shot-row small round-row" data-testid="import-round-shot" :data-shot="s">
           <input :id="`ir-${r}-${s}`" type="checkbox" class="form-check-input mt-0" :checked="picked.get(r)?.has(s)" @change="toggleShot(r, s, $event.target.checked)" />
-          <label :for="`ir-${r}-${s}`" class="font-monospace mb-0 flex-grow-1">{{ s }}</label>
-          <BFormSelect v-if="runWorkflows || isVolume" size="sm" class="gpu-shot" :model-value="shotGpus[`${r}::${s}`] || 0" :options="shotGpuOptions" :aria-label="$t('importRound.gpusPerPod')" data-testid="import-round-shot-gpus" @update:model-value="setShotGpus(r, s, $event)" />
+          <label :for="`ir-${r}-${s}`" class="font-monospace mb-0 shot-name" :title="s">{{ s }}</label>
+          <span class="text-truncate">
+            <span v-if="graphColour(r, s) === ''" class="badge text-bg-warning" data-testid="import-round-shot-no-colour">{{ $t('importRound.noColour') }}</span>
+            <span v-else-if="graphColour(r, s)" class="text-body-secondary" :title="graphColour(r, s)" data-testid="import-round-shot-graph-colour">{{ graphColour(r, s) }}</span>
+          </span>
+          <select v-if="runWorkflows || isVolume" class="form-select form-select-sm" :class="{ 'border-warning': graphColour(r, s) === '' && !shotColour[`${r}::${s}`] }" :value="shotColour[`${r}::${s}`] || ''" :aria-label="$t('importRound.colour')" data-testid="import-round-shot-colour" @change="setShotColour(r, s, $event.target.value)">
+            <option value="">{{ colourAll ? $t(`edl.colours.${colourAll}`) : $t('importRound.useGraph') }}</option><option v-for="c in COLOURS" :key="c" :value="c">{{ $t(`edl.colours.${c}`) }}</option>
+          </select>
+          <BFormSelect v-if="runWorkflows || isVolume" size="sm" :model-value="shotGpus[`${r}::${s}`] || 0" :options="shotGpuOptions" :aria-label="$t('importRound.gpusPerPod')" data-testid="import-round-shot-gpus" @update:model-value="setShotGpus(r, s, $event)" />
           <BButton variant="outline-light" size="sm" class="py-0 text-nowrap" data-testid="import-round-shot-browse" @click="browsing = r; browsingShot = s"><i class="fa-solid fa-folder-tree me-1"></i>{{ $t('importRound.browse') }}</BButton>
         </div>
-        <div v-for="s in plans.get(r)?.locked || []" :key="`lock-${s}`" class="d-flex align-items-center gap-2 small round-row" data-testid="import-round-shot-locked" :data-shot="s" :title="$t('importRound.referenceOnlyWhy')">
+        <div v-for="s in plans.get(r)?.locked || []" :key="`lock-${s}`" class="d-flex align-items-center gap-2 small round-row locked-row" data-testid="import-round-shot-locked" :data-shot="s" :title="$t('importRound.referenceOnlyWhy')">
           <input :id="`ir-${r}-${s}`" type="checkbox" class="form-check-input mt-0" disabled />
           <label :for="`ir-${r}-${s}`" class="font-monospace mb-0 flex-grow-1 text-body-secondary">{{ s }}</label>
           <span class="badge text-bg-warning" data-testid="import-round-reference-only"><i class="fa-solid fa-lock me-1"></i>{{ $t('importRound.referenceOnly') }}</span>
         </div>
+      </div>
       </div>
     </template>
 
@@ -125,6 +171,10 @@
         <template v-else>
         <div>{{ $t('importRound.price', { price: first.price_per_hour ?? '?' }) }}</div>
         <div>{{ $t('importRound.estimate', { usd: estimate }) }}</div>
+        </template>
+        <template v-if="runWorkflows || isVolume">
+          <div data-testid="import-round-syncpc-line">{{ $t(syncPc ? 'importRound.syncPcLineOn' : 'importRound.syncPcLineOff') }}</div>
+          <div v-if="pushTargets" data-testid="import-round-push-line">{{ pushValue ? $t('importRound.pushLine', { name: pushName }) : $t('importRound.pushLineNone') }}</div>
         </template>
         <div v-if="autoSync" data-testid="import-round-autosync-line">{{ $t(autoSyncPush ? 'importRound.autoSyncLinePush' : 'importRound.autoSyncLine') }}</div>
         <div v-if="generateOutputs" data-testid="import-round-generate-line">{{ $t('importRound.generateLine') }}</div>
@@ -190,18 +240,45 @@
       <div class="small text-body-secondary mb-3 ps-4" data-testid="import-round-run-hint">{{ $t(isVolume ? 'importRound.runWorkflowsVolume' : 'importRound.runWorkflows') }}</div>
       <div v-if="!runWorkflows && !isVolume" class="small text-body-secondary mb-3" data-testid="import-round-no-cards">{{ $t('importRound.noCards') }}</div>
       <div v-if="runWorkflows || isVolume" class="small mb-3" data-testid="import-round-autosync-block">
-        <label class="d-flex align-items-center gap-2"><input v-model="autoSync" type="checkbox" class="form-check-input mt-0" data-testid="import-round-autosync" /><i class="fa-solid fa-cloud-arrow-down"></i>{{ $t('importRound.autoSync') }}</label>
-        <label v-if="autoSync" class="d-flex align-items-center gap-2 ps-4 mt-1"><input v-model="autoSyncPush" type="checkbox" class="form-check-input mt-0" data-testid="import-round-autosync-push" />{{ $t('importRound.autoSyncPush') }}</label>
-        <div class="text-body-secondary ps-4" data-testid="import-round-autosync-hint">{{ $t('importRound.autoSyncHint') }}</div>
+        <label class="d-flex align-items-center gap-2"><input v-model="syncPc" type="checkbox" class="form-check-input mt-0" data-testid="import-round-sync-pc" /><i class="fa-solid fa-cloud-arrow-down"></i>{{ $t('importRound.syncPc') }}</label>
+        <div class="text-body-secondary ps-4" data-testid="import-round-sync-pc-hint">{{ $t(syncPc ? 'importRound.syncPcHintOn' : 'importRound.syncPcHintOff') }}</div>
+        <div v-if="syncPc" class="ps-4 mt-1">
+          <label class="d-flex align-items-center gap-2"><input v-model="autoSync" type="checkbox" class="form-check-input mt-0" data-testid="import-round-autosync" />{{ $t('importRound.autoSync') }}</label>
+          <label v-if="autoSync" class="d-flex align-items-center gap-2 ps-4 mt-1"><input v-model="autoSyncPush" type="checkbox" class="form-check-input mt-0" data-testid="import-round-autosync-push" />{{ $t('importRound.autoSyncPush') }}</label>
+          <div class="text-body-secondary ps-4" data-testid="import-round-autosync-hint">{{ $t('importRound.autoSyncHint') }}</div>
+        </div>
+        <div v-if="pushTargets" class="mt-2" data-testid="import-round-push-block">
+          <div class="d-flex align-items-center gap-2 flex-wrap">
+            <i class="fa-solid fa-hard-drive"></i><label class="mb-0" for="ir-push">{{ $t('importRound.push') }}</label>
+            <select id="ir-push" class="form-select form-select-sm push-select" :value="pushValue" data-testid="import-round-push" @change="pushChoice = $event.target.value">
+              <option value="">{{ $t('importRound.pushNone') }}</option>
+              <option v-for="x in pushTargets" :key="x.id" :value="x.id" :disabled="!x.ready">{{ x.ready ? x.name : $t('importRound.pushNotReady', { name: x.name, reason: x.problem }) }}</option>
+            </select>
+          </div>
+          <div class="text-body-secondary ps-4" data-testid="import-round-push-hint">{{ $t('importRound.pushHint') }}</div>
+          <div v-if="!pushTargets.some((x) => x.ready)" class="text-warning ps-4" data-testid="import-round-push-reason"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('importRound.pushNoneReady', { reason: pushTargets.map((x) => `${x.name}: ${x.problem}`).join('; ') || $t('importRound.pushNoStorage') }) }}</div>
+        </div>
         <label class="d-flex align-items-center gap-2 mt-2"><input :checked="generateOutputs" type="checkbox" class="form-check-input mt-0" data-testid="import-round-generate" @change="onGenerate" /><i class="fa-solid fa-film"></i>{{ $t('importRound.generate') }}</label>
         <div class="text-body-secondary ps-4" data-testid="import-round-generate-hint">{{ $t('importRound.generateHint') }}</div>
         <template v-if="generateOutputs">
           <label class="d-flex align-items-center gap-2 mt-2" :title="$t('importRound.convertRec709Tooltip')"><input :checked="convertRec709" type="checkbox" class="form-check-input mt-0" data-testid="import-round-rec709" @change="onRec709" /><i class="fa-solid fa-circle-half-stroke"></i>{{ $t('importRound.convertRec709') }}</label>
           <div class="text-body-secondary ps-4" data-testid="import-round-rec709-hint">{{ $t('importRound.convertRec709Hint') }}</div>
+          <div class="text-body-secondary ps-4 mt-1" data-testid="import-round-video-summary">{{ $t('importRound.videoSummary', { colour: colourAll ? $t(`edl.colours.${colourAll}`) : $t('importRound.summaryGraph', { colour: defaultColourName }), n: Object.keys(shotColour).length, sbs: $t(`importRound.sbs_${sbsRun || defaults.sbs}`), format: formatRun ? $t(`importRound.format_${formatRun}`) : defaultFormatName }) }}</div>
           <label class="d-flex align-items-center gap-2 mt-2"><input :checked="publishOut" type="checkbox" class="form-check-input mt-0" :disabled="!pubReady.ok" data-testid="import-round-publish" @change="onPublish" /><i class="fa-solid fa-cloud-arrow-up"></i>{{ $t('importRound.publish') }}</label>
           <div v-if="!pubReady.ok" class="text-warning ps-4" data-testid="import-round-publish-reason"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('importRound.publishNotReady', { reason: pubReady.reason }) }}</div>
           <div v-else class="text-body-secondary ps-4" data-testid="import-round-publish-hint">{{ $t('importRound.publishHint') }}</div>
         </template>
+        <div v-if="isVolume && pre.loading" class="text-body-secondary mt-2" data-testid="import-round-preflight-loading"><BSpinner small class="me-2" />{{ $t('importRound.preflightLoading') }}</div>
+        <div v-else-if="isVolume && pre.problems.length" class="alert alert-warning py-2 px-2 mt-2 mb-0" data-testid="import-round-preflight">   <!-- ADR-091 -->
+          <div class="fw-semibold"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('importRound.preflightTitle', { n: new Set(pre.problems.map((p) => `${p.round}/${p.shot}`)).size }) }}</div>
+          <div class="mb-1">{{ $t('importRound.preflightHelp') }}</div>
+          <div v-for="p in pre.problems" :key="`${p.round}/${p.folder}`" class="d-flex align-items-center gap-2 mb-1" data-testid="import-round-preflight-row" :data-code="p.code">
+            <span class="flex-grow-1"><strong class="font-monospace">{{ p.shot }}</strong>: {{ p.message }}</span>
+            <BButton v-if="p.clearable" variant="outline-light" size="sm" class="py-0 text-nowrap" :disabled="pre.clearing === p.folder" data-testid="import-round-preflight-clear" @click="clearCache(p)"><BSpinner v-if="pre.clearing === p.folder" small class="me-1" />{{ pre.confirm === p.folder ? $t('importRound.preflightConfirm', { n: p.files }) : $t('importRound.preflightClear') }}</BButton>
+          </div>
+          <BFormCheckbox v-if="toApprove.length" v-model="overwriteYes" class="mt-2 fw-semibold" data-testid="import-round-overwrite-yes">{{ $t('importRound.overwriteYes', { n: toApprove.length }) }}</BFormCheckbox>   <!-- ADR-091 -->
+        </div>
+        <div v-if="isVolume && pre.note" class="text-warning mt-1" data-testid="import-round-preflight-note">{{ pre.note }}</div>
         <div v-if="nameNeeded" class="text-warning mt-2" data-testid="import-round-name-needed"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('importRound.needsName') }}</div>
       </div>
     </template>
@@ -229,7 +306,7 @@
  * Import Round(s) (ADR-038): tick one or more rounds, see their shots, the pods and the estimate with the caps, approve once. Starting queues, for each round, a pull and one run per shot; pool pods take them (see the Queue).
  * Each round is its own import in the queue; the dollar cap entered is the total and is split evenly between the rounds, so the sum never passes it.
  */
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { panamaAPI } from '../api/panama'
 import { libraryAPI } from '../api/library'
 import { settingsAPI } from '../api/settings'
@@ -311,10 +388,43 @@ const hourly = computed(() => {
 })
 const setAllCards = (list) => { if (!list.length) return; const n = { ...cards.value }; for (const [r, set] of picked.value) for (const s of set) n[`${r}::${s}`] = [...list]; cards.value = n }
 const cardsFor = (r) => Object.fromEntries([...(picked.value.get(r) || [])].filter((s) => cards.value[`${r}::${s}`]).map((s) => [s, cards.value[`${r}::${s}`].length === 1 ? cards.value[`${r}::${s}`][0] : cards.value[`${r}::${s}`]]))
+// ADR-091: on the last step, what on the volume would make a ticked shot fail before a pod is rented
+const pre = reactive({ loading: false, problems: [], clearing: '', confirm: '', note: '', sig: '' })
+async function checkBeforeRun(note = '') {
+  if (!isVolume.value || step.value !== 3) return
+  const asked = [...plans.value.keys()].map((r) => [r, [...(picked.value.get(r) || [])]]), sig = JSON.stringify([sourceVolumeId.value, asked])
+  if (sig === pre.sig) return
+  pre.sig = sig; pre.loading = true; pre.problems = []; pre.confirm = ''; pre.note = note
+  let failed = false
+  for (const [r, shots] of asked) {
+    if (!shots.length) continue
+    try {   // each round's findings are kept as they arrive: a later failure never drops them
+      const found = ((await queueAPI.preflight(sourceVolumeId.value, r, shots))?.problems || []).map((p) => ({ ...p, round: r }))
+      if (pre.sig !== sig) return
+      pre.problems = [...pre.problems, ...found]
+    } catch (e) {   // not looked at is not "nothing found": a row per shot, which starts only on a yes
+      if (pre.sig !== sig) return
+      failed = true; pre.note = errorText(e)
+      pre.problems = [...pre.problems, ...shots.map((shot) => ({ round: r, shot, code: 'unchecked', folder: `unchecked:${shot}`, files: 0, approvable: true, clearable: false, message: t('importRound.preflightUnchecked') }))]
+    }
+  }
+  pre.loading = false
+  if (failed) pre.sig = ''   // the next visit to this step asks again
+}
+/** Two presses: the first asks, the second removes. */
+async function clearCache(p) {
+  if (pre.confirm !== p.folder) { pre.confirm = p.folder; return }
+  pre.confirm = ''; pre.clearing = p.folder
+  try { const r = await queueAPI.clearDepthCache(sourceVolumeId.value, p.folder); pre.sig = ''; pre.clearing = ''; await checkBeforeRun(t('importRound.preflightCleared', { n: r.removed, shot: p.shot })) } catch (e) { pre.note = errorText(e) } finally { pre.clearing = '' }
+}
+// writing over existing files needs a tick; the ticked folders go with the import
+const toApprove = computed(() => [...new Set(pre.problems.filter((p) => p.approvable).map((p) => p.folder))])
+const overwriteYes = ref(false)
+watch(() => toApprove.value.join('|'), () => { overwriteYes.value = false })
 const estimates = ref(new Map())   // round -> the plan for the shots and cards chosen (its estimate)
 async function replan() {
   const m = new Map()
-  try { for (const r of plans.value.keys()) m.set(r, await queueAPI.plan(r, { shots: [...(picked.value.get(r) || [])], cards: cardsFor(r), run_workflows: runWorkflows.value, ...gpuKey(), ...gpuRoundKey(r), max_pods: Math.min(20, Math.max(1, Math.round(Number(maxPods.value)) || 1)), ...autoSyncKey(), ...outputsKey(), ...volumeOpts(), ...(isVolume.value && first.value.cap_enabled ? { cost_cap_usd: Math.round(costCap.value / Math.max(1, plans.value.size) * 100) / 100 } : {}) })) } catch (e) { error.value = errorText(e) }
+  try { for (const r of plans.value.keys()) m.set(r, await queueAPI.plan(r, { shots: [...(picked.value.get(r) || [])], cards: cardsFor(r), run_workflows: runWorkflows.value, ...gpuKey(), ...gpuRoundKey(r), ...colourRoundKey(r), max_pods: Math.min(20, Math.max(1, Math.round(Number(maxPods.value)) || 1)), ...destKey(), ...autoSyncKey(), ...outputsKey(), ...volumeOpts(), ...(isVolume.value && first.value.cap_enabled ? { cost_cap_usd: Math.round(costCap.value / Math.max(1, plans.value.size) * 100) / 100 } : {}) })) } catch (e) { error.value = errorText(e) }
   estimates.value = m
 }
 const canNext = computed(() => (step.value === 1 ? chosen.value.size > 0 : totalShots.value > 0 && !loadingPlan.value))
@@ -386,20 +496,39 @@ const browsingShot = ref('')   // with `browsing`: only that shot's folder
 const browsing = ref('')   // the round whose files are open in the explorer
 const podsEdited = ref(false)   // until the pod limit is typed, it follows the shots ticked: one pod per shot
 const autoSync = ref(false), autoSyncPush = ref(false)   // Auto sync (ADR-046): pods this import creates get it; the key is sent only when ticked
+// ADR-094: where this run's outputs go. Both are per run: off, and the default storage, every time the window opens.
+const syncPc = ref(false), pushChoice = ref(null)   // pushChoice null = not touched: the core's default
+watch(syncPc, (on) => { if (!on) { autoSync.value = false; autoSyncPush.value = false } })
+watch(() => ui.importRoundOpen, (o) => { if (o) { syncPc.value = false; pushChoice.value = null } })
 const autoSyncOpt = computed(() => (autoSync.value ? (autoSyncPush.value ? { pull: true, push: true } : true) : undefined))
 const autoSyncKey = () => (autoSyncOpt.value === undefined ? {} : { auto_sync: autoSyncOpt.value })
 // Run Workflows > Generate Outputs > Publish: each child shows only under its parent, and unticking a parent clears its children
 const generateOutputs = ref(false), publishOut = ref(false), convertRec709 = ref(true), nameNeeded = ref(false)
 const publishStore = usePublishStore(), pubReady = computed(() => targetState(publishStore.settings, 's3'))
-const outputsKey = () => ({ ...(generateOutputs.value ? { generate_outputs: true } : {}), ...(generateOutputs.value && !convertRec709.value ? { convert_rec709: false } : {}), ...(publishOut.value ? { publish: true } : {}) })
-watch(runWorkflows, (on) => { if (!on && !isVolume.value) { autoSync.value = false; autoSyncPush.value = false; generateOutputs.value = false } })
+// ADR-090: how this run's videos are made. Empty = the default: the graph's colour (else the configured one), and the Default Configuration's side by side and formats.
+const COLOURS = ['p3-d65-gamma26', 'p3-d65-srgb', 'p3-d65-gamma22', 'linear-p3-d65', 'linear-rec709', 'kodak-log'], SBS = ['both', 'review', 'full', 'off']
+const FORMATS = { h264: ['h264'], prores: ['prores422hq'], both: ['h264', 'prores422hq'] }
+const colourAll = ref(''), shotColour = ref({}), sbsRun = ref(''), formatRun = ref('')
+const defaults = computed(() => { const r = mountsStore.config?.render || {}; return { sbs: r.sbs || 'off', codecs: r.codecs?.length ? r.codecs : ['prores422hq'], colour: r.colour?.mode === 'format' ? r.colour.format : '' } })
+const defaultColourName = computed(() => (defaults.value.colour ? t(`edl.colours.${defaults.value.colour}`) : t('importRound.noDefaultColour')))
+const defaultFormatName = computed(() => t(`importRound.format_${defaults.value.codecs.length > 1 ? 'both' : defaults.value.codecs[0] === 'h264' ? 'h264' : 'prores'}`))
+const graphColour = (r, s) => plans.value.get(r)?.graph_colours?.[s]   // '' = the graphs state none; undefined = not read
+const unstated = computed(() => allShots.value.filter(([r, s]) => graphColour(r, s) === ''))
+const setShotColour = (r, s, c) => { const m = { ...shotColour.value }; if (c) m[`${r}::${s}`] = c; else delete m[`${r}::${s}`]; shotColour.value = m }
+const setColourAll = (c) => { colourAll.value = c; shotColour.value = {} }   // one choice for every shot
+const setColourMissing = (c) => { if (c === '-') return; for (const [r, s] of unstated.value) setShotColour(r, s, c) }
+const colourRoundKey = (r) => { const m = Object.fromEntries([...(picked.value.get(r) || [])].filter((s) => shotColour.value[`${r}::${s}`]).map((s) => [s, shotColour.value[`${r}::${s}`]])); return generateOutputs.value && Object.keys(m).length ? { colour_ins: m } : {} }
+const videoKey = () => (generateOutputs.value ? { ...(sbsRun.value ? { sbs: sbsRun.value } : {}), ...(colourAll.value ? { colour_in: colourAll.value } : {}), ...(formatRun.value ? { codecs: FORMATS[formatRun.value] } : {}) } : {})
+const outputsKey = () => ({ ...videoKey(), ...(generateOutputs.value ? { generate_outputs: true } : {}), ...(generateOutputs.value && !convertRec709.value ? { convert_rec709: false } : {}), ...(publishOut.value ? { publish: true } : {}) })
+watch(runWorkflows, (on) => { if (!on && !isVolume.value) { syncPc.value = false; autoSync.value = false; autoSyncPush.value = false; generateOutputs.value = false } })
 watch(generateOutputs, (on) => { if (!on) { publishOut.value = false; convertRec709.value = true } })
 /** Ticking either needs the name in Approved by first (they act under it): blocked in place, with the message. */
 function tick(ev, ref_) { if (ev.target.checked && !approvedBy.value.trim()) { ev.target.checked = false; nameNeeded.value = true; return } nameNeeded.value = false; ref_.value = ev.target.checked }
 const onGenerate = (ev) => tick(ev, generateOutputs), onPublish = (ev) => tick(ev, publishOut), onRec709 = (ev) => { convertRec709.value = ev.target.checked }
-onMounted(() => { publishStore.loadSettings() })
+onMounted(() => { publishStore.loadSettings(); if (!mountsStore.config) mountsStore.load() })
 const maxPods = ref(2), costCap = ref(50), approvedBy = ref(''), error = ref(''), starting = ref(false)
-watch([cards, picked, runWorkflows, costCap, autoSyncOpt, generateOutputs, publishOut, convertRec709, gpusPerPod, onOom, maxGpus, shotGpus, maxPods], () => { if (step.value === 3) replan() }, { deep: true })
+watch([cards, picked, runWorkflows, costCap, syncPc, pushChoice, autoSyncOpt, generateOutputs, publishOut, convertRec709, colourAll, shotColour, sbsRun, formatRun, gpusPerPod, onOom, maxGpus, shotGpus, maxPods], () => { if (step.value === 3) replan() }, { deep: true })
+watch([step, picked], () => checkBeforeRun(), { deep: true })
 const pending = ref(new Set())   // rounds whose plan is still being read (a big round takes seconds): step 2 can be opened meanwhile
 const loadingPlan = computed(() => pending.value.size > 0)
 try { approvedBy.value = localStorage.getItem('runpod-manager.approved-by') || '' } catch { /* storage blocked */ }
@@ -408,10 +537,14 @@ watch(() => approvedBy.value.trim(), (n) => { if (n) nameNeeded.value = false })
 const roundFilter = ref('')
 const roundNamesList = computed(() => { const q = roundFilter.value.trim().toLowerCase(); let n = rounds.value.map((r) => r.name); if (q) n = n.filter((x) => String(x).toLowerCase().includes(q)); for (const c of chosen.value) if (!n.includes(c)) n.push(c); return n })   // the filter narrows the list (and Select All); a ticked round stays
 const first = computed(() => [...plans.value.values()][0] || {})
+const pushTargets = computed(() => first.value.push_targets || null)
+const pushValue = computed(() => pushChoice.value ?? first.value.push_to?.[0] ?? '')
+const pushName = computed(() => pushTargets.value?.find((x) => x.id === pushValue.value)?.name || pushValue.value)
+const destKey = () => (runWorkflows.value || isVolume.value ? { sync_to_pc: syncPc.value, ...(pushTargets.value ? { push_to: pushValue.value ? [pushValue.value] : [] } : {}) } : {})
 const estimate = computed(() => Math.round([...plans.value.entries()].reduce((a, [r, p]) => a + ((estimates.value.get(r) || p).est_total_usd ?? 0) * ((picked.value.get(r)?.size || 0) > 0 ? 1 : 0), 0) * 100) / 100)
 const shotCount = (r) => picked.value.get(r)?.size || 0
 const totalShots = computed(() => [...plans.value.keys()].reduce((a, r) => a + shotCount(r), 0))
-const canStart = computed(() => step.value === 3 && (isVolume.value ? !!sourceVolumeId.value && !volOver.value && !volDcMismatch.value : !!volumeId.value || newVolOk.value) && totalShots.value > 0 && approvedBy.value.trim().length > 0)
+const canStart = computed(() => step.value === 3 && (isVolume.value ? !!sourceVolumeId.value && !volOver.value && !volDcMismatch.value : !!volumeId.value || newVolOk.value) && totalShots.value > 0 && approvedBy.value.trim().length > 0 && !pre.loading && (!toApprove.value.length || overwriteYes.value))
 
 // The rounds of the chosen source (ADR-044): every source answers in the one library item shape, whose `name` is what the rest of this window works with. BH is the only source so far.
 const source = ref('panama-s3'), sources = ref([])
@@ -514,9 +647,9 @@ async function start() {
   try { localStorage.setItem('runpod-manager.approved-by', approvedBy.value.trim()) } catch { /* storage blocked */ }
   const todo = [...plans.value.keys()].filter((r) => shotCount(r) > 0)
   const capOn = first.value.cap_enabled
-  const items = todo.map((r) => ({ round: r, shots: [...picked.value.get(r)], cards: cardsFor(r), ...gpuRoundKey(r), ...autoSyncKey(), max_pods: todo.length > 1 && !podsEdited.value ? shotCount(r) : Math.min(20, Math.max(1, Math.round(Number(maxPods.value)) || 1)) }))   // always sent: the pod limit is not the dollar cap (with the cap off it was dropped and the queue started as many pods as it liked)
+  const items = todo.map((r) => ({ round: r, shots: [...picked.value.get(r)], cards: cardsFor(r), ...gpuRoundKey(r), ...colourRoundKey(r), ...autoSyncKey(), max_pods: todo.length > 1 && !podsEdited.value ? shotCount(r) : Math.min(20, Math.max(1, Math.round(Number(maxPods.value)) || 1)) }))   // always sent: the pod limit is not the dollar cap (with the cap off it was dropped and the queue started as many pods as it liked)
   const makeVol = !isVolume.value && newVolOk.value ? { name: newVolName.value.trim(), size_gb: newVolSize.value, datacenter: dcChoice.value } : null
-  const opts = { run_workflows: isVolume.value ? true : runWorkflows.value, volume_id: isVolume.value ? sourceVolumeId.value : volumeId.value, approved_by: approvedBy.value.trim(), ...autoSyncKey(), ...outputsKey(), ...gpuKey(), ...(isVolume.value ? { source: 'volume' } : {}), ...(capOn ? { cost_cap_usd: costCap.value } : {}) }
+  const opts = { ...(overwriteYes.value && toApprove.value.length ? { overwrite_ok: toApprove.value } : {}), run_workflows: isVolume.value ? true : runWorkflows.value, volume_id: isVolume.value ? sourceVolumeId.value : volumeId.value, approved_by: approvedBy.value.trim(), ...destKey(), ...autoSyncKey(), ...outputsKey(), ...gpuKey(), ...(isVolume.value ? { source: 'volume' } : {}), ...(capOn ? { cost_cap_usd: costCap.value } : {}) }
   // The Queue opens at once and says it is queueing: reading and planning the rounds takes a while, and the button alone says nothing.
   ui.queueStartError = ''; ui.queueStarting = todo; open.value = false; ui.queueTab = 'imports'; ui.queueOpen = true
   try { if (makeVol) { const v = await volumesAPI.create(makeVol); opts.volume_id = v.id }; await queueAPI.importMany(items, opts) } catch (e) { ui.queueStartError = errorText(e) } finally { ui.queueStarting = []; ui.queueVersion++; starting.value = false }
@@ -524,7 +657,10 @@ async function start() {
 </script>
 
 <style scoped>
-.gpu-shot { width: 9rem; }
+.push-select { width: auto; min-width: 16rem; max-width: 100%; }
+.shot-row { display: grid; grid-template-columns: 1rem minmax(10rem, 1.4fr) minmax(9rem, 1fr) 14rem 10rem 8.5rem; align-items: center; column-gap: 0.75rem; }
+.shot-table.no-run .shot-row { grid-template-columns: 1rem minmax(10rem, 1.4fr) minmax(9rem, 1fr) 8.5rem; }
+.shot-name { overflow-wrap: anywhere; }
 .drop-zone { border: 2px dashed rgba(255, 255, 255, 0.3); color: var(--bs-secondary-color); }
 .drop-zone.over { border-color: #508cff; background: rgba(80, 140, 255, 0.12); color: inherit; }
 .round-list { max-height: 14rem; overflow: auto; }
@@ -532,4 +668,8 @@ async function start() {
 .round-row { padding: 0.3rem 0; }
 .round-row { border-top: 1px solid rgba(255, 255, 255, 0.08); }
 .round-row:first-child, [data-testid="import-round-group"] > :not(.round-row) + .round-row { border-top: 0; }
+</style>
+<style>
+/* the window is as wide as its shot table needs, and never wider than the screen (not scoped: the dialog is teleported) */
+.import-round-dialog.modal-xl { max-width: min(1240px, calc(100vw - 2rem)); }
 </style>

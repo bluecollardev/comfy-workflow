@@ -9,6 +9,7 @@
  */
 import { CoreError, bad } from './errors.js'
 import * as comfyruns from './comfyruns.js'
+import * as imports from './imports.js'
 import * as mounts from './mounts.js'
 import * as outputruns from './outputruns.js'
 import * as pods from './pods.js'
@@ -135,10 +136,66 @@ export async function startPrefix(volumeId: string, ctx: OutputCtx, opts: ListOp
       return { prefix: `${t}/${round}`, note: `Started in ${t}/${round}, the pod's round.` }
     }
   }
+  if (hasRound) {
+    // no folder is named after the round: ask the output adapter where the round's graphs write (ADR-089)
+    const found = await writtenFolder(volumeId, round, opts).catch(() => null)
+    if (found) {
+      if (hasShot) {
+        const inner = (await volumeround.listPrefix(volumeId, `${OUTPUT_ROOT}/${found.folder}`, { recursive: false }, opts)).map((k) => k.key)
+        if (inner.includes(`${OUTPUT_ROOT}/${found.folder}/${shot}/`)) return { prefix: `${found.folder}/${shot}`, note: `Started in ${found.folder}/${shot}, where the pod's round writes (${found.adapter}).` }
+      }
+      return { prefix: found.folder, note: `Started in ${found.folder}, where the pod's round writes (${found.adapter}).` }
+    }
+  }
   if (!hasShot) return { prefix: '', note: `No output folder for the round ${round} yet: showing the top level.` }
   const ts = await firstWith((t, keys) => keys.includes(`${OUTPUT_ROOT}/${t}/${shot}/`))
   if (ts) return { prefix: `${ts}/${shot}`, note: `Started in ${ts}/${shot}, the pod's shot.` }
   return { prefix: '', note: `No output folder for the shot ${shot}: showing the top level.` }
+}
+
+/** The folder under output/ a round's graphs write to, when it exists on the volume: a few of its graphs are read and handed to the output adapter. */
+async function writtenFolder(volumeId: string, round: string, opts: ListOpts): Promise<{ folder: string; adapter: string } | null> {
+  const base = `comfy-shared/workflows/${round}`
+  const graphs = (await volumeround.listPrefix(volumeId, base, { recursive: true }, opts)).map((k) => k.key).filter((k) => /\.json$/i.test(k) && !/([_-]api|api|handoff|manifest)\.json$/i.test(k)).slice(0, 3)
+  if (!graphs.length) return null
+  const acc = await podpull.s3ReadAccess(volumeId, opts).catch(() => null)
+  if (!acc || !acc.ok) return null
+  const aws = opts.aws ?? podpull.defaultAws
+  const read = await Promise.all(graphs.map(async (key) => { const r = await aws(['s3', 'cp', `s3://${acc.bucket}/${key}`, '-', '--endpoint-url', acc.endpoint, '--region', acc.region], { AWS_ACCESS_KEY_ID: acc.id, AWS_SECRET_ACCESS_KEY: acc.secret }, { stallMs: 20_000 }); return { path: key.slice(base.length + 1), shot: key.split('/').slice(-2)[0], text: r.code === 0 ? r.stdout : '' } }))
+  const { folders, adapter } = await imports.locateOutputs(read, { round })
+  for (const folder of folders) {
+    if ((await volumeround.listPrefix(volumeId, `${OUTPUT_ROOT}/${folder}`, { recursive: false }, opts)).length) return { folder, adapter }
+  }
+  return null
+}
+
+/** The colour a graph states it writes its frames in: the output colour space of its OCIO sequence writers that run. '' when it states none. */
+export function graphColourOf(text: string): string {
+  try {
+    const g = JSON.parse(text), nodes = [...(g.nodes ?? []), ...(g.definitions?.subgraphs ?? []).flatMap((s: { nodes?: unknown[] }) => s.nodes ?? [])] as { type?: string; mode?: number; widgets_values?: unknown[] }[]
+    return [...new Set(nodes.filter((n) => n.type === 'OCIOWrite' && !n.mode && n.widgets_values?.[3] === 'sequence').map((n) => String(n.widgets_values?.[2] ?? '').trim()).filter(Boolean))].join(', ')
+  } catch { return '' }
+}
+const colourCache = new Map<string, { at: number; colours: Record<string, string> }>()
+/** Per shot of a round on a volume: what its graphs state about colour (ADR-090). A shot whose graphs cannot be read is left out: not known is not "states none". */
+export async function graphColours(volumeId: string, round: string, opts: ListOpts = {}): Promise<Record<string, string>> {
+  const at = `${volumeId}/${round}`, hit = colourCache.get(at)
+  if (hit && !opts.fresh && !opts.aws && Date.now() - hit.at < 5 * 60_000) return hit.colours
+  const base = `comfy-shared/workflows/${round}`
+  const keys = (await volumeround.listPrefix(volumeId, base, { recursive: true }, opts)).map((k) => k.key).filter((k) => /\.json$/i.test(k) && !/([_-]api|api|handoff|manifest)\.json$/i.test(k)).slice(0, 400)
+  const acc = keys.length ? await podpull.s3ReadAccess(volumeId, opts).catch(() => null) : null
+  if (!acc || !acc.ok) return {}
+  const aws = opts.aws ?? podpull.defaultAws, colours: Record<string, string> = {}
+  for (let i = 0; i < keys.length; i += 8) {
+    await Promise.all(keys.slice(i, i + 8).map(async (key) => {
+      const r = await aws(['s3', 'cp', `s3://${acc.bucket}/${key}`, '-', '--endpoint-url', acc.endpoint, '--region', acc.region], { AWS_ACCESS_KEY_ID: acc.id, AWS_SECRET_ACCESS_KEY: acc.secret }, { stallMs: 20_000 })
+      const shot = key.slice(base.length + 1).split('/')[0]
+      if (r.code !== 0 || !shot) return
+      colours[shot] = [colours[shot], graphColourOf(r.stdout)].filter(Boolean).join(', ')
+    }))
+  }
+  colourCache.set(at, { at: Date.now(), colours })
+  return colours
 }
 
 /** The files of a listing grouped into runs by folder, newest first (what the deep listing and the "all" listing both do). */
@@ -202,17 +259,22 @@ export const volumeS3: OutputSource = {
     if (opts.all && opts.prefix === undefined) return listAll(id, opts)
     let prefix = '', note: string | undefined
     if (opts.prefix === undefined) ({ prefix, note } = await startPrefix(id, ctx, opts)); else prefix = cleanPrefix(opts.prefix)
-    // The root and a top folder are one level (cheap); deeper, everything under the prefix (a shot's folders), capped.
-    const deep = prefix.split('/').filter(Boolean).length >= 2
-    const base = prefix ? `${OUTPUT_ROOT}/${prefix}` : OUTPUT_ROOT
-    const keys = await volumeround.listPrefix(id, base, { recursive: deep }, opts)
-    const rel = (k: string) => k.slice(base.length + 1)
+    // The root is one level (everything below it is All Outputs). A folder is listed with everything in its subfolders.
+    if (prefix) {
+      const r = await podpull.listVolumeKeysChunked(id, `${OUTPUT_ROOT}/${prefix}`, { keep: MAX_OBJECTS_ALL, hardLimit: HARD_LIMIT, ...(opts.signal ? { signal: opts.signal } : {}) }, opts)
+      if (r === null) throw new CoreError(409, (await volumeround.availability(id, opts)).reason || 'This volume cannot be listed over the S3 API.')
+      const folder_info: Record<string, { empty?: boolean }> = {}
+      const names = [...r.dirs.keys()].filter((d) => !d.includes('/')).sort()
+      for (const n of names) folder_info[n] = { empty: r.dirs.get(n) === 0 }
+      return { source: 'volume-s3', runs: buildRuns(id, r.keys), folders: names, folder_info, prefix, capped: r.counted > r.keys.length, total: r.counted, ...(note ? { start_note: note } : {}) }
+    }
+    const base = OUTPUT_ROOT
+    const keys = await volumeround.listPrefix(id, base, { recursive: false }, opts)
     const folders = new Set<string>(), files: { key: string; bytes: number; modified?: string }[] = []
     for (const k of keys) {
       if (!k.key.startsWith(`${base}/`)) continue
-      const r = rel(k.key)
+      const r = k.key.slice(base.length + 1)
       if (k.key.endsWith('/')) { const n = r.replace(/\/$/, ''); if (n && !n.includes('/')) folders.add(n); continue }
-      if (r.includes('/')) folders.add(r.split('/')[0])
       files.push({ key: k.key, bytes: k.bytes, modified: k.modified })
     }
     const total = files.length, capped = total > MAX_OBJECTS

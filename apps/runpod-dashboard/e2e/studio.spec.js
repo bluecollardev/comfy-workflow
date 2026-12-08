@@ -49,6 +49,7 @@ test.describe('Adapter Studio: the same modal from every door', () => {
   test('New adapter opens it on the template, which already passes the structure check', async ({ page }) => {
     const cfg = await openConfigAdapters(page)
     await cfg.getByTestId('adapter-new').click()
+    await page.getByTestId('adapter-type-shot-pack').click()
     await expect(tid(page, 'studio-id')).toHaveValue('my-adapter')
     await expect(tid(page, 'studio-code-content')).toContainText('What it does')
     await expect(tid(page, 'studio-problem-count')).toHaveText('0')
@@ -344,6 +345,7 @@ test.describe('Adapter Studio: the package', () => {
     await expect(tid(page, 'studio-preview-nodoc')).toContainText(t('studio.noHeader'))
     await tid(page, 'studio-tab-code').click()
     await studio(page).getByTestId('studio-new').click()
+    await page.getByTestId('adapter-type-shot-pack').click()
     await attach(page)
     await expect(tid(page, 'studio-preview-unsaved')).toContainText(t('studio.previewSaveFirst'))
   })
@@ -399,6 +401,7 @@ test.describe('Adapter Studio: the chat with Claude', () => {
     )
     await editFromManager(page, 'panama-imax-redux')
     await tid(page, 'studio-new').click()
+    await page.getByTestId('adapter-type-shot-pack').click()
     await attach(page)
     await startChat(page, 'Build an adapter for this package: inputs to input/, leave the finals')
     await expect(tid(page, 'studio-msg-assistant').last()).toHaveText('Built and tested: it plans 1 file.')

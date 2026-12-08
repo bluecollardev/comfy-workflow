@@ -142,13 +142,13 @@ const claudeSet = computed(() => !!settingsStore.keyInfo.anthropic_key_set)
 const manageAdapters = () => { ui.importOpen = false; ui.configFocus = 'adapters'; ui.configOpen = true }
 const openKey = () => { ui.importOpen = false; ui.configFocus = 'claude'; ui.configOpen = true }
 /** Write an adapter with Claude is the Studio, the same modal as Edit and New adapter: a new adapter with the chat ready and this folder attached. */
-const claudeClick = () => studio.openNew({ folder: store.folder })
+const claudeClick = () => studio.openNew({ folder: store.folder, kind: 'shot-pack' })
 const attach = () => store.makePlan(claudeSet.value)   // plan the attached folder; Claude describes it when a key is set
 const picker = ref(false)
 const bad = ['conflict', 'hash-mismatch', 'error']
 
 const target = computed(() => mounts.folders.find((f) => f.key === 'comfy-shared')?.local || '')
-const adapterOptions = computed(() => [{ value: '', text: t('import.adapterAuto') }, ...store.adapters.map((a) => ({ value: a.id, text: a.name }))])
+const adapterOptions = computed(() => [{ value: '', text: t('import.adapterAuto') }, ...store.adapters.filter((a) => a.kind !== 'output').map((a) => ({ value: a.id, text: a.name }))])
 const problems = computed(() => (store.result?.results || []).filter((r) => bad.includes(r.status)).slice(0, 20))
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} KB` : `${n} B`)
 

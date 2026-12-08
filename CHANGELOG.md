@@ -3,6 +3,23 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.9 (2026-12-08)
+
+- **feat(reports): run reports** (ADR-092): after each pod run an analysis is rewritten; each import has a run report and each batch a summary. In Activity (Run Reports), History, the Queue (Batch Summary) and the pod card; Send To Slack shows the text and asks first; automatic posting is off by default; for rounds queued together it posts One Batch Summary (default), One Report Per Round or Both. MCP: `run_report`, `run_analysis`.
+- **feat(dashboard): the pod card's buttons are Config, Reports, Logs**; details open with + / - in the card header.
+- **feat(import): per run, Sync To This PC (off by default) and Push To Storage** (ADR-094): off overrides every saved copy-to-this-PC setting; outputs are pushed to Wasabi or another storage of yours, never the client's bucket, with Retry Push on the task. Import Rounds is wider, with an aligned shot table.
+- **fix(import, queue): a failed volume check keeps the earlier rounds' findings and is tried again; a refused Queue action stays on screen.**
+- **feat(queue): check the volume before a run** (ADR-091). A run that would write over existing outputs, or that cannot be checked, waits for your yes; an unfinished depth cache stops it before a pod is rented and can be cleared.
+
+- **feat(outputs): a picked folder shows every file in its subfolders** (ADR-089).
+- **fix(outputs): This Round finds where the round writes** when the folder is not named after it.
+- **fix(outputs): right-eye frames in `<shot>/RIGHT` show as Right Eye**, not as a second left eye, when the frame names carry no eye.
+- **change(outputs): DPX Frame Outputs opens on Both every time** (the one-eye choice is no longer remembered).
+- **fix(generate): videos are made from number-named stereo frames** (`<shot>/LEFT/135308.dpx`) (ADR-090).
+- **feat(generate): side-by-side videos**, a 3840 review copy and full width; setting `render.sbs`, off unless chosen.
+- **feat(import): step 2 sets the run's colour, side by side and video format**, marks shots whose graphs state no colour, and sets colour per shot or in a batch. Default: Use Graph.
+- **feat(adapters): Output adapters**; New Adapter asks for the type, which cannot be changed afterwards.
+
 ## v1.11.8 (2026-12-08)
 
 - **fix(queue): one process owns the queue** (ADR-088): the app window and an agent's MCP server no longer overwrite each other or schedule it twice.

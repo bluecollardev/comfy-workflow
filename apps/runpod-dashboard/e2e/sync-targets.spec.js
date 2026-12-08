@@ -261,15 +261,15 @@ test('running storage and download jobs show in the Queue', async ({ page, api }
   await expect(row).toBeVisible(); await expect(row.getByTestId('queue-working-cancel')).toBeVisible()
 })
 
-test('the pod card has no Sync button and no Auto Sync badge (even with Auto sync on); it has three big buttons: Config, Details, Logs', async ({ page, api }) => {
+test('the pod card has no Sync button and no Auto Sync badge (even with Auto sync on); it has three big buttons: Config, Reports, Logs', async ({ page, api }) => {
   api.state.autosync = { settings: { 'pod-aaaaaaaa': { enabled: true, pull: true, push: false, approved_by: 'Lucas' } }, status: { paused: false, items: [] } }
   await page.goto('/')
   const dev = podCard(page, 'ComfyUI-Dev')
   await expect(dev.getByTestId('pod-sync')).toHaveCount(0); await expect(dev.getByTestId('pod-autosync-status')).toHaveCount(0)
   const row = dev.getByTestId('pod-card-actions')
   await expect(row.locator('button')).toHaveCount(3)
-  await expect(row.locator('button')).toHaveText([/Config/, /Details/, /Logs/])
-  for (const id of ['pod-config', 'pod-details-toggle', 'pod-logs-toggle']) { const b = row.getByTestId(id); await expect(b).toBeVisible(); await expect(b).not.toHaveClass(/btn-sm/); }
+  await expect(row.locator('button')).toHaveText([/Config/, /Reports/, /Logs/])
+  for (const id of ['pod-config', 'pod-reports', 'pod-logs-toggle']) { const b = row.getByTestId(id); await expect(b).toBeVisible(); await expect(b).not.toHaveClass(/btn-sm/); }
 })
 
 test('a volume row has a Sync button that opens the window with that volume as From; with no pod running the pod option is disabled and says why', async ({ page, api }) => {

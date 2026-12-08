@@ -24,6 +24,7 @@ import * as mounts from './mounts.js'
 import * as podconfigs from './podconfigs.js'
 import * as podnames from './podnames.js'
 import * as podpull from './podpull.js'
+import * as autosyncstore from './autosyncstore.js'
 import * as autopublish from './autopublish.js'
 import * as publish from './publish.js'
 import * as storage from './storage.js'
@@ -43,7 +44,7 @@ const named = (w: Width): boolean => w === 'source' || w === 'tunnel'
 export const PROXIES = '.proxies'
 export const MAX_SEQUENCES = 200, KEEP_JOBS = 20, LISTING_MS = 60_000
 
-export interface Sequence { /** the frames' file type: DPX (default) or PNG (the qc72 graphs write PNG: no DPX header, so the colour comes from the OCIO record or a stated colour, never from the file) */ ext?: 'png'; /** the start timecode of a Tunnel proxy, HH:MM:SS:FF non-drop (else the DPX header's, else the EDL's source-in; never a default) */ start_timecode?: string; /** what the DPX frames are, for the Tunnel proxy's converted Rec.709 view (no default: chosen per sequence) */ colour_in?: tunnelj.ColourIn; /** the clip name outputs carry (the EDL's), default the frames' stem; never used for the frames themselves */ clip_name?: string; dir: string; name: string; first: number; last: number; frames: number; pad: number; fps?: number }
+export interface Sequence { /** the frames are named by number only (`135308.dpx`): `name` is then only what the outputs are called */ bare?: boolean; /** side by side: `dir` holds the left eye and this folder the right */ right_dir?: string; /** side by side at 3840 wide (`review`, plays in the app) or at both eyes' own width (`full`) */ sbs?: 'review' | 'full'; /** this sequence's codecs, over the job's */ codecs?: Codec[]; /** the frames' file type: DPX (default) or PNG (the qc72 graphs write PNG: no DPX header, so the colour comes from the OCIO record or a stated colour, never from the file) */ ext?: 'png'; /** the start timecode of a Tunnel proxy, HH:MM:SS:FF non-drop (else the DPX header's, else the EDL's source-in; never a default) */ start_timecode?: string; /** what the DPX frames are, for the Tunnel proxy's converted Rec.709 view (no default: chosen per sequence) */ colour_in?: tunnelj.ColourIn; /** the clip name outputs carry (the EDL's), default the frames' stem; never used for the frames themselves */ clip_name?: string; dir: string; name: string; first: number; last: number; frames: number; pad: number; fps?: number }
 export type Where = 'auto' | 'pod' | 'local'
 export interface Range { from: number; to: number }
 export interface PlannedSequence extends Omit<Sequence, 'start_timecode'> { /** where the colour used for this sequence came from when nobody stated it for the run (configuration format or a guess), and the assumption of a guess */ colour_source?: 'configuration' | 'guess' | 'ocio-record'; colour_assumption?: string; /** ADR-048 'The OCIO record': what the writer ComfyUI-OCIO recorded next to the sequence, and that the DPX header says something else */ ocio?: OcioInfo; header_disagrees?: boolean; /** what the DPX header says about the transfer, reported next to a stated colour (policy/colour.md) */ header_transfer?: string | null; /** the start timecode this sequence would carry (field, DPX header, EDL), null when none: it is flagged */ start_timecode?: string | null; timecode_source?: tunnelj.TimecodeSource | null; /** ADR-050 (EDL): what the plan says about this sequence for the Tunnel preset and the return */ flags?: tunnelj.Flag[]; blocked?: boolean; expected_frames?: number | null; edl_element?: tunnelj.EdlRow | null; edl_match?: tunnelj.Assessment['edl_match']; edl_candidates?: string[]; suggested_colour?: tunnelj.ColourIn | null; /** whether this run would skip it (with the given skip_existing): 'already rendered' (a proxy), 'already has review vNNN', else null */ skip?: string | null; /** ADR-048 "Colour details in the plan": the first frame's DPX header, decoded; null when it could not be read */ colour?: ColourDetails | null; clip_name: string; source?: { width: number; height: number; bits: number } | null; estimate?: { frames: number; note: string; output_gb: number }; colour_refusal?: string | null; shot?: string; next_version?: number; out: string; exists_remote: boolean; exists_local: boolean; gaps: number; where: 'pod' | 'local'; complete: boolean; missing: Range[]; partial: boolean }
@@ -79,6 +80,10 @@ export function validateTimecode(v: unknown, fps = 24): string {
 }
 /** The file extension of a sequence's frames. */
 export const extOf = (s: Pick<Sequence, 'ext'>): 'dpx' | 'png' => (s.ext === 'png' ? 'png' : 'dpx')
+/** What stands before the frame number in a sequence's file names. */
+export const framePrefix = (s: Pick<Sequence, 'name' | 'bare'>): string => (s.bare ? '' : `${s.name}.`)
+const frameFile = (s: Pick<Sequence, 'name' | 'bare' | 'ext' | 'first' | 'pad'>): string => `${framePrefix(s)}${String(s.first).padStart(s.pad, '0')}.${extOf(s)}`
+const SBS_REVIEW_WIDTH = 3840
 export function validateSequence(s: unknown): Sequence {
   const o = s as Partial<Sequence> | null
   if (!o || typeof o !== 'object') throw bad('A sequence is { dir, name, first, last, frames, pad }')
@@ -93,7 +98,10 @@ export function validateSequence(s: unknown): Sequence {
   const tc = o.start_timecode === undefined || o.start_timecode === null || o.start_timecode === '' ? undefined : validateTimecode(o.start_timecode, o.fps ?? Number(fpsOf(name)))
   if (o.ext !== undefined && o.ext !== 'png' && (o.ext as string) !== 'dpx') throw bad('ext is dpx or png')
   const colourIn = tunnelj.validateColourIn(o.colour_in)
-  return { ...(o.ext === 'png' ? { ext: 'png' as const } : {}), ...(tc ? { start_timecode: tc } : {}), ...(colourIn ? { colour_in: colourIn } : {}), ...(clip ? { clip_name: clip } : {}), dir, name, first: o.first!, last: o.last!, frames: o.frames!, pad: o.pad!, ...(o.fps !== undefined ? { fps: o.fps } : {}) }
+  const right = o.right_dir
+  if (right !== undefined && (typeof right !== 'string' || !safeSegments(right) || right.length > 400)) throw bad(`Not a folder under the output folder: ${String(right).slice(0, 80)}`)
+  if (o.codecs !== undefined && (!Array.isArray(o.codecs) || !o.codecs.length || o.codecs.some((c) => c !== 'h264' && c !== 'prores422hq'))) throw bad('codecs is a list of h264, prores422hq')
+  return { ...(o.bare === true ? { bare: true } : {}), ...(right !== undefined ? { right_dir: right, sbs: o.sbs === 'full' ? 'full' as const : 'review' as const } : {}), ...(o.codecs ? { codecs: [...o.codecs] } : {}), ...(o.ext === 'png' ? { ext: 'png' as const } : {}), ...(tc ? { start_timecode: tc } : {}), ...(colourIn ? { colour_in: colourIn } : {}), ...(clip ? { clip_name: clip } : {}), dir, name, first: o.first!, last: o.last!, frames: o.frames!, pad: o.pad!, ...(o.fps !== undefined ? { fps: o.fps } : {}) }
 }
 /** A clip name (the EDL's, so a conform relinks): letters, digits, `. _ - ` and space; no traversal, slash, control character, overlong name, or uuid- or hash-looking token (shared/governance/policy/naming.md). Returned trimmed. */
 export function validateClipName(v: unknown): string {
@@ -127,7 +135,7 @@ export const rationalFps = (f: string): string => { const v = Number(f); if (!Nu
  * quality 'proxy' (default): H.264 veryfast crf 18 for quick playback. quality 'review': H.264 medium crf 14 (`h264`, an .mp4), or ProRes 422 HQ (`prores422hq`, a .mov, 10-bit 4:2:2). No colour transform is applied.
  */
 export function ffmpegArgs(s: Sequence, width: Width, o: { fps?: number; outputDir: string; frames?: number; partial?: boolean; final?: string; codec?: Codec; quality?: Kind; timecode?: string | null; dims?: { width: number; height: number } | null; /** the Tunnel proxy: what the DPX is; its picture is CONVERTED to a Rec.709 view (log is only tagged) */ colourIn?: tunnelj.ColourIn | null }): string[] {
-  const input = `${o.outputDir}/${s.dir ? `${s.dir}/` : ''}${s.name}.%0${s.pad}d.${extOf(s)}`, out = `${o.final ?? `${o.outputDir}/${PROXIES}/${s.dir ? `${s.dir}/` : ''}${clipOf(s)}${named(width) ? '' : `_${width}`}${o.partial ? '_partial' : ''}.mp4`}.part`
+  const inputIn = (dir: string) => `${o.outputDir}/${dir ? `${dir}/` : ''}${framePrefix(s)}%0${s.pad}d.${extOf(s)}`, input = inputIn(s.dir), out = `${o.final ?? `${o.outputDir}/${PROXIES}/${s.dir ? `${s.dir}/` : ''}${clipOf(s)}${named(width) ? '' : `_${width}`}${o.partial ? '_partial' : ''}.mp4`}.part`
   const wide = !o.dims || Math.abs(o.dims.width / o.dims.height - 16 / 9) < 0.01   // a 16:9 source goes to exactly 1920x1080, any other keeps its aspect with an even height
   const scale = width === 'tunnel' ? `scale=${wide ? '1920:1080' : '1920:-2'}:flags=lanczos:out_color_matrix=bt709:out_range=tv` : width === 'source' ? 'scale=out_color_matrix=bt709' : `scale=${width}:-2:flags=lanczos:out_color_matrix=bt709`, review = o.quality === 'review'
   const view = o.colourIn ? tunnelj.colourFilters(o.colourIn) : null
@@ -139,7 +147,12 @@ export function ffmpegArgs(s: Sequence, width: Width, o: { fps?: number; outputD
     : o.codec === 'prores422hq'
     ? ['-vf', `${reviewView ?? scale},format=yuv422p10le`, '-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-vendor', 'apl0', '-colorspace', 'bt709', ...(reviewView ? ['-color_primaries', 'bt709', '-color_trc', 'bt709'] : [])]
     : ['-vf', `${reviewView ?? scale},format=yuv420p`, '-c:v', 'libx264', '-preset', review ? 'medium' : 'veryfast', '-crf', review ? '14' : '18', ...(review ? ['-pix_fmt', 'yuv420p'] : []), '-colorspace', 'bt709', ...(reviewView ? ['-color_primaries', 'bt709', '-color_trc', 'bt709'] : []), '-movflags', '+faststart']
-  return ['ffmpeg', '-nostdin', '-y', '-loglevel', 'warning', '-framerate', rationalFps(fpsOf(s.name, o.fps ?? s.fps)), '-start_number', String(s.first), '-i', input, '-frames:v', String(o.frames ?? s.frames), ...codec, ...(o.timecode ? ['-timecode', o.timecode] : []), '-an', '-progress', 'pipe:1', '-f', out.endsWith('.mov.part') ? 'mov' : 'mp4', out]   // the output is a .part file: ffmpeg cannot pick the container from that extension, so it is named
+  const rate = ['-framerate', rationalFps(fpsOf(s.name, o.fps ?? s.fps)), '-start_number', String(s.first)]
+  if (s.right_dir) {   // side by side: the two eyes joined in the frames' own encoding, then the same colour chain as one eye; the source width setting does not apply
+    const at = codec.indexOf('-vf'), chain = String(codec[at + 1]).replace(/^scale=(\d+):[^,]*flags=lanczos,/, '')
+    codec.splice(at, 2, '-filter_complex', `[0:v][1:v]hstack=inputs=2,${s.sbs === 'full' ? '' : `scale=${SBS_REVIEW_WIDTH}:-2:flags=lanczos,`}${chain}[v]`, '-map', '[v]')
+  }
+  return ['ffmpeg', '-nostdin', '-y', '-loglevel', 'warning', ...rate, '-i', input, ...(s.right_dir ? [...rate, '-i', inputIn(s.right_dir)] : []), '-frames:v', String(o.frames ?? s.frames), ...codec, ...(o.timecode ? ['-timecode', o.timecode] : []), '-an', '-progress', 'pipe:1', '-f', out.endsWith('.mov.part') ? 'mov' : 'mp4', out]   // the output is a .part file: ffmpeg cannot pick the container from that extension, so it is named
 }
 
 // ----- the DPX header and the colour record (shared/governance/policy/colour.md: stated, never guessed) -----
@@ -247,7 +260,7 @@ export const HDR_BYTES = 2048, HDR_BATCH = 40, HDR_TTL_MS = 10 * 60_000, HDR_TIM
 const hdrCache = new Map<string, { at: number; size: number; mtime: number; buf: Uint8Array | null }>()
 let hdrLock: Promise<unknown> = Promise.resolve()
 export const forgetHeaders = () => { hdrCache.clear() }
-const firstFrame = (s: Sequence): string => `${s.dir ? `${s.dir}/` : ''}${s.name}.${String(s.first).padStart(s.pad, '0')}.${extOf(s)}`
+const firstFrame = (s: Sequence): string => `${s.dir ? `${s.dir}/` : ''}${frameFile(s)}`
 /** The first 2 KB of the first frame of every sequence, best effort (null where it could not be read). On this PC: a stat and a read each, a few at a time. On the pod: ONE ssh call per up to 40 sequences, one call at a time, 20 s each. Cached for 10 minutes (this PC: by path, size and mtime; the pod: by path, since a pod stat would cost the very call it saves). */
 export async function headerPass(where: 'pod' | 'local', podId: string, seqs: Sequence[], target?: { host: string; port: number }): Promise<(Uint8Array | null)[]> {
   const out: (Uint8Array | null)[] = seqs.map(() => null), now = deps.now()
@@ -296,7 +309,7 @@ export function probeScript(s: Sequence, width: Width, outputDir: string): strin
   const st = (tag: string, f: string, fmt: string) => `echo "${tag} $(stat -c ${fmt} ${q(f)} 2>/dev/null || echo 0)"`
   return ['set -u', `echo "FFV $(ffmpeg -version 2>&1 | head -1)"`, st('OUTM', `${base}.mp4`, '%Y'), st('OUTS', `${base}.mp4`, '%s'), st('OMETS', `${base}.mp4.meta.json`, '%s'),
     st('POUTM', `${base}_partial.mp4`, '%Y'), st('POUTS', `${base}_partial.mp4`, '%s'), st('PMETS', `${base}_partial.mp4.meta.json`, '%s'),
-    `cd ${q(dir)} 2>/dev/null || { echo PROBE-NODIR; exit 0; }`, `echo "HDR $(od -An -tx1 -v -N 2048 ${q(`${s.name}.${String(s.first).padStart(s.pad, '0')}.${extOf(s)}`)} 2>/dev/null | tr -d ' \n')"`, `echo "FFP $(command -v ffprobe >/dev/null 2>&1 && echo 1 || echo 0)"`, `find . -maxdepth 1 -type f -name ${q(`${globEscape(s.name)}.*.${extOf(s)}`)} -printf 'F %s %T@ %f\\n'`, 'echo PROBE-DONE', ''].join('\n')
+    `cd ${q(dir)} 2>/dev/null || { echo PROBE-NODIR; exit 0; }`, `echo "HDR $(od -An -tx1 -v -N 2048 ${q(frameFile(s))} 2>/dev/null | tr -d ' \n')"`, `echo "FFP $(command -v ffprobe >/dev/null 2>&1 && echo 1 || echo 0)"`, `find . -maxdepth 1 -type f -name ${q(`${s.bare ? '' : `${globEscape(s.name)}.`}*.${extOf(s)}`)} -printf 'F %s %T@ %f\\n'`, 'echo PROBE-DONE', ''].join('\n')
 }
 export interface Probe {
   nodir: boolean; run: number; gaps: number; complete: boolean
@@ -324,7 +337,7 @@ export function buildProbe(frames: FrameFile[], odd: number, s: Sequence, info: 
 }
 /** What the probe says: the contiguous run from `first`, the missing ranges, and whether an up-to-date proxy exists. */
 export function parseProbe(lines: string[], s: Sequence): Probe {
-  const re = new RegExp(`^${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(\\d+)\\.${extOf(s)}$`), frames: FrameFile[] = []
+  const re = new RegExp(`^${framePrefix(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+)\\.${extOf(s)}$`), frames: FrameFile[] = []
   const info = { outM: 0, outS: 0, metS: 0, poutM: 0, poutS: 0, pmetS: 0, ffv: '', nodir: false, header: null as DpxInfo | null, ffprobe: false }
   let odd = 0
   for (const l of lines) {
@@ -359,7 +372,7 @@ export function incompleteMessage(p: Pick<Probe, 'missing' | 'ranges' | 'gaps'>)
 /** The sidecar that travels with a proxy or a review (docs/ADR-048 "Governance fit"): what it is, how it was made, and (review) who said yes. */
 export function buildMeta(s: Sequence, o: { width: Width; fps?: number; probe: Probe; partial: boolean; adapter: 'pod' | 'local'; args: string[]; version: string; at: string; kind?: 'proxy' | 'review'; extra?: Record<string, unknown> }): Record<string, unknown> {
   const h = o.probe.header
-  return { ...(o.extra ?? {}), kind: o.kind ?? 'proxy', source_dir: s.dir, name: s.name, first: s.first, last: s.last, frames: o.probe.run, complete: o.probe.complete, partial: o.partial, fps: Number(fpsOf(s.name, o.fps ?? s.fps)), width: o.width === 'tunnel' ? 1920 : h && o.width === 'source' ? h.width : o.width, height: o.width === 'tunnel' ? (h && Math.abs(h.width / h.height - 16 / 9) > 0.01 ? Math.round((1920 * h.height) / h.width / 2) * 2 : 1080) : h && o.width === 'source' ? h.height : null, width_setting: o.width, adapter: o.adapter,
+  return { ...(o.extra ?? {}), kind: o.kind ?? 'proxy', source_dir: s.dir, name: s.name, first: s.first, last: s.last, frames: o.probe.run, complete: o.probe.complete, partial: o.partial, fps: Number(fpsOf(s.name, o.fps ?? s.fps)), ...(s.right_dir ? { right_dir: s.right_dir, side_by_side: s.sbs } : {}), width: s.right_dir ? (s.sbs === 'full' ? (h ? h.width * 2 : null) : SBS_REVIEW_WIDTH) : o.width === 'tunnel' ? 1920 : h && o.width === 'source' ? h.width : o.width, height: s.right_dir ? (h ? (s.sbs === 'full' ? h.height : Math.round((SBS_REVIEW_WIDTH * h.height) / (h.width * 2) / 2) * 2) : null) : o.width === 'tunnel' ? (h && Math.abs(h.width / h.height - 16 / 9) > 0.01 ? Math.round((1920 * h.height) / h.width / 2) * 2 : 1080) : h && o.width === 'source' ? h.height : null, width_setting: o.width, adapter: o.adapter,
     ffmpeg_args: o.args, ffmpeg_version: o.version || o.probe.ffmpeg_version, rendered_at: o.at, app_version: process.env.RUNPOD_MANAGER_VERSION ?? '', source_sizes_total: o.probe.source_bytes }
 }
 /** A file the render script writes next to the video after it succeeded. `@@SHA256_k@@`, `@@BYTES_k@@` and `@@FRAMES_k@@` (k = the pass) are filled in on the pod from the finished file. Written to a temp name, then renamed. */
@@ -976,9 +989,9 @@ function localAdapter(podId = ''): RenderAdapter {
       const out = outDir()!, dir = join(out, s.dir)
       const zero = { outM: 0, outS: 0, metS: 0, poutM: 0, poutS: 0, pmetS: 0, ffv: '' }
       let names: string[]; try { names = await deps.readdir(dir) } catch { return buildProbe([], 0, s, { ...zero, nodir: true }) }
-      const re = new RegExp(`^${s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(\\d+)\\.${extOf(s)}$`), frames: FrameFile[] = []; let odd = 0
+      const re = new RegExp(`^${framePrefix(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+)\\.${extOf(s)}$`), frames: FrameFile[] = []; let odd = 0
       const mine: { n: string; num: number }[] = []
-      await eachChunk(names, (n) => { if (!n.startsWith(`${s.name}.`) || !n.endsWith(`.${extOf(s)}`)) return; const m = re.exec(n); if (m && m[1].length === s.pad) mine.push({ n, num: Number(m[1]) }); else odd++ })
+      await eachChunk(names, (n) => { if (!n.startsWith(framePrefix(s)) || !n.endsWith(`.${extOf(s)}`)) return; const m = re.exec(n); if (m && m[1].length === s.pad) mine.push({ n, num: Number(m[1]) }); else odd++ })
       for (let i = 0; i < mine.length; i += 500) { const part = await Promise.all(mine.slice(i, i + 500).map(async (f) => { try { const st = await stat(join(dir, f.n)); return { n: f.num, size: st.size, mtime: Math.floor(st.mtimeMs / 1000) } } catch { return null } })); for (const f of part) if (f) frames.push(f) }
       const base = join(out, PROXIES, s.dir, `${clipOf(s)}${named(width) ? '' : `_${width}`}`), st = async (p: string) => { try { const x = await stat(p); return { m: Math.floor(x.mtimeMs / 1000), s: x.size } } catch { return { m: 0, s: 0 } } }
       const [o1, m1, o2, m2] = await Promise.all([st(`${base}.mp4`), st(`${base}.mp4.meta.json`), st(`${base}_partial.mp4`), st(`${base}_partial.mp4.meta.json`)])
@@ -1031,7 +1044,7 @@ function localAdapter(podId = ''): RenderAdapter {
 
 // ----- jobs -----
 
-interface Job { /** Convert To Rec.709 for this run (a review or proxy is converted from its stated colour only when on) */ rec709: boolean; stopTrack?: () => void; /** Tunnel preset with render.colour.mode format: the configured colour, weaker than an OCIO record */ configured?: tunnelj.ColourIn; colourMode: ColourMode; colourSet: { format?: string; set_by?: string; set_at?: string }; pubIds: string[]; pubDirs: Set<string>; pubErr: string; preset?: 'tunnel'; ov: Record<string, boolean>; pre?: Map<number, Probe | null>; clipMemo: Map<string, Promise<{ version: string; clip: string }[]>>; skipExisting: boolean; publish?: { targets: publish.Target[]; message?: string; round?: string; clip_names?: Record<string, string>; edl_override?: Record<string, boolean> }; versions: Map<string, number>; view: JobView; seqs: Sequence[]; kind: Kind; codecs: Codec[]; approvedBy: string; allowPartial: boolean; pull: boolean; fps?: number; auto: boolean; abort: AbortController; started: number; done: Promise<void> }
+interface Job { /** the pull is the saved default (render.pull), nobody asked for it on this run: it leaves out what is kept off this PC (docs/ADR-094) */ defaultPull?: boolean; /** Convert To Rec.709 for this run (a review or proxy is converted from its stated colour only when on) */ rec709: boolean; stopTrack?: () => void; /** Tunnel preset with render.colour.mode format: the configured colour, weaker than an OCIO record */ configured?: tunnelj.ColourIn; colourMode: ColourMode; colourSet: { format?: string; set_by?: string; set_at?: string }; pubIds: string[]; pubDirs: Set<string>; pubErr: string; preset?: 'tunnel'; ov: Record<string, boolean>; pre?: Map<number, Probe | null>; clipMemo: Map<string, Promise<{ version: string; clip: string }[]>>; skipExisting: boolean; publish?: { targets: publish.Target[]; message?: string; round?: string; clip_names?: Record<string, string>; edl_override?: Record<string, boolean> }; versions: Map<string, number>; view: JobView; seqs: Sequence[]; kind: Kind; codecs: Codec[]; approvedBy: string; allowPartial: boolean; pull: boolean; fps?: number; auto: boolean; abort: AbortController; started: number; done: Promise<void> }
 const jobs = new Map<string, Job>()
 // A render is ffmpeg on the pod, then a pull: ComfyUI's queue stays empty, so the idle stop has to be told the pod is working (Lucas, 2026-12-07).
 idle.addBusyCheck((podId) => [...jobs.values()].some((j) => j.view.pod_id === podId && ['queued', 'rendering', 'pulling'].includes(j.view.state)))
@@ -1108,9 +1121,9 @@ export async function start(o: StartRequest): Promise<{ job_id: string }> {
   }
   const podId = o.pod_id ?? '', id = `render-${deps.now().toString(36)}-${(seq++).toString(36)}`
   const view: JobView = { ...(tunnel ? { preset: 'tunnel' as const } : {}), trigger: o.trigger === 'auto-publish' ? 'auto-publish' : 'manual', job_id: id, pull: !!(o.pull ?? st.pull), kind, approved_by: (o.approved_by ?? '').trim(), codecs, notes: [slow(width), ...(codecs.includes('prores422hq') && kind === 'review' ? [PRORES_NOTE] : [])], pod_id: podId, pod_name: podId ? deps.podName(podId) : 'this PC', state: 'queued', started_at: iso(), finished_at: '', width, frames_done: 0,
-    frames_total: seqs.reduce((a, s) => a + s.frames, 0) * (kind === 'review' ? codecs.length : 1), rate_fps: 0, current: '',
-    sequences: seqs.map((s) => ({ where: chosen, dir: s.dir, name: s.name, clip_name: clipOf(s), state: 'waiting', frames_done: 0, frames_total: s.frames * (kind === 'review' ? codecs.length : 1), out: proxyRel(s, width), bytes: 0, error: '' })), pulled_files: 0, pulled_bytes: 0, error: '', summary: '' }
-  const job: Job = { rec709: rec709Of(o.rec709, st, tunnel), ...(configured ? { configured } : {}), colourMode: cmode, colourSet: st.colour ?? { mode: 'known' }, pubIds: [], pubDirs: new Set(), pubErr: '', ...(tunnel ? { preset: 'tunnel' as const } : {}), ov, ...(pre ? { pre } : {}), clipMemo: new Map(), skipExisting: skipWanted, ...(o.publish ? { publish: { targets: [...o.publish.targets], ...(o.publish.message ? { message: o.publish.message } : {}), ...(o.publish.round ? { round: o.publish.round } : {}), ...(o.publish.clip_names ? { clip_names: o.publish.clip_names } : {}), edl_override: { ...ov, ...(o.publish.edl_override ?? {}) } } } : {}), versions: new Map(), view, seqs, kind, codecs, approvedBy: view.approved_by, allowPartial: !!o.allow_partial, pull: o.pull ?? st.pull, fps, auto: want === 'auto', abort: new AbortController(), started: deps.now(), done: Promise.resolve() }
+    frames_total: seqs.reduce((a, s) => a + s.frames * (kind === 'review' ? (s.codecs ?? codecs).length : 1), 0), rate_fps: 0, current: '',
+    sequences: seqs.map((s) => ({ where: chosen, dir: s.dir, name: s.name, clip_name: clipOf(s), state: 'waiting', frames_done: 0, frames_total: s.frames * (kind === 'review' ? (s.codecs ?? codecs).length : 1), out: proxyRel(s, width), bytes: 0, error: '' })), pulled_files: 0, pulled_bytes: 0, error: '', summary: '' }
+  const job: Job = { rec709: rec709Of(o.rec709, st, tunnel), ...(configured ? { configured } : {}), colourMode: cmode, colourSet: st.colour ?? { mode: 'known' }, pubIds: [], pubDirs: new Set(), pubErr: '', ...(tunnel ? { preset: 'tunnel' as const } : {}), ov, ...(pre ? { pre } : {}), clipMemo: new Map(), skipExisting: skipWanted, ...(o.publish ? { publish: { targets: [...o.publish.targets], ...(o.publish.message ? { message: o.publish.message } : {}), ...(o.publish.round ? { round: o.publish.round } : {}), ...(o.publish.clip_names ? { clip_names: o.publish.clip_names } : {}), edl_override: { ...ov, ...(o.publish.edl_override ?? {}) } } } : {}), versions: new Map(), view, seqs, kind, codecs, approvedBy: view.approved_by, allowPartial: !!o.allow_partial, pull: o.pull ?? st.pull, ...(o.pull === undefined ? { defaultPull: true } : {}), fps, auto: want === 'auto', abort: new AbortController(), started: deps.now(), done: Promise.resolve() }
   view.request = { ...o, sequences: seqs }
   jobs.set(id, job)
   { // where it came from, and visible to the other processes while it runs (docs/ADR-050, 'MCP actions are shown in the Queue')
@@ -1144,7 +1157,7 @@ export function cancel(jobId: string): JobView {
 }
 
 async function run(job: Job): Promise<void> {
-  const v = job.view, ac = job.abort, vol = v.pod_id ? deps.volumeId(v.pod_id) : '', review = job.kind === 'review', passes = review ? job.codecs.length : 1
+  const v = job.view, ac = job.abort, vol = v.pod_id ? deps.volumeId(v.pod_id) : '', review = job.kind === 'review'
   if (ac.signal.aborted) { v.state = 'cancelled'; return end(job) }
   v.state = 'rendering'
   const adapters = { pod: podAdapter(v.pod_id || undefined), local: localAdapter(v.pod_id) }
@@ -1155,6 +1168,7 @@ async function run(job: Job): Promise<void> {
     const sv = v.sequences[i]
     if (ac.signal.aborted) { sv.state = 'failed'; sv.error = 'cancelled'; continue }
     v.current = s.name; sv.state = 'rendering'
+    const codecs = s.codecs ?? job.codecs, passes = review ? codecs.length : 1   // a side-by-side review copy brings its own (H.264)
     try {
       let ad = adapters[sv.where], p = (job.pre?.get(i) ?? null) ?? await ad.plan(s, v.width)
       if (job.auto && sv.where === 'pod' && (p.nodir || p.run === 0) && localOk) {   // the pod cannot read it but this PC has it: render it here
@@ -1190,7 +1204,7 @@ async function run(job: Job): Promise<void> {
       if (p.odd || p.size_odd) sv.warning = `${sv.warning ? `${sv.warning}; ` : ''}${p.odd ? `${p.odd} file(s) named like the sequence do not fit its pattern` : ''}${p.odd && p.size_odd ? '; ' : ''}${p.size_odd ? `${p.size_odd} frame(s) have an unusual size` : ''}`
       sv.frames_total = p.run * passes
       let last = [0, 0]
-      if (p.skip && !review && job.skipExisting) { sv.state = 'skipped'; sv.reason = 'already rendered'; sv.bytes = p.out_bytes; sv.frames_done = p.run; v.frames_done += p.run; skippedN++; if (job.pull && ad.needsPull) await pullOne(job, sv, p.meta_exists ? [sv.out, metaRel(sv.out)] : [sv.out]); await publishSeq(job, sv, ad.needsPull && !job.pull); continue }
+      if (p.skip && !review && job.skipExisting) { sv.state = 'skipped'; sv.reason = 'already rendered'; sv.bytes = p.out_bytes; sv.frames_done = p.run; v.frames_done += p.run; skippedN++; if (job.pull && ad.needsPull && !keptHere(job, sv)) await pullOne(job, sv, p.meta_exists ? [sv.out, metaRel(sv.out)] : [sv.out]); await publishSeq(job, sv, ad.needsPull && !job.pull); continue }
       let shot = '', version = 0, createDir = true
       const clip = clipOf(s)
       if (review) {
@@ -1200,12 +1214,12 @@ async function run(job: Job): Promise<void> {
       }
       let r: RenderResult | null = null
       for (let attempt = 0; attempt < 5 && !r; attempt++) {
-        if (review) { sv.version = versionName(version); sv.out = reviewRel(shot, version, clip, job.codecs[0]) }
+        if (review) { sv.version = versionName(version); sv.out = reviewRel(shot, version, clip, codecs[0]) }
         try {
           const tc = asm ? { value: asm.start_timecode, source: asm.timecode_source } : undefined
           if (asm && !rec && p.header && NOT_DISPLAY.includes(p.header.transfer) && asm.colour_in !== 'kodak-log') v.warnings = [...new Set([...(v.warnings ?? []), `${clipOf(s)}: the DPX header says ${TRANSFER_NAMES[p.header.transfer] ?? p.header.transfer}; the proxy is converted from the colour you chose (${asm.colour_in}), not from the header`])]
           if (asm?.colour_in === 'kodak-log') v.warnings = [...new Set([...(v.warnings ?? []), `${clipOf(s)}: Kodak log: log, not a viewable picture (tagged Rec.709, no view transform)`])]
-          r = await ad.render(s, { rec709: job.rec709, ...(!asm && eff ? { colour_in: eff } : {}), ...(rec ? { stated: { by: 'the OCIO record (stated by the writer ComfyUI-OCIO)', at: iso(), header_transfer: p.header ? `${TRANSFER_NAMES[p.header.transfer] ?? 'unknown'} (code ${p.header.transfer})` : null, ocio: ocioView(rec, dis) } } : {}), ...(!rec && how?.colour_in ? { stated: { by: how.by!, ...(how.guessed ? { guessed: how.guessed } : { set_by: job.colourSet.set_by ?? 'unknown', set_at: job.colourSet.set_at ?? '' }), at: iso(), header_transfer: p.header ? `${TRANSFER_NAMES[p.header.transfer] ?? 'unknown'} (code ${p.header.transfer})` : null } } : {}), ...(!how && !rec && s.colour_in && job.approvedBy ? { stated: { by: job.approvedBy, at: iso(), header_transfer: p.header ? `${TRANSFER_NAMES[p.header.transfer] ?? 'unknown'} (code ${p.header.transfer})` : null } } : {}), ...(asm ? { preset: 'tunnel' as const, tc, colour_in: asm.colour_in, notes: asm.notes, edl: { element: asm.edl_element, expected_frames: asm.expected_frames, sha256: edl.status().sha256 } } : {}), width: v.width, fps: job.fps, frames: p.run, jobId: v.job_id, index: i, signal: ac.signal, probe: p, partial: !p.complete, kind: job.kind, codecs: job.codecs, shot, version, clip, createDir, approvedBy: job.approvedBy, at: iso(), source: ad.id === 'pod' ? `the pod ${v.pod_name} (${v.pod_id})` : 'this PC (local ComfyUI-Shared output)',
+          r = await ad.render(s, { rec709: job.rec709, ...(!asm && eff ? { colour_in: eff } : {}), ...(rec ? { stated: { by: 'the OCIO record (stated by the writer ComfyUI-OCIO)', at: iso(), header_transfer: p.header ? `${TRANSFER_NAMES[p.header.transfer] ?? 'unknown'} (code ${p.header.transfer})` : null, ocio: ocioView(rec, dis) } } : {}), ...(!rec && how?.colour_in ? { stated: { by: how.by!, ...(how.guessed ? { guessed: how.guessed } : { set_by: job.colourSet.set_by ?? 'unknown', set_at: job.colourSet.set_at ?? '' }), at: iso(), header_transfer: p.header ? `${TRANSFER_NAMES[p.header.transfer] ?? 'unknown'} (code ${p.header.transfer})` : null } } : {}), ...(!how && !rec && s.colour_in && job.approvedBy ? { stated: { by: job.approvedBy, at: iso(), header_transfer: p.header ? `${TRANSFER_NAMES[p.header.transfer] ?? 'unknown'} (code ${p.header.transfer})` : null } } : {}), ...(asm ? { preset: 'tunnel' as const, tc, colour_in: asm.colour_in, notes: asm.notes, edl: { element: asm.edl_element, expected_frames: asm.expected_frames, sha256: edl.status().sha256 } } : {}), width: v.width, fps: job.fps, frames: p.run, jobId: v.job_id, index: i, signal: ac.signal, probe: p, partial: !p.complete, kind: job.kind, codecs, shot, version, clip, createDir, approvedBy: job.approvedBy, at: iso(), source: ad.id === 'pod' ? `the pod ${v.pod_name} (${v.pod_id})` : 'this PC (local ComfyUI-Shared output)',
             onProgress: (frame, pass) => { const f = Math.min(frame, p.run); v.frames_done += f - (last[pass] ?? 0); last[pass] = f; sv.frames_done = Math.min(sv.frames_total, (sv.frames_done ?? 0) + 0); sv.frames_done = last.reduce((a, b) => a + b, 0); const sec = (deps.now() - job.started) / 1000; v.rate_fps = sec > 0 ? Math.round((v.frames_done / sec) * 10) / 10 : 0 } })
         } catch (e) { if (e instanceof VersionExists && review && createDir) { version++; last = [0, 0]; continue } throw e }   // someone took that version: the next one, never the same
       }
@@ -1213,7 +1227,7 @@ async function run(job: Job): Promise<void> {
       if (review) job.versions.set(shot, version)
       sv.state = 'rendered'; sv.bytes = r.bytes; v.frames_done += p.run * passes - last.reduce((a, b) => a + b, 0); sv.frames_done = sv.frames_total; renderedN++
       if (ad.id === 'pod' && vol) void deps.emit(vol, review ? `output/deliver/${shot}/${versionName(version)}/` : `output/${PROXIES}/${s.dir ? `${s.dir}/` : ''}`, r.bytes).catch(() => undefined)   // one journal batch event per sequence, best effort
-      if (ad.needsPull && job.pull) await pullOne(job, sv, r.files)
+      if (ad.needsPull && job.pull && !keptHere(job, sv)) await pullOne(job, sv, r.files)
       else if (!ad.needsPull) sv.state = 'done'   // a local render has no pull: rendered, then done
       await publishSeq(job, sv, ad.needsPull && !job.pull)   // this sequence's publish starts as soon as ITS files are here, not when the others are
     } catch (e) { sv.state = 'failed'; sv.error = (e as Error).message; failedN++ }
@@ -1227,6 +1241,13 @@ async function run(job: Job): Promise<void> {
   if (v.state === 'done') await storageEvent(job, v.sequences, 'generated')
   if (job.kind === 'review' && v.state === 'done') { try { autopublish.considerSoon() } catch { /* Auto-publish never fails a render */ } }   // ADR-050: an approved, finished review may go on its way
   end(job)
+}
+
+/** The saved default would copy to this PC what a run with Sync To This PC off made. */
+function keptHere(job: Job, sv: SeqView): boolean {
+  if (!job.defaultPull) return false
+  let vol: string | null = null; try { vol = deps.volumeId(job.view.pod_id) } catch { /* any volume */ }
+  return autosyncstore.keptOffPc(vol, sv.out)
 }
 
 /** ADR-050: after a sequence is rendered, hand its files to publishing with the job's approver. Files on this PC go from here; a render that stayed on the pod (Sync off) is published from the VOLUME, streamed through this PC with no local copy (the same `{ where: 'volume' }` item the Publish window uses), so Sync is not needed to publish. */

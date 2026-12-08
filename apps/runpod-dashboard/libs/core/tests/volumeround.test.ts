@@ -150,6 +150,7 @@ function world(over: Partial<queue.Deps> = {}) {
     createPod: async (n) => { w.created++; return { id: 'n1', name: n } },
     run: async (podId, paths) => { w.runs.push({ podId, paths }); return { id: `rj${w.runs.length}` } },
     runJob: ((id: string) => ({ id, state: 'running', ok: 0, failed: 0, results: [] })) as never,
+    preflight: async () => [],   // ADR-091: nothing to ask about unless a test says so
     ...over,
   })
   return w
@@ -355,5 +356,70 @@ describe('a volume folder, one level (the explorer)', () => {
   })
   it('refuses a path that climbs out of the volume', async () => {
     await expect(volumeround.level(VOL, '/workspace/../etc', { aws: lvAws })).rejects.toThrow(/Not a folder of the volume/)
+  })
+})
+
+// ADR-091: a run that would write over files waits for a person's yes; no pod is rented or taken before it.
+describe('approval before a run writes over files', () => {
+  const found = (approvable = true) => async (_v: string, shot: string) => (shot === 'archival-080' ? [{ folder: 'comfy-shared/output/x/L', approvable, message: 'This run WRITES OVER 5 DPX frame(s).' }] : [])
+  const start = async (extra: Partial<queue.ImportOpts> = {}) => queue.importRound('proxy_v005', { source: 'volume', volume_id: VOL, approved_by: 'Lucas', cost_cap_usd: 5, ...extra })
+  const task = () => queue.list().tasks.find((t) => t.shot === 'archival-080')!
+  const ran = (w: ReturnType<typeof world>) => w.runs.some((r) => r.paths.some((p) => p.includes('archival-080')))
+
+  it('holds the shot, says why, runs nothing of it; the other shot goes on', async () => {
+    const w = world({ preflight: found() }); await start()
+    await queue.tick(); await queue.tick()
+    expect(task()).toMatchObject({ state: 'held', needs_approval: ['comfy-shared/output/x/L'], pod_id: null })
+    expect(task().held_reason).toMatch(/Needs your approval.*WRITES OVER 5 DPX/)
+    expect(ran(w)).toBe(false); expect(w.runs.length).toBe(1)
+  })
+  it('the approval is reachable as the window and the MCP server send it', async () => {
+    world({ preflight: found() }); await start(); await queue.tick()
+    await queue.send('approveOverwrite', task().id, 'Lucas')
+    expect(task().needs_approval).toBeUndefined(); expect(task().overwrite_ok).toEqual(['comfy-shared/output/x/L'])
+  })
+  it.each([['on the task', {}], ['on the import', { overwrite_ok: ['comfy-shared/output/x/L'] }]])('after a run was approved %s, a person\'s retry asks again', async (_where, extra) => {
+    world({ preflight: found() }); await start(extra); await queue.tick()
+    if (task().state === 'held') await queue.send('approveOverwrite', task().id, 'Lucas')
+    for (let i = 0; i < 3; i++) await queue.tick()
+    expect(task().state, 'approved, so it started').toBe('running')
+    await queue.cancelTask(task().id)
+    queue.retryTask(task().id); await queue.tick(); await queue.tick()
+    expect(task().state, task().held_reason ?? task().error ?? '').toBe('held')
+  })
+  it('a retry is not a yes: it is checked and held again', async () => {
+    const w = world({ preflight: found() }); await start(); await queue.tick()
+    queue.retryTask(task().id); await queue.tick(); await queue.tick()
+    expect(task().state).toBe('held'); expect(ran(w)).toBe(false)
+  })
+  it('an approval needs a name; with one the run goes, is recorded, and is told it may write over', async () => {
+    const sent: unknown[] = []
+    const w = world({ preflight: found(), run: async (podId, paths, o) => { sent.push(o); w.runs.push({ podId, paths }); return { id: `rj${w.runs.length}` } } }); await start(); await queue.tick()
+    expect(() => queue.approveOverwrite(task().id, '  ')).toThrow(/needs a name/)
+    queue.approveOverwrite(task().id, 'Lucas')
+    for (let i = 0; i < 6; i++) await queue.tick()
+    expect(task().state).not.toBe('held')
+    expect(JSON.stringify(history.list({ limit: 50 }))).toContain('approved writing over')
+    expect(ran(w)).toBe(true); expect(sent.length).toBeGreaterThan(0)
+    expect((sent as { preflighted?: boolean }[]).every((o) => o.preflighted === true)).toBe(true)
+  })
+  it('a folder approved when the import was started does not ask again', async () => {
+    const w = world({ preflight: found() }); await start({ overwrite_ok: ['comfy-shared/output/x/L'] })
+    for (let i = 0; i < 4; i++) await queue.tick()
+    expect(task().state).not.toBe('held'); expect(w.runs.length).toBeGreaterThan(0)
+  })
+  it('an approval of another folder does not cover this one', async () => {
+    world({ preflight: found() }); await start({ overwrite_ok: ['comfy-shared/output/other/L'] }); await queue.tick()
+    expect(task().state).toBe('held')
+  })
+  it('a check that itself fails holds the run: not knowing is never a yes', async () => {
+    const w = world({ preflight: async () => { throw new Error('S3 timed out') } }); await start()
+    await queue.tick(); await queue.tick()
+    expect(task().state).toBe('held'); expect(task().held_reason).toMatch(/could not check.*S3 timed out/); expect(w.runs).toEqual([])
+  })
+  it('what cannot be approved (an unfinished cache) fails with no pod, whatever was ticked', async () => {
+    const w = world({ preflight: found(false) }); await start({ overwrite_ok: ['comfy-shared/output/x/L'] })
+    await queue.tick(); await queue.tick()
+    expect(task().state).toBe('failed'); expect(task().error).toMatch(/no pod rented/); expect(ran(w)).toBe(false)
   })
 })

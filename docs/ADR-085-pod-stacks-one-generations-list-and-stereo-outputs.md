@@ -26,3 +26,9 @@ A queue makes many numbered pods (`<name>-1` ... `<name>-23`) that filled the da
 ## Not done
 
 - A render made by an older MCP server process does not get items 6 or the job details until that process restarts.
+
+## Amendment (2026-12-08)
+
+- DPX Frame Outputs opens on **Both** every time; the one-eye choice is no longer remembered.
+- Frames whose names carry no eye take it from their folder, so `<shot>/RIGHT` is the Right Eye (ADR-089).
+- The Side By Side slot plays the side-by-side review copy made from the two eyes (ADR-090).

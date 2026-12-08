@@ -191,11 +191,27 @@ export function forEvent(ev: Event, volumeId?: string | null): Access[] {
 /** What made an upload: an event, or a change seen by Auto Sync. */
 export type Cause = Event | 'change'
 /** `storages`: send to these instead of the event's rule. `again`: keys sent even when the same size is already there (the file was rewritten). */
-export interface SendOpts { storages?: string[]; again?: Set<string> }
+export interface SendOpts { storages?: string[]; again?: Set<string>; /** told for each file that is on a storage (sent now or already there) */ there?: (storageId: string, key: string) => void }
 /** The named storages that can be written to now. */
 function ready(ids: string[]): Access[] {
   const s = read()
   return ids.flatMap((id) => { const r = isRealStorage(id) ? recOf(s, id) : undefined; return r && r.enabled && !problemOf(r) ? [accessOf(r)] : [] })
+}
+/** The bucket saved for publishing, read at once. */
+function publishBucket(): string { try { return String(JSON.parse(readFileSync(publish.cfgFile(), 'utf8'))?.s3?.bucket || '') } catch { return '' } }
+/** docs/ADR-094: the storages a run may push to: Wasabi and your own, never the BH exchange (also not a storage of your own that names its bucket). */
+export interface PushTarget { id: string; name: string; ready: boolean; problem?: string; default: boolean }
+export function pushTargets(): PushTarget[] {
+  const s = read(), bh = new Set([panama.bucket(), publishBucket()].filter(Boolean))
+  return [recOf(s, WASABI_ID)!, ...s.adapters.filter((a) => a.id !== WASABI_ID)].map((r) => {
+    const problem = bh.has(r.bucket) ? 'This is the client\'s BH bucket: a run never pushes there' : !r.enabled ? (problemOf(r) ?? 'It is switched off') : problemOf(r)
+    return { id: r.id, name: r.name, ready: !problem, ...(problem ? { problem } : {}), default: s.default === r.id }
+  })
+}
+/** What a run pushes to when nothing is said: the default storage when it is ready, else Wasabi when it is ready, else nowhere. */
+export function defaultPushTarget(list: PushTarget[] = pushTargets()): string[] {
+  const t = list.find((x) => x.default && x.ready) ?? list.find((x) => x.id === WASABI_ID && x.ready)
+  return t ? [t.id] : []
 }
 /** For syncrules: a storage that can be a destination (Wasabi or your own; never the BH bucket). */
 export const isRealStorage = (id: string): boolean => id !== PUBLISH_ID && id !== PANAMA_ID && !!recOf(read(), id)
@@ -210,9 +226,9 @@ async function thereSameBytes(m: Access, bytes: number, key: string): Promise<bo
 }
 async function thereSame(m: Access, abs: string, key: string): Promise<boolean> { try { return await thereSameBytes(m, (await stat(abs)).size, key) } catch { return false } }
 /** docs/ADR-072: what has just reached a storage also comes down when This PC pulls from it. Best effort, and loaded only when asked for (an import cycle otherwise). */
-function pullBack(ev: Cause, storageId: string, keys: string[]): void {
+function pullBack(ev: Cause, storageId: string, keys: string[], volumeId?: string | null): void {
   const as = ev === 'change' ? syncrules.EVENTS.find((e) => syncrules.storageWantsLocal(e, storageId)) : ev
-  if (as && keys.length && syncrules.storageWantsLocal(as, storageId)) void import('./localcopy.js').then((c) => c.fromStorage(as, storageId, keys)).catch(() => undefined)
+  if (as && keys.length && syncrules.storageWantsLocal(as, storageId)) void import('./localcopy.js').then((c) => c.fromStorage(as, storageId, keys, volumeId)).catch(() => undefined)
 }
 /** Upload files on an event to every adapter that listens; weights never go. Returns warnings (a failed copy is one, never an error). */
 export async function uploadOn(ev: Event, files: { abs: string; key: string }[], signal?: AbortSignal, volumeId?: string | null): Promise<string[]> {
@@ -231,7 +247,7 @@ export async function uploadOn(ev: Event, files: { abs: string; key: string }[],
         if (why) { if (!job.signal.aborted) { const w = `${m.name}: ${f.key.split('/').pop()}: ${why}`; out.push(w); job.warn(w); job.file('failed', 0) } } else { sent++; there.push(f.key); job.file('sent', sizes[i]) }
       }
       history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev}`, what: m.name, detail: `${sent} of ${ok.length} file(s)` })
-      pullBack(ev, m.id, there)
+      pullBack(ev, m.id, there, volumeId)
     }
   } finally { job.end() }
   return out
@@ -277,12 +293,12 @@ export async function uploadFromPod(ev: Cause, pod: publish.PodRef, files: PodFi
         if (job.signal.aborted) break
         const name = f.key.split('/').pop() ?? f.key; job.current(f.key)
         if (f.bytes > publish.PUT_MAX_BYTES) { const w = `${m.name}: ${name}: over 5 GB, not uploaded (multipart is a later step)`; out.push(w); job.warn(w); job.file('failed', 0); continue }
-        if (!o.again?.has(f.key) && await thereSameBytes(m, f.bytes, f.key)) { skipped++; there.push(f.key); job.file('skipped', 0); continue }
+        if (!o.again?.has(f.key) && await thereSameBytes(m, f.bytes, f.key)) { skipped++; there.push(f.key); o.there?.(m.id, f.key); job.file('skipped', 0); continue }
         const r = await publish.podPutTo(pod, f.source_key, f.bytes, m, `${m.prefix}${f.key}`, job.signal).catch((e) => ({ ok: false, error: publish.redact((e as Error).message) }))
-        if (r.ok) { sent++; there.push(f.key); job.file('sent', f.bytes) } else if (!job.signal.aborted) { const w = `${m.name}: ${name}: ${publish.redact(r.error)}`; out.push(w); job.warn(w); job.file('failed', 0) }
+        if (r.ok) { sent++; there.push(f.key); o.there?.(m.id, f.key); job.file('sent', f.bytes) } else if (!job.signal.aborted) { const w = `${m.name}: ${name}: ${publish.redact(r.error)}`; out.push(w); job.warn(w); job.file('failed', 0) }
       }
       history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev}`, what: `${m.name} from pod ${pod.name}`, detail: `${sent} sent, ${skipped} already there, of ${ok.length} file(s)` })
-      pullBack(ev, m.id, there)
+      pullBack(ev, m.id, there, volumeId)
     }
   } finally { job.end() }
   return out
@@ -304,19 +320,19 @@ export async function uploadFromVolume(ev: Cause, volumeId: string, files: PodFi
       if (job.signal.aborted) break
       const name = f.key.split('/').pop() ?? f.key, need: Access[] = []
       job.current(f.key)
-      for (const m of list) { if (!o.again?.has(f.key) && await thereSameBytes(m, f.bytes, f.key)) { sent.get(m.id)!.there.push(f.key); job.file('skipped', 0) } else need.push(m) }
+      for (const m of list) { if (!o.again?.has(f.key) && await thereSameBytes(m, f.bytes, f.key)) { sent.get(m.id)!.there.push(f.key); o.there?.(m.id, f.key); job.file('skipped', 0) } else need.push(m) }
       if (!need.length) continue
       const tmp = join(dir, 'file')
       const got = await runAws(['s3', 'cp', `s3://${v.bucket}/${f.source_key}`, tmp, '--region', v.region, '--endpoint-url', v.endpoint], venv, { signal: job.signal, stallMs: 300_000 })
       for (const m of need) {
         const why = got.code !== 0 ? `not read from the volume: ${text(got)}` : await mirrorCopy(m, tmp, f.key, job.signal).catch((e) => publish.redact((e as Error).message))
-        if (why) { if (!job.signal.aborted) { const w = `${m.name}: ${name}: ${why}`; out.push(w); job.warn(w); job.file('failed', 0) } } else { const s = sent.get(m.id)!; s.sent++; s.there.push(f.key); job.file('sent', f.bytes) }
+        if (why) { if (!job.signal.aborted) { const w = `${m.name}: ${name}: ${why}`; out.push(w); job.warn(w); job.file('failed', 0) } } else { const s = sent.get(m.id)!; s.sent++; s.there.push(f.key); o.there?.(m.id, f.key); job.file('sent', f.bytes) }
       }
       await rm(tmp, { force: true })
     }
     for (const [id, s] of sent) {
       history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev}`, what: `${s.name} from the volume`, detail: `${s.sent} sent, ${s.there.length - s.sent} already there, of ${ok.length} file(s)` })
-      pullBack(ev, id, s.there)
+      pullBack(ev, id, s.there, volumeId)
     }
   } finally { await rm(dir, { recursive: true, force: true }); job.end() }
   return out

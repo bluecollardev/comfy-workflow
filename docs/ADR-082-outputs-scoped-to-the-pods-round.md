@@ -42,3 +42,7 @@ The pod's runs carry the round too: a run's workflow path is `<round>/<shot>/<sh
 - The "Just in the Folder I Pick" button was removed: opening a folder by breadcrumb or click is the folder scope. The buttons are **This Round** (only when the pod has a round) then **All Outputs**.
 - This Round starts in `<top>/<round>/` (and `<round>/<shot>/` when the pod has a shot). If the volume has no such folder, the window falls back to All Outputs on its own, unless the person already chose a scope.
 - Saved runs match by pod id or volume id, so a round split over several pods shows the sibling pods' saved runs too; live ComfyUI history stays per pod.
+
+## Amendment (2026-12-08)
+
+A round with no folder named after it is now found through an output adapter, which reads where the round's graphs write (ADR-089).

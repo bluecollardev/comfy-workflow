@@ -11,6 +11,7 @@
           <span class="mx-1 text-body-secondary">/</span>
           <BFormInput :model-value="studio.id" size="sm" class="slug font-monospace" :disabled="studio.builtin" :title="studio.builtin ? $t('studio.builtinName') : $t('studio.idHint')" data-testid="studio-id" @update:model-value="studio.setId" />
         </div>
+        <BBadge v-if="studio.id" :variant="studio.kind === 'round' ? 'primary' : studio.kind === 'output' ? 'info' : 'success'" class="fw-normal ms-2" :title="$t('adapters.typeHint')" data-testid="studio-kind" :data-kind="studio.kind">{{ $t(`adapters.type_${studio.kind}`) }}</BBadge>
         <BBadge v-if="studio.builtin" variant="secondary" class="fw-normal ms-2" data-testid="studio-builtin-badge">{{ studio.modified ? $t('studio.builtinModified') : $t('studio.builtIn') }}</BBadge>
         <div class="actions ms-auto d-flex align-items-center gap-1">
           <div class="btn-group btn-group-sm me-2" role="group" :aria-label="$t('studio.view')" data-testid="studio-views">

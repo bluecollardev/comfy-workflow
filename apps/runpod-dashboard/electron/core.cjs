@@ -128,6 +128,8 @@ const TABLE = {
     erase: (c, id, keys, o) => c.podpull.eraseVolume(id, keys || [], o || {}),
     clone: (c, id, o) => c.podpull.cloneVolume(id, o || {}),
     job: (c, id) => c.podpull.job(id),
+    preflight: (c, id, round, shots) => c.preflight.check(id, round, shots || []),   // what would make these shots' runs fail (ADR-091)
+    clearDepthCache: (c, id, folder) => c.preflight.clearCache(id, folder, { confirmed: true }),   // the window asks first
     emptyFiles: (c, id) => c.emptyfiles.find(id || ''),
     removeEmptyFiles: (c, id, files) => c.emptyfiles.remove(id || '', files, { confirmed: true }),   // the window asks first
     jobs: (c) => c.podpull.volumeJobs(),   // the volume jobs (fetch, delete, erase, clone, browse) and the pods of ones lost at a restart (ADR-042 section 16)
@@ -239,7 +241,7 @@ const TABLE = {
   },
   failures: {   // graph failures, logged (failures.jsonl in the config folder: the audit record, never edited here)
     list: (c, o) => c.failures.list(o || {}),   // { dismissed: 'hide' (default) | 'only' | 'all', limit, since, shot, job_id }
-    retry: (c, id) => c.failures.retry(String(id || '')),   // run a RETRYABLE failed graph again (at most twice); a graph or validation error is never retried
+    retry: (c, id, overwriteOk) => c.failures.retry(String(id || ''), overwriteOk === true),   // run a RETRYABLE failed graph again (at most twice); a graph or validation error is never retried
     plan: (c, o) => c.failures.plan(o || {}),   // how many a dismiss or restore would cover (nothing written)
     dismiss: (c, o) => c.failures.dismiss(o || {}),   // hide by id (or all shown) from the Queue: an id in failures-dismissed.json, the log is untouched
     restore: (c, o) => c.failures.restore(o || {}),   // show them again (ids or all)
@@ -321,6 +323,19 @@ const TABLE = {
     undo: (c) => c.configio.undoImport(),
     backups: (c) => c.configio.listBackups(),
   },
+  runreports: {   // docs/ADR-092: the report of an import run, and the analysis of a pod run
+    list: (c, limit) => c.runreports.list(limit),
+    get: (c, id) => c.runreports.get(String(id || '')),
+    preview: (c, id) => c.runreports.preview(String(id || '')),
+    send: (c, id, o) => c.runreports.send(String(id || ''), o || {}),   // the window shows the preview and asks first
+    analysis: (c) => c.runanalysis.current(),
+    podRuns: (c, o) => c.runanalysis.runs(o || {}),
+    podRun: (c, id) => c.runanalysis.get(String(id || '')),
+    batches: (c, limit) => c.runbatch.list(limit),   // the roll-up of a batch import
+    batch: (c, id) => c.runbatch.get(String(id || '')),
+    batchPreview: (c, id) => c.runbatch.preview(String(id || '')),
+    batchSend: (c, id, o) => c.runbatch.send(String(id || ''), o || {}),
+  },
   queue: {   // docs/ADR-038: importing a round queues work for the pool pods
     plan: (c, round, opts) => c.queue.planImport(round, opts || {}),
     import: (c, round, opts) => c.queue.send('importRound', round, opts || {}),
@@ -329,6 +344,8 @@ const TABLE = {
     cancelTask: (c, id) => c.queue.send('cancelTask', id),
     cancelImport: (c, id) => c.queue.send('cancelImport', id),
     retryTask: (c, id) => c.queue.send('retryTask', id),
+    retryPush: (c, id) => c.queue.send('retryPush', id),   // ADR-094: upload a finished run's outputs again
+    approveOverwrite: (c, id, by) => c.queue.send('approveOverwrite', id, by),   // ADR-091: the window asks first
     gpuOptions: (c, id) => c.queue.gpuOptions(id),
     retryGpus: (c, id, gpus) => c.queue.send('retryWithGpus', id, gpus),
     purge: (c, opts) => c.queue.send('purge', opts || {}),
@@ -336,7 +353,7 @@ const TABLE = {
   },
   runflows: {   // docs/ADR-037: run workflows on a pod
     list: (c, podId) => c.runflows.list(podId),
-    run: (c, podId, paths, approvedBy, ranges) => c.runflows.run(podId, paths, { ...(approvedBy ? { approvedBy } : {}), ...(ranges ? { ranges } : {}) }),
+    run: (c, podId, paths, approvedBy, ranges, overwriteOk) => c.runflows.run(podId, paths, { ...(approvedBy ? { approvedBy } : {}), ...(ranges ? { ranges } : {}), ...(overwriteOk === true ? { overwriteOk: true } : {}) }),
     models: (c, podId) => c.runflows.models(podId),
     setModels: (c, podId, choice) => c.runflows.setModels(podId, choice || {}),
     job: (c, id) => c.runflows.job(id),
@@ -410,7 +427,7 @@ const TABLE = {
     remove: (c, id) => c.imports.remove(id),
     exportAdapters: (c, opts) => c.imports.exportAdapters(opts || {}),   // your adapters and the built-ins you changed, as one file
     importAdapters: (c, bundle, opts) => c.imports.importAdapters(bundle, opts || {}),   // from such a file; a different one already here is listed, replaced only with overwrite
-    template: (c, id, name) => c.imports.template(id, name || undefined),
+    template: (c, id, name, kind) => c.imports.template(id, name || undefined, kind || undefined),
     getPrompt: (c, id) => c.imports.getPrompt(id),
     savePrompt: (c, id, text) => c.imports.savePrompt(id, text),
     rename: (c, id, to) => c.imports.rename(id, to || {}),

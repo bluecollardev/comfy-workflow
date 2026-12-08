@@ -165,7 +165,7 @@ export function createThumbs({ cache, produce, concurrency = 1, autoCap = AUTO_C
 }
 
 /** The time limits (ms): first byte of a frame 30 s, the whole thumbnail 120 s, a list call 90 s (a round's folder took 20 s on an idle Mac). A test shortens them with `window.__THUMB_TIMEOUTS__ = { firstByte, whole, list }`. */
-export const thumbTimeouts = () => ({ firstByte: 30_000, whole: 120_000, list: 90_000, ...(globalThis.__THUMB_TIMEOUTS__ || {}) })
+export const thumbTimeouts = () => ({ firstByte: 30_000, whole: 120_000, list: 240_000, ...(globalThis.__THUMB_TIMEOUTS__ || {}) })
 /** A promise that gives up: rejects with a `code: 'timeout'` error after `ms`. */
 export const withTimeout = (p, ms, what = 'The call') => new Promise((res, rej) => { const t = setTimeout(() => rej(Object.assign(new Error(`${what} did not answer in ${Math.round(ms / 1000)} s`), { code: 'timeout' })), ms); Promise.resolve(p).then((v) => { clearTimeout(t); res(v) }, (e) => { clearTimeout(t); rej(e) }) })
 const coded = (code, message) => Object.assign(new Error(message), { code })

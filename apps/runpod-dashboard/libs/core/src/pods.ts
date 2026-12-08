@@ -44,6 +44,8 @@ export const webPortOf = (ports: string | null | undefined, fallback = 8188): nu
 export interface CreatePodRequest {
   /** The round to put the new pod in (ADR-039); none = no round. A map on our side. */
   round?: string
+  /** false (docs/ADR-094): the configuration's Auto sync does not pull this pod's volume to this PC; its Push stays as configured */
+  local_sync?: boolean
   /** A full RunPod GPU type id (`NVIDIA ...`) outside the app's table, used by pull pods when none of the table's cards is free (ADR-022). */
   gpu_type_id?: string
   /** false: do not adapt the image and host to the card's CUDA (ADR-030). A pull pod never touches the GPU, so it boots the normal image wherever it lands. */
@@ -182,10 +184,11 @@ export async function create(req: CreatePodRequest, client?: rp.RunPodClient, cr
   if (((req.image === undefined || req.image === 'configured') ? cfg.image : req.image) === 'latest') await imagelatest.latest()   // ADR-077: a clear error, and no pod, when it cannot be found
   const { input, idleMinutes, ranked } = plan(req, cfg, credentialsEnv, nodes.args)
   if (!mounts.dryRun(cfg)) { const gone = await imagelatest.missingTag(input.imageName); if (gone) throw bad(gone) }   // before anything is spent: a tag that was never pushed (a -cu13 twin) exits the pod at once
+  const autoSync = req.local_sync === false ? (cfg.auto_sync?.push ? { ...cfg.auto_sync, pull: false } : undefined) : cfg.auto_sync
   if (mounts.dryRun(cfg)) {
     const p = dry.create({ name: req.name, gpu: req.gpu, gpu_count: input.gpuCount, image: input.imageName, idle_stop_minutes: idleMinutes > 0 ? idleMinutes : 0 })
     if (own) podconfigs.set(p.id, cfg)
-    autosyncstore.applyFromConfig(p.id, cfg.auto_sync)   // Auto sync from the configuration (ADR-046), best effort
+    autosyncstore.applyFromConfig(p.id, autoSync)   // Auto sync from the configuration (ADR-046), best effort
     const rd = putInRound(p.id, req.round)
     history.record({ kind: 'pod', action: 'created', pod_id: p.id, name: req.name, gpu: p.gpu, cost_per_hr: 0, ...(rd || note ? { detail: [note, rd ? `in round ${rd}` : ''].filter(Boolean).join('; ') } : {}) })
     return { ...p, custom_config: own, ...roundOf(p.id) }
@@ -193,7 +196,7 @@ export async function create(req: CreatePodRequest, client?: rp.RunPodClient, cr
   const { pod, gpuId } = await deployWithFallback(input, client, ranked)
   if (idleMinutes > 0) idle.register(pod.id, idleMinutes)
   if (own) podconfigs.set(pod.id, cfg)
-  autosyncstore.applyFromConfig(pod.id, cfg.auto_sync)   // Auto sync from the configuration (ADR-046), best effort
+  autosyncstore.applyFromConfig(pod.id, autoSync)   // Auto sync from the configuration (ADR-046), best effort
   putInRound(pod.id, req.round)
   const key = gpuKey(gpuId)
   void recordPod('created', pod.id, client, { name: req.name, gpu: `${key} x${input.gpuCount}`, ...(note ? { detail: note } : {}) })

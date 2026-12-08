@@ -24,8 +24,12 @@ export type OpKind = 'input' | 'workflow' | 'model' | 'node-pack' | 'reference' 
 export interface Op { op: OpName; kind: OpKind; from?: string; to?: string; bytes?: number; sha256?: string; note?: string }
 export interface Finding { level: 'info' | 'warn' | 'problem'; text: string; path?: string }
 /** What an adapter reads (ADR-043/044): a delivery package (`shot-pack`, the default) or a round of per-shot graphs (`round`). Shown as a chip. */
-export type AdapterKind = 'shot-pack' | 'round'
-export interface AdapterInfo { id: string; name: string; version: number; kind: AdapterKind; /** a round adapter's own folder under workflows/ (`canalv2`), the default when no setting or call names one */ root?: string; /** the file layout it reads, shown under its name */ layout?: string; builtin: boolean; file: string; sha256: string; error?: string
+export type AdapterKind = 'shot-pack' | 'round' | 'output'
+export const ADAPTER_KINDS: AdapterKind[] = ['shot-pack', 'round', 'output']
+const kindOf = (k: unknown): AdapterKind => (k === 'round' || k === 'output' ? k : 'shot-pack')
+/** The kind a module's source declares (its own top-level `kind`), 'shot-pack' when it declares none. */
+export const kindOfSource = (text: string): AdapterKind => kindOf(/^ {1,2}kind\s*:\s*['"`]([^'"`]*)['"`]/m.exec(text.slice(Math.max(0, text.search(/export\s+default/))))?.[1])
+export interface AdapterInfo { id: string; name: string; version: number; kind: AdapterKind; /** a round adapter's own folder under workflows/ (`canalv2`), the default when no setting or call names one */ root?: string; /** the file layout it reads, shown under its name */ layout?: string; /** an output adapter's folders under a shot and the eye each is */ parts?: Record<string, string | null>; builtin: boolean; file: string; sha256: string; error?: string
   /** A built-in whose file in the adapters folder is used instead of the shipped one (an override, ADR-009): the shipped file is `original` and is never touched. */
   modified?: boolean; original?: string }
 export interface PlanSummary { copies: number; links: number; notes: number; bytes: number; by_kind: Record<string, { files: number; bytes: number }> }
@@ -69,17 +73,17 @@ export function spec(): string {
 /** Whether this Node can fence a child with --permission (22.13+ and Electron's Node). */
 export const fenceSupported = (): boolean => process.allowedNodeEnvironmentFlags.has('--permission')
 
-interface Ran { ok: boolean; error?: string; id?: string; name?: string; version?: number; kind?: string; root?: string; layout?: string; result?: unknown }
+interface Ran { ok: boolean; error?: string; id?: string; name?: string; version?: number; kind?: string; root?: string; layout?: string; parts?: Record<string, string | null>; result?: unknown }
 
 /** Run the runner on one adapter file, fenced where the Node allows it. */
-async function runAdapter(file: string, action: 'info' | 'detect' | 'plan' | 'describe', source: string | null, options: unknown = {}, stdin?: string): Promise<{ out: Ran; fenced: boolean }> {
+async function runAdapter(file: string, action: 'info' | 'detect' | 'plan' | 'describe' | 'outputs', source: string | null, options: unknown = {}, stdin?: string): Promise<{ out: Ran; fenced: boolean }> {
   const runner = join(runtimeDir(), 'adapter-runner.mjs')
   const real = realpathSync(file)
   const root = source ? realpathSync(source) : null
   const fenced = fenceSupported()
   const args = [
     ...(fenced ? ['--permission', `--allow-fs-read=${runner}`, `--allow-fs-read=${real}`, ...(root ? [`--allow-fs-read=${root}`] : [])] : []),
-    runner, real, action, ...(root ? [root, JSON.stringify(options ?? {})] : action === 'describe' ? ['-', JSON.stringify(options ?? {})] : []),
+    runner, real, action, ...(root ? [root, JSON.stringify(options ?? {})] : action === 'describe' || action === 'outputs' ? ['-', JSON.stringify(options ?? {})] : []),
   ]
   const env = { ...process.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }
   return new Promise((ok) => {
@@ -128,13 +132,13 @@ export async function list(): Promise<AdapterInfo[]> {
     const over = users.find((f) => basename(f, '.mjs') === id)
     const file = over || shipped
     const out = await adapterInfo(file)
-    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', ...(out.root ? { root: String(out.root) } : {}), ...(out.layout ? { layout: String(out.layout) } : {}), builtin: true, file, sha256: await sha256File(file), ...(over ? { modified: true, original: shipped } : {}), ...(out.ok ? {} : { error: out.error }) })
+    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: kindOf(out.kind), ...(out.root ? { root: String(out.root) } : {}), ...(out.layout ? { layout: String(out.layout) } : {}), ...(out.parts && Object.keys(out.parts).length ? { parts: out.parts } : {}), builtin: true, file, sha256: await sha256File(file), ...(over ? { modified: true, original: shipped } : {}), ...(out.ok ? {} : { error: out.error }) })
   }
   for (const file of users) {
     const id = basename(file, '.mjs')
     if (builtinIds.has(id)) continue
     const out = await adapterInfo(file)
-    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: out.kind === 'round' ? 'round' : 'shot-pack', ...(out.root ? { root: String(out.root) } : {}), ...(out.layout ? { layout: String(out.layout) } : {}), builtin: false, file, sha256: await sha256File(file), ...(out.ok ? {} : { error: out.error }) })
+    rows.push({ id, name: out.name || id, version: out.version ?? 1, kind: kindOf(out.kind), ...(out.root ? { root: String(out.root) } : {}), ...(out.layout ? { layout: String(out.layout) } : {}), ...(out.parts && Object.keys(out.parts).length ? { parts: out.parts } : {}), builtin: false, file, sha256: await sha256File(file), ...(out.ok ? {} : { error: out.error }) })
   }
   return rows
 }
@@ -163,8 +167,35 @@ export function remove(id: string): { id: string; reset?: boolean } {
 }
 
 /** A starting point for a new adapter that passes the structure check as it stands: documented, detect says no, plan returns nothing. */
-export function template(id: string, name?: string): string {
+export function template(id: string, name?: string, kind: AdapterKind = 'shot-pack'): string {
   if (!ID.test(id)) throw bad('the adapter id is lowercase letters, digits and dashes (at most 63)')
+  if (!ADAPTER_KINDS.includes(kind)) throw bad(`the adapter type is one of ${ADAPTER_KINDS.join(', ')}`)
+  if (kind === 'output') return `/**
+ * ${name || id}: an output adapter (docs/IMPORT-ADAPTERS.md). It says where a round's graphs write; it reads and writes no file.
+ *
+ * What it does:    (which graphs it understands)
+ * Detects:         (nothing on this PC: it is given a round's graphs)
+ * Maps:            (graph writer paths -> the round's folder under comfy-shared/output/)
+ * Leaves in place: (everything)
+ * Needs / assumes: (how the writer paths are laid out)
+ * Limits:          (what it does not handle yet)
+ */
+export default {
+  id: '${id}',
+  name: '${name || id}',
+  version: 1,
+  kind: 'output',   // fixed once saved: an adapter's type cannot be changed
+  layout: 'output/<folder>/<shot>/<frames>',   // shown under the name in Default Configuration
+
+  async detect() { return { match: 0, evidence: [] } },
+  async plan() { return { ops: [], findings: [] } },
+
+  // graphs: [{ path, shot, text }]; answer folders relative to comfy-shared/output/
+  async outputs(graphs, ctx) {
+    return { folders: [], findings: [] }
+  },
+}
+`
   return `/**
  * ${name || id}: an import adapter (docs/IMPORT-ADAPTERS.md). It only plans; the app applies the plan.
  *
@@ -181,7 +212,7 @@ export default {
   id: '${id}',
   name: '${name || id}',
   version: 1,
-  kind: 'shot-pack',   // 'shot-pack' (a delivery package) or 'round' (a round of per-shot graphs): shown as a chip
+  kind: '${kind}',   // fixed once saved: an adapter's type cannot be changed
 
   async detect(root, ctx) {
     // e.g. return { match: (await ctx.exists('MANIFEST.json')) ? 1 : 0, evidence: ['MANIFEST.json'] }
@@ -234,6 +265,8 @@ export async function save(id: string, text: string): Promise<AdapterInfo> {
   })
   rmSync(tmp, { force: true })
   if (check) throw bad(`the adapter does not parse:\n${check.replaceAll(tmp, `${id}.mjs`)}`)
+  const was = userFiles().find((f) => basename(f, '.mjs') === id) || builtinFiles().find((f) => basename(f, '.mjs') === id)
+  if (was) { const before = kindOfSource(readFileSync(was, 'utf8')), after = kindOfSource(text); if (before !== after) throw bad(`${id} is a ${before} adapter: its type cannot be changed (to ${after}). Create a new adapter for another type.`) }
   backup(id, file, 'mjs', text)
   writeFileSync(file, text)
   hist.record({ kind: 'change', area: 'adapter', action: 'saved', what: id })
@@ -560,7 +593,8 @@ export function validateSource(text: string, id?: string): string[] {
   }
   if (!/\bname\s*:\s*['"`]/.test(text)) errs.push("there is no `name: '...'` (a string)")
   const km = /^ {1,2}kind\s*:\s*['"`]([^'"`]*)['"`]/m.exec(text.slice(Math.max(0, text.search(/export\s+default/))))   // the adapter's own kind: a top-level key of the exported object (a literal defined before it, or op kinds deeper, do not count)
-  if (km && !['shot-pack', 'round'].includes(km[1])) errs.push(`the kind "${km[1]}" must be 'shot-pack' or 'round'`)
+  if (km && !(ADAPTER_KINDS as string[]).includes(km[1])) errs.push(`the kind "${km[1]}" must be 'shot-pack', 'round' or 'output'`)
+  if (km?.[1] === 'output' && !/\boutputs\s*[(:]/.test(text)) errs.push('an output adapter needs an outputs(graphs, ctx) function')
   for (const fn of ['detect', 'plan']) if (!new RegExp(`\\b${fn}\\s*[(:]`).test(text)) errs.push(`there is no ${fn}(root, ctx) function`)
   if (!hasDocHeader(text)) errs.push('there is no documentation header: a comment block before `export default` saying what it does, what it detects, what it maps where, what it leaves in place, what it assumes and its limits')
   const banned: [RegExp, string][] = [
@@ -713,6 +747,20 @@ export async function describeRound(listing: { path: string; bytes: number }[], 
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
   const graphs = (Array.isArray(r.graphs) ? r.graphs : []).filter((g): g is Record<string, unknown> => !!g && typeof (g as { path?: unknown }).path === 'string').map((g) => ({ path: String(g.path), shot: String(g.shot ?? ''), variant: String(g.variant ?? ''), bytes: Number(g.bytes) || 0, locked: g.locked === true }))
   return { kind: 'round', round: typeof r.round === 'string' && r.round ? r.round : opts.round, shots: strs(r.shots), variants: strs(r.variants), graphs, locked: strs(r.locked), findings: validateFindings(r.findings), adapter: id }
+}
+
+/** Where a round writes (kind 'output'): the adapter is handed the graphs' text and answers folders relative to comfy-shared/output/. Same fence as describe: no folder, no network, no writes. */
+export async function locateOutputs(graphs: { path: string; shot: string; text: string }[], opts: { round: string; adapter?: string }): Promise<{ folders: string[]; findings: Finding[]; adapter: string }> {
+  const id = opts.adapter || 'stereo-eye-outputs'
+  const chosen = (await list()).find((a) => a.id === id)
+  if (!chosen) throw bad(`no adapter ${id}`)
+  if (chosen.error) throw bad(`${id} failed to load: ${chosen.error}`)
+  if (chosen.kind !== 'output') throw bad(`${id} is a ${chosen.kind} adapter: finding a round's outputs needs an output adapter`)
+  const { out } = await runAdapter(chosen.file, 'outputs', null, { round: opts.round }, JSON.stringify(graphs))
+  if (!out.ok) throw bad(`${id}: ${out.error}`)
+  const r = (out.result || {}) as Record<string, unknown>
+  const folders = (Array.isArray(r.folders) ? r.folders : []).filter((f): f is string => typeof f === 'string' && !!f && !f.startsWith('/') && !f.split('/').includes('..'))
+  return { folders, findings: validateFindings(r.findings), adapter: id }
 }
 
 // ----- applying a plan -----

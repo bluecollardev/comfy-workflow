@@ -13,6 +13,7 @@
       </div>
       <div class="d-flex align-items-center gap-2 ms-auto flex-shrink-0" data-testid="pod-head-actions">
         <BBadge v-if="pod.custom_config" variant="warning" text-indicator :title="$t('pod.ownConfigTitle')" data-testid="pod-config-badge">{{ $t('pod.ownConfig') }}</BBadge>
+        <button v-if="!renaming" type="button" class="edit-btn" :title="showDetails ? $t('pod.hideDetails') : $t('pod.showDetails')" :aria-label="showDetails ? $t('pod.hideDetails') : $t('pod.showDetails')" :aria-expanded="showDetails ? 'true' : 'false'" data-testid="pod-details-toggle" @click="toggleDetails"><i class="fa-solid" :class="showDetails ? 'fa-minus' : 'fa-plus'" aria-hidden="true"></i></button>
         <button v-if="!renaming" type="button" class="edit-btn" :title="$t('pod.rename')" :aria-label="$t('pod.editTitle')" data-testid="pod-rename" @click="startRename"><i class="fa-solid fa-pencil"></i></button>
         <span class="status-dot" :class="`bg-${STATUS_VARIANT[pod.status] ?? 'secondary'}`" role="img" :title="$t(`pod.statuses.${pod.status}`)" :aria-label="$t(`pod.statuses.${pod.status}`)" data-testid="pod-status-dot" :data-status="pod.status"></span>
       </div>
@@ -132,8 +133,8 @@
       <BButton variant="outline-light" class="text-nowrap py-2" :title="$t('pod.config') + ': ' + $t('pod.configTitle')" :aria-label="$t('pod.config')" data-testid="pod-config" @click="openConfig">
         <i class="fa-solid fa-sliders me-1"></i>{{ $t('pod.config') }}
       </BButton>
-      <BButton variant="outline-light" class="text-nowrap py-2" :pressed="showDetails" :title="$t('pod.details') + ': ' + $t('pod.detailsTitle')" :aria-label="$t('pod.details')" data-testid="pod-details-toggle" @click="toggleDetails">
-        <i class="fa-solid fa-circle-info me-1"></i>{{ $t('pod.details') }}
+      <BButton variant="outline-light" class="text-nowrap py-2" :title="$t('pod.reports') + ': ' + $t('pod.reportsTitle')" :aria-label="$t('pod.reports')" data-testid="pod-reports" @click="showReports = true">
+        <i class="fa-solid fa-clipboard-list me-1"></i>{{ $t('pod.reports') }}
       </BButton>
       <BButton variant="outline-light" class="text-nowrap py-2" :title="$t('pod.logs') + ': ' + $t('pod.logsTitle2')" :aria-label="$t('pod.logs')" data-testid="pod-logs-toggle" @click="showLogs = true">
         <i class="fa-solid fa-scroll me-1"></i>{{ $t('pod.logs') }}
@@ -174,6 +175,7 @@
       </dl>
     </div>
     <ConfigModal v-if="configOpen" mode="pod" v-model="configOpen" :initial="ownConfig" :pod-name="pod.name" :pod-id="pod.id" :runpod-name="pod.runpod_name || ''" @apply="applyConfig" />
+    <PodReportsModal v-if="showReports" :pod="pod" @close="showReports = false" />
     <RetryLaterModal v-model="showRetryLater" :pod="pod" :volume="volume" />
     <RunWorkflowsModal v-if="showRunFlows" v-model="showRunFlows" :pod="pod" @finished="loadOutputs" />
     <PodOutputsModal v-if="showOutputs" :pod="pod" :runs="outputRuns" :base="outputBase" :volume-name="outputVolumeName" :volume-id="outputVolumeId" @close="showOutputs = false" @refresh="loadOutputs" />
@@ -249,6 +251,7 @@ import RetryLaterModal from './RetryLaterModal.vue'
 import DockerfileModal from './DockerfileModal.vue'
 import { roundShots } from '../utils/roundShots'
 import ConfigModal from './ConfigModal.vue'
+import PodReportsModal from './PodReportsModal.vue'
 import { usePodsStore } from '../stores/pods'
 import { useToastStore } from '../stores/toast'
 import { useUiStore } from '../stores/ui'
@@ -322,6 +325,7 @@ const loading = computed(() => {
 const toast = useToastStore()
 const showDetails = ref(false)
 const showLogs = ref(false)
+const showReports = ref(false)   // this pod's run analyses (docs/ADR-092)
 const showRetryLater = ref(false)
 const showRunFlows = ref(false), showOutputs = ref(false)
 // A run in progress on this pod shows in the Run button itself ("Running"); the button stays clickable and opens the window on that run's progress. The run lives in the core, so this asks it (in memory, no network) every few seconds while the pod runs.

@@ -28,3 +28,14 @@ describe('eye roles (ADR-058)', () => {
     for (const n of ['a_L', 'a_R', 'a_SBS', 'a', 'a.RE.x']) { expect(page.eyeRoleOf(n)).toBe(eyeRoleOf(n)); expect(page.eyeStemOf(n)).toBe(eyeStemOf(n)) }
   })
 })
+
+describe('frames named by number only take their eye from the folder (nf-v030: <shot>/LEFT, <shot>/RIGHT)', () => {
+  it('fills Left Eye and Right Eye of one element and offers each eye its frames', async () => {
+    // @ts-expect-error the page's module has no types
+    const { withEyeSlots } = await import('../../../src/utils/eyeroles.js')
+    const tile = (eye: string) => ({ key: eye, kind: 'dpx', name: '######.dpx', frames: [{ filename: '135308.dpx' }, { filename: '135309.dpx' }], file: { subfolder: `nf-v030-production/nf-41/${eye}`, filename: '135308.dpx' } })
+    const out = withEyeSlots([tile('LEFT'), tile('RIGHT')]) as { kind: string; eye?: string; slot?: { key: string } }[]
+    expect(out.filter((t) => t.kind === 'eyecard').map((t) => [t.eye, t.slot?.key])).toEqual([['left', 'LEFT'], ['right', 'RIGHT']])
+    expect(out.filter((t) => t.kind === 'eyeframe').map((t) => t.eye)).toEqual(['left', 'right'])
+  })
+})

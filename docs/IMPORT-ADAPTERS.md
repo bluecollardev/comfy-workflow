@@ -270,3 +270,10 @@ local coding agent working in its own session.
 
 Merging a package's five Drive parts (do that first; the adapter takes the merged tree),
 signing or notarising anything, pushing to RunPod, and running any graph.
+
+## Output adapters (ADR-089)
+
+`kind: 'output'`. The type is chosen at creation and cannot be changed. Besides `id`, `name`, `detect`
+and `plan` (stubs), it has `async outputs(graphs, ctx)`: `graphs` is `[{ path, shot, text }]`,
+`ctx.roundName` the round; it returns `{ folders: [...], findings: [...] }`, folders relative to
+`comfy-shared/output/`. The built-in `stereo-eye-outputs` reads them from the graphs' writer paths.

@@ -17,6 +17,8 @@ const POD_VOLUME = { id: 'kceera10qh', name: 'comfy-workspace', datacenter: 'EUR
 /** Every file under a folder of a fake tree, named by its path below it (what browse with `recursive` answers). */
 const filesBelow = (T, pre, at = '') => [...(T[pre + at]?.files || []).map((f) => ({ ...f, name: at + f.name })), ...(T[pre + at]?.folders || []).flatMap((d) => filesBelow(T, pre, `${at}${d}/`))]
 
+// ADR-094: with state.pushTargets set, a plan says where the outputs would go, as the core does
+const destPlan = (state, body) => (state.pushTargets && body.run_workflows !== false ? { sync_to_pc: body.sync_to_pc === true, push_targets: state.pushTargets, push_to: body.push_to ?? state.pushTargets.filter((t) => t.ready).sort((a, b) => b.default - a.default).slice(0, 1).map((t) => t.id) } : {})
 export const POD_MANAGER_DEFS = [
   { name: 'list_agents', description: 'List all agents in the MOE pool with their status', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_pool_status', description: 'Get detailed status of the entire agent pool', inputSchema: { type: 'object', properties: {} } },
@@ -485,18 +487,22 @@ export async function mockApi(page, state) {
       return json({ ...base, built: '# Reconstructed from ' + image + '\nRUN git clone comfy\nCOPY packs /opt/ComfyUI/custom_nodes/' })
     }
     if ((m = path.match(/^\/volumes\/([^/]+)$/)) && method === 'GET' && !['job', 'jobs', 'erasable', 'order'].includes(m[1])) { const v = state.volumes[m[1]]; return v ? json(v) : json({ detail: `no network volume ${m[1]}` }, 404) }
+    // ADR-091: state.preflight = the problems (or (body) => problems, may be async); state.preflightFail(body) = why that call answers 500
+    if (method === 'POST' && path === '/volumes/preflight') { (state.preflightCalls ||= []).push(body); const why = state.preflightFail?.(body); if (why) return json({ detail: why }, 500); const p = typeof state.preflight === 'function' ? await state.preflight(body) : state.preflight || []; return json({ problems: p.filter((x) => body.shots.includes(x.shot)), checked: body.shots.length }) }
+    if (method === 'POST' && path === '/volumes/clear-depth-cache') { (state.clearCalls ||= []).push(body); if (state.clearFail) return json({ detail: state.clearFail }, 409); const gone = (state.preflight || []).find((x) => x.folder === body.folder); state.preflight = (state.preflight || []).filter((x) => x.folder !== body.folder); return json({ removed: gone?.files || 0, failed: [], left: 0 }) }
+    { const ma = /^\/queue\/tasks\/([^/]+)\/approve-overwrite$/.exec(path); if (method === 'POST' && ma) { (state.approvals ||= []).push({ id: ma[1], ...body }); if (state.approveFail) return json({ detail: state.approveFail }, 409); const t = (state.queue?.tasks || []).find((x) => x.id === ma[1]); if (t) { t.state = 'waiting'; delete t.needs_approval; delete t.held_reason } return json(t || {}) } }
     if (method === 'POST' && path === '/queue/plan' && body.source === 'volume') {   // the core's volume plan: locked shots left out (refused when asked for), 2 graphs a shot, $0.06 a graph, the cap checked
       (state.planCalls ||= []).push(body)
       const all = { proxy_v005: ['archival-080', 'archival-084', 'cgi-042'], proxy_v004g: ['archival-080'] }[body.round] || state.volumeLib?.rounds?.find((r) => r.name === body.round)?.shots || []   // a round the test listed with shots plans with them: without this its ticks were taken back ("no shots") a moment after, and a test that looked in time passed
       const lockedAll = all.filter((s) => s === 'cgi-042'), refused = (body.shots || []).filter((s) => lockedAll.includes(s))
       const shots = (body.shots?.length ? body.shots : all).filter((s) => !lockedAll.includes(s)), graphs = shots.length * 2, est = Math.round(graphs * 0.06 * 100) / 100 * (state.volumeLib?.priceFactor || 1)
       const cap = body.cost_cap_usd ?? 50
-      return json({ round: body.round, source: 'volume', volume_id: body.volume_id, shots, graphs, graphs_by_shot: Object.fromEntries(shots.map((s) => [s, 2])), seconds_per_graph: 600, samples: 0, price_per_hour: 0.36, pull_hours: 0, est_total_usd: est, max_pods: 2, cost_cap_usd: cap, cap_enabled: true, over_cap: est > cap, locked: lockedAll, refused, remaining_usd: 94.5, assumption: `${graphs} graph(s) x 600 s (no run in the History: the default 600 s) x the pod's hourly price ($0.36/h).` })
+      return json({ ...destPlan(state, body), ...(state.graphColours ? { graph_colours: state.graphColours } : {}), round: body.round, source: 'volume', volume_id: body.volume_id, shots, graphs, graphs_by_shot: Object.fromEntries(shots.map((s) => [s, 2])), seconds_per_graph: 600, samples: 0, price_per_hour: 0.36, pull_hours: 0, est_total_usd: est, max_pods: 2, cost_cap_usd: cap, cap_enabled: true, over_cap: est > cap, locked: lockedAll, refused, remaining_usd: 94.5, assumption: `${graphs} graph(s) x 600 s (no run in the History: the default 600 s) x the pod's hourly price ($0.36/h).` })
     }
     if (method === 'POST' && path === '/queue/plan') {   // a shot's card is a key or an ordered list; the core validates each and prices the dearest (the plan says so)
       (state.planCalls ||= []).push(body)
       const several = Object.values(body.cards || {}).some((v) => Array.isArray(v) && v.length > 1)
-      return json({ round: body.round, shots: ['cgi-042', 'cgi-043'], price_per_hour: 3.99, pull_hours: 0.5, est_total_usd: 6.98, max_pods: 2, cost_cap_usd: 50, cap_enabled: state.capEnabled !== false, over_cap: false, ...(several ? { assumption: 'Where a shot has several cards, the most expensive one is priced.' } : {}) })
+      return json({ ...destPlan(state, body), round: body.round, shots: ['cgi-042', 'cgi-043'], price_per_hour: 3.99, pull_hours: 0.5, est_total_usd: 6.98, max_pods: 2, cost_cap_usd: 50, cap_enabled: state.capEnabled !== false, over_cap: false, ...(several ? { assumption: 'Where a shot has several cards, the most expensive one is priced.' } : {}) })
     }
     if (method === 'POST' && path === '/queue/import-many' && body.source === 'volume') {   // guards (b) and (c) again, as the core answers them
       (state.volumeImportCalls ||= []).push(body)
@@ -513,6 +519,7 @@ export async function mockApi(page, state) {
     if (method === 'POST' && path === '/queue/import') { state.imported = body; (state.importedAll ||= []).push(body); state.queue = { imports: [{ id: 'imp1', round: body.round, approved_by: body.approved_by, state: 'active', spent_usd: 0, cap_enabled: true, cost_cap_usd: body.cost_cap_usd, max_pods: body.max_pods, counts: {} }], tasks: [{ id: 't1', import_id: 'imp1', round: body.round, shot: null, kind: 'pull', state: 'running', pod_name: 'pull' }, ...body.shots.map((s, i) => ({ id: `t${i + 2}`, import_id: 'imp1', round: body.round, shot: s, kind: 'run', state: i ? 'waiting' : 'failed', error: i ? undefined : 'boom (node 4, KSampler)' }))], active: 1 + body.shots.length }; return json(state.queue.imports[0]) }
     { const mc = /^\/queue\/tasks\/([^/]+)\/cancel$/.exec(path); if (method === 'POST' && mc) { (state.cancelledTasks ||= []).push(mc[1]); const t = (state.queue?.tasks || []).find((x) => x.id === mc[1]); if (t) t.state = 'cancelled'; return json(t || {}) } }
     if (method === 'POST' && path === '/video-preview') { (state.videoPreviewCalls ||= []).push(JSON.parse(route.request().postData() || '{}')); return state.videoPreviewError ? json({ detail: state.videoPreviewError }, 409) : json({ ok: true, name: 'p.mp4', url: 'https://preview.test/p.webm', bytes: 10, cached: false }) }
+    { const mp = /^\/queue\/tasks\/([^/]+)\/retry-push$/.exec(path); if (method === 'POST' && mp) { (state.pushRetries ||= []).push(mp[1]); if (state.pushRetryFail) return json({ detail: state.pushRetryFail }, 409); const t = (state.queue?.tasks || []).find((x) => x.id === mp[1]); if (t) t.push = { state: 'uploading' }; return json(t || {}) } }   // ADR-094
     if (method === 'POST' && path === '/queue/purge') { const q = state.queue || { imports: [], tasks: [] }; const live = new Set(q.tasks.filter((t) => ['waiting', 'running', 'held'].includes(t.state)).map((t) => t.import_id)); const failed = new Set(q.tasks.filter((t) => t.state === 'failed').map((t) => t.import_id)); const gone = q.imports.filter((i) => !live.has(i.id) && (body?.only === 'failed' ? failed.has(i.id) : body?.only === 'done' ? !failed.has(i.id) : true)).map((i) => i.id); state.purged = body; q.imports = q.imports.filter((i) => !gone.includes(i.id)); q.tasks = q.tasks.filter((t) => !gone.includes(t.import_id)); if (body?.only === 'failed') q.tasks = q.tasks.filter((t) => t.state !== 'failed'); return json({ removed_imports: gone.length }) }
     if (method === 'GET' && path === '/queue') { if (state.queueDelayMs) await new Promise((r) => setTimeout(r, state.queueDelayMs)); if (state.queueFail) return json({ detail: state.queueFail }, 500); return json(state.queue || { imports: [], tasks: [], active: 0 }) }   // queueDelayMs / queueFail: a slow or failing Queue
     // Auto sync (ADR-046): state.autosync = { settings: { podId: {...} }, status: { paused, items } }; a test sets progress and finished states there. state.autosyncOld = true answers like a core that predates it.
@@ -570,7 +577,7 @@ export async function mockApi(page, state) {
     if (path === '/failures/plan' && method === 'POST') { const all = Array.isArray(state.failures) ? state.failures : [], pick = body.all ? all.filter((f) => !!f.dismissed === !!body.restore) : all.filter((f) => (body.ids || []).includes(f.id)); (state.failurePlans ||= []).push(body); return json({ count: body.all ? pick.length : (body.ids || []).length, ids: pick.map((f) => f.id), all: !!body.all }) }
     if (path === '/failures/dismiss' && method === 'POST') { (state.failureDismisses ||= []).push(body); const all = Array.isArray(state.failures) ? state.failures : []; let n = 0; for (const f of all) if (!f.dismissed && (body.all || (body.ids || []).includes(f.id))) { f.dismissed = true; n++ } return json({ dismissed: n, total_dismissed: all.filter((f) => f.dismissed).length }) }
     if (path === '/failures/restore' && method === 'POST') { (state.failureRestores ||= []).push(body); const all = Array.isArray(state.failures) ? state.failures : []; let n = 0; for (const f of all) if (f.dismissed && (body.all || (body.ids || []).includes(f.id))) { f.dismissed = false; n++ } return json({ restored: n, total_dismissed: all.filter((f) => f.dismissed).length }) }
-    if (path === '/failures/retry' && method === 'POST') { (state.failureRetries ||= []).push(body.id); const f = (state.failures || []).find((x) => x.id === body.id); if (f) f.attempt = (f.attempt || 1) + 1; return json({ ok: true }) }
+    if (path === '/failures/retry' && method === 'POST') { (state.failureRetryBodies ||= []).push(body); if (state.needsApproval && body.overwrite_ok !== true) return json({ detail: state.needsApproval }, 409); (state.failureRetries ||= []).push(body.id); const f = (state.failures || []).find((x) => x.id === body.id); if (f) f.attempt = (f.attempt || 1) + 1; return json({ ok: true }) }
     // The EDL (docs/ADR-050): state.edl = { loaded, source, sha256, events, elements: [{clip, shot, element, ...}], loaded_at, afterLoad: {...status after Load}, loadError }; state.noEdl answers like a core without it
     if (path.startsWith('/edl/')) {
       if (state.noEdl) return json({ detail: `no core call edl.${path.slice(5)}` }, 500)
@@ -746,6 +753,7 @@ export async function mockApi(page, state) {
       pb.tree ||= {}; pb.there ||= []; pb.heavy ||= []; pb.jobs ||= []
       for (const k of ['puts', 'tests', 'planned', 'runs', 'reposts', 'cancelled']) pb[k] ||= []
       const st = pb.settings
+      if (pb.reportsSupport && typeof st.slack.reports_auto !== 'boolean') Object.assign(st.slack, { reports_auto: false, reports_batch: 'summary' })   // a core with run reports (ADR-092): state.publish.reportsSupport = true
       if (pb.linksSupport && typeof st.slack.file_links !== 'boolean') Object.assign(st.slack, { file_links: true, folder_link: true, file_link_count: 10 })   // a core with the link settings (default ON, 10 files): state.publish.linksSupport = true
       const linksPlan = () => (pb.linksSupport ? { links: { folder: st.slack.folder_link !== false, files: st.slack.file_links === false ? 0 : Math.min(st.slack.file_link_count ?? 10, 25), expires_at: '2026-11-26T10:00:00Z' } } : {})
       if (pb.volumeSourceSupport && typeof st.slack.volume_source !== 'boolean') st.slack.volume_source = true   // a core with the volume source line: state.publish.volumeSourceSupport = true
@@ -1036,11 +1044,26 @@ export async function mockApi(page, state) {
       if (method === 'DELETE' && path === '/renders/local') { rs.clearCalls++; return json(rs.cleared || { removed: 0, bytes: 0 }) }
     }
     if (method === 'GET' && path === '/runflows') return json({ pod_id: query.pod_id, pod_name: 'ComfyUI-Dev', count: 3, workflows: [{ path: 'rounds/r1/cgi-042/stereo.json', group: 'rounds/r1/cgi-042', name: 'stereo.json', size: 1, modified: 0 }, { path: 'rounds/r1/cgi-042/delivery.json', group: 'rounds/r1/cgi-042', name: 'delivery.json', size: 1, modified: 0 }, { path: 'rounds/r1/cgi-043/other.json', group: 'rounds/r1/cgi-043', name: 'other.json', size: 1, modified: 0 }] })
-    if (method === 'POST' && path === '/runflows') { state.ranFlows = body.paths; return json({ id: 'run-1', pod_id: body.pod_id, pod_name: 'ComfyUI-Dev', state: 'running', started_at: 'now', ok: 0, failed: 0, results: body.paths.map((p) => ({ path: p, state: 'pending' })) }) }
+    if (method === 'POST' && path === '/runflows') { (state.runflowBodies ||= []).push(body); if (state.needsApproval && (state.refuseAlways || body.overwrite_ok !== true)) return json({ detail: state.needsApproval }, 409); state.ranFlows = body.paths; return json({ id: 'run-1', pod_id: body.pod_id, pod_name: 'ComfyUI-Dev', state: 'running', started_at: 'now', ok: 0, failed: 0, results: body.paths.map((p) => ({ path: p, state: 'pending' })) }) }
     if (method === 'GET' && path === '/runflows/jobs') return json({ jobs: state.runJobs || [] })   // the render runs of the app and of other processes (a test sets state.runJobs)
     if (method === 'DELETE' && path.startsWith('/runflows/')) { const id = path.split('/').pop(); (state.cancelledRuns ||= []).push(id); state.runJobs = (state.runJobs || []).map((j) => (j.job_id === id ? { ...j, state: 'cancelled' } : j)); return json({ id, state: 'cancelled' }) }
     if (method === 'GET' && path === '/runflows/latest') return json(state.latestFlow || null)   // a test sets state.latestFlow to a run the window should find again
     if (method === 'GET' && path.startsWith('/runflows/')) return json({ id: 'run-1', pod_id: 'pod-aaaaaaaa', pod_name: 'ComfyUI-Dev', state: 'done', started_at: 'now', ok: (state.ranFlows || []).length - 1, failed: 1, results: (state.ranFlows || []).map((p, i) => (i === 0 ? { path: p, state: 'failed', error: 'boom (node 4, KSampler)' } : { path: p, state: 'done', seconds: 4.2, outputs: 2, files: [{ filename: 'result_00001_.png', subfolder: 'r1', type: 'output', kind: 'image' }, { filename: 'clip.mp4', subfolder: '', type: 'output', kind: 'video' }, { filename: 'prev_00001_.png', subfolder: '', type: 'temp', kind: 'image' }] })), base_url: 'http://pod-a.test' })
+    // Run reports (docs/ADR-092): `api.state.runReports = { reports: [], previews: {}, podRuns: [], docs: {}, current, batches: [], batchDocs: {} }`; sends are kept in `.sent`
+    if (path.startsWith('/run-reports') || path.startsWith('/run-analysis') || path.startsWith('/run-batches')) {
+      const rr = state.runReports || {}, [, root, a, b] = path.split('/'), id = decodeURIComponent(a || '')
+      const found = (x) => (x ? json(x) : json({ detail: 'No such report' }, 404))
+      if (root === 'run-analysis') {
+        if (!a) return json(rr.current || { exists: false, path: '', name: '', text: '' })
+        if (!b) return json((rr.podRuns || []).filter((r) => !query.pod_id || r.pod_id === query.pod_id))
+        return found(rr.docs?.[decodeURIComponent(b)])
+      }
+      const batch = root === 'run-batches'
+      if (!a) return json((batch ? rr.batches : rr.reports) || [])
+      if (b === 'preview') return found((batch ? rr.batchPreviews : rr.previews)?.[id])
+      if (b === 'send' && method === 'POST') { (rr.sent ||= []).push({ id, batch, ...body }); return json({ sent: true, destination: 'Slack: #renders' }) }
+      return found(batch ? rr.batchDocs?.[id] : (rr.reports || []).find((r) => r.import_id === id))
+    }
     if (method === 'GET' && path === '/history') { const ev = state.history.events.filter((e) => !query.kind || e.kind === query.kind); return json(query.limit ? ev.slice(0, Number(query.limit)) : ev) }
     if (method === 'GET' && path === '/history/export') { const csv = query.format === 'csv'; return json({ name: `history-${query.what || 'all'}.${csv ? 'csv' : 'json'}`, mime: csv ? 'text/csv' : 'application/json', text: csv ? 'ts,kind\n2026-11-03T10:00:00Z,pod\n' : JSON.stringify({ events: state.history.events, spend: state.history.spend }) }) }
     // A window's own History line (history.note): whitelisted like the core's (change / outputs); kept in state.history.notes and listed as an event

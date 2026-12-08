@@ -35,7 +35,9 @@ export function withEyeSlots(tiles) {
   const elOf = (t) => `${placeOf(t.file.subfolder)?.element ?? (t.file.subfolder || '')}\u0000${eyeStemOf(t.name || t.file.filename)}`
   const els = new Map()
   for (const t of tiles) if (isSeq(t)) {
-    t.eye = eyeRoleOf(t.name || t.file.filename)
+    // the file's own name says the eye; when it does not (frames named by number only), the folder it sits in does (<element>/LEFT, <element>/RIGHT)
+    const own = String(t.name || t.file.filename)
+    t.eye = eyeStemOf(own) !== own ? eyeRoleOf(own) : placeOf(t.file.subfolder)?.role || eyeRoleOf(own)
     const k = elOf(t)
     if (!els.has(k)) els.set(k, [])
     els.get(k).push(t)

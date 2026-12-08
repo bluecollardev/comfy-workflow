@@ -150,13 +150,13 @@ export function explain(message: string, o: { stage?: Stage; node_id?: string | 
   return { stage, node_id, node_type, message: m, missing_models: miss, recovery: c.recovery, retryable: c.retryable, text: describe(rec) }
 }
 /** Run the failed graph again (the window's Retry): only a retryable failure (a transient cause), at most twice (attempt 3 is the last); a graph or validation error is never retried. */
-export async function retry(id: string): Promise<{ job_id: string; attempt: number; graph: string }> {
+export async function retry(id: string, overwriteOk = false): Promise<{ job_id: string; attempt: number; graph: string }> {
   const rec = (await list({ limit: 500 })).failures.find((f) => f.id === id)
   if (!rec) throw new CoreError(404, `No such failure: ${id}`)
   if (!rec.retryable) throw new CoreError(400, `That failure is not retried: ${rec.recovery}`)
   if (rec.attempt >= 3) throw new CoreError(400, `That graph was tried ${rec.attempt} times already (a transient cause is retried at most twice): ${rec.recovery}`)
   if (!rec.pod_id || !rec.graph) throw new CoreError(400, 'That failure names no pod or graph to run again.')
-  const rf = await import('./runflows.js'), j = await rf.run(rec.pod_id, [rec.graph], { attempt: rec.attempt + 1 })
+  const rf = await import('./runflows.js'), j = await rf.run(rec.pod_id, [rec.graph], { attempt: rec.attempt + 1, ...(overwriteOk ? { overwriteOk: true } : {}) })
   history.record({ kind: 'change', area: 'configuration', action: 'failed graph retried', what: rec.graph, detail: `attempt ${rec.attempt + 1}; job ${j.id}; was ${rec.stage}: ${rec.message.slice(0, 160)}` })
   return { job_id: j.id, attempt: rec.attempt + 1, graph: rec.graph }
 }

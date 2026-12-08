@@ -276,3 +276,6 @@ Pending Uploads has a **Purge Dry Runs** button (and, while some are dismissed, 
 **Numbers (fakes, 25 shots x 4 versions, 6 ms a request).** Serial 226 requests one after the other (872 ms); the pool the same 226 requests, 165 ms; an unchanged rescan 126 listings and no read, 156 ms.
 **Not done.** An unchanged rescan still lists every version folder (the one-level rule gives no times without the listing); a listing per shot with `--recursive` would cut that to one request a shot and is a change to the rule above.
 
+## Amendment (2026-12-08)
+
+Generate Outputs takes per-run Colour, Side By Side and Video Format, with a colour per shot; the graph's colour is the default (ADR-090).

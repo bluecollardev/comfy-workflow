@@ -72,11 +72,21 @@ describe('volume-s3 source', () => {
     expect(seq.files[0]).toMatchObject({ subfolder: D, type: 'output', bytes: 49768064 })
     expect(`${O}/${seq.files[0].subfolder}/${seq.files[0].filename}`).toBe(`${O}/${D}/${D.split('/')[2]}_proxy.0000.dpx`)   // key = output/<subfolder>/<filename>
   })
-  it('caps the objects and says so', async () => {
-    for (let i = 0; i < outputsources.MAX_OBJECTS + 10; i++) TREE[`${O}/proxy_v004/archival-090/big/f${String(i).padStart(5, '0')}.png`] = [1, '2026-11-17 10:00:00']
-    const l = await outputsources.volumeS3.list({ volume_id: VOL }, { ...opts(), prefix: 'proxy_v004/archival-090' })
-    expect(l.capped).toBe(true); expect(l.total).toBe(outputsources.MAX_OBJECTS + 10)
-    expect(l.runs[0].files).toHaveLength(outputsources.MAX_OBJECTS)
+  it('a picked folder lists every file in its subfolders, even a top folder, and says so when it is cut', async () => {
+    const l = await outputsources.volumeS3.list({ volume_id: VOL }, { ...opts(), prefix: 'proxy_v004' })
+    expect(l.folders).toEqual(['archival-080', 'archival-084']); expect(l.runs.reduce((n, r) => n + r.files.length, 0)).toBe(8); expect(l.capped).toBe(false)
+    for (let i = 0; i < outputsources.MAX_OBJECTS_ALL + 10; i++) TREE[`${O}/proxy_v004/archival-090/big/f${String(i).padStart(5, '0')}.png`] = [1, '2026-11-17 10:00:00']
+    const big = await outputsources.volumeS3.list({ volume_id: VOL }, { ...opts(), prefix: 'proxy_v004/archival-090' })
+    expect(big.capped).toBe(true); expect(big.total).toBe(outputsources.MAX_OBJECTS_ALL + 10)
+    expect(big.runs[0].files).toHaveLength(outputsources.MAX_OBJECTS_ALL)
+  })
+  it('a round whose graphs write to a folder with another name starts there (ADR-089)', async () => {
+    const graph = '{"w":"/workspace/comfy-shared/output/nf-v030-production/nf-41/LEFT"}'
+    TREE['comfy-shared/workflows/nf-v030-production_20261207/nf-41/nf-41__v030.json'] = [10, '2026-12-07 10:00:00']
+    TREE[`${O}/nf-v030-production/nf-41/LEFT/135308.dpx`] = [53, '2026-12-07 11:00:00']
+    const cp: podpull.AwsRunner = async (args, ...rest) => (args[1] === 'cp' ? { code: 0, stdout: graph, stderr: '' } : aws(args, ...rest))
+    const l = await outputsources.volumeS3.list({ volume_id: VOL, round: 'nf-v030-production_20261207', shot: 'All Shots' }, { aws: cp, fresh: true })
+    expect(l.prefix).toBe('nf-v030-production'); expect(l.start_note).toMatch(/pod's round writes/); expect(l.runs[0].files[0].filename).toBe('135308.dpx')
   })
   it('starts in output/*/<shot>/ when the pod has a shot, else the root', async () => {
     const l = await outputsources.volumeS3.list({ volume_id: VOL, shot: 'archival-084' }, opts())

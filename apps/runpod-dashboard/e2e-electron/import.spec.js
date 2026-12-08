@@ -100,6 +100,7 @@ test.describe('Import Shot Pack over IPC', () => {
     await studio.getByTestId('studio-close').click()
     // New adapter: the template passes the structure check; name and id are fields; Save writes the file
     await mgr.getByTestId('adapter-new').click()
+    await page.getByTestId('adapter-type-shot-pack').click()
     await expect(studio.getByTestId('studio-problem-count')).toHaveText('0')
     await studio.getByTestId('studio-id').fill('mine')
     await studio.getByTestId('studio-name').fill('Mine (test)')
