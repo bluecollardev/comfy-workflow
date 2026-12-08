@@ -191,6 +191,9 @@
       <BFormCheckbox v-if="!forPod" v-model="cfg.pull_any_card" :value="true" :unchecked-value="false" switch class="mb-2" data-testid="cfg-pull-any-card">
         {{ $t('config.pullAnyCard') }} <span class="text-body-secondary">{{ $t('config.pullAnyCardHint') }}</span>
       </BFormCheckbox>
+      <BFormCheckbox v-if="!forPod && depthClear.loaded" v-model="depthClear.on" switch class="mb-2" data-testid="cfg-clear-depth">
+        {{ $t('config.clearDepth') }} <span class="text-body-secondary">{{ $t('config.clearDepthHint') }}</span>
+      </BFormCheckbox>
       <div v-if="!forPod" class="mb-2" data-testid="cfg-import-row">
         <BFormCheckbox v-model="cfg.import_cap_enabled" :value="true" :unchecked-value="false" switch class="mb-1" data-testid="cfg-import-cap-enabled">
           {{ $t('config.importCap') }} <span class="text-body-secondary">{{ $t('config.importCapHint') }}</span>
@@ -480,6 +483,7 @@ import { useMountsStore } from '../stores/mounts'
 import { mountsAPI } from '../api/mounts'
 import { imagesAPI } from '../api/images'
 import { settingsAPI } from '../api/settings'
+import { depthCleanupAPI } from '../api/depthcleanup'
 import { useSettingsStore } from '../stores/settings'
 import { usePanamaStore } from '../stores/panama'
 import { t } from '../i18n'
@@ -624,6 +628,12 @@ const panamaCfgChanged = () => { const k = keyInfo.value; return panamaCfg.bucke
 const agentRules = reactive({ namedYes: false, cap: 0 })
 watch(keyInfo, (k) => { agentRules.namedYes = !!k.agent_named_yes_required; agentRules.cap = Number(k.agent_spend_cap_usd) || 0 }, { immediate: true })
 const agentRulesChanged = () => agentRules.namedYes !== !!keyInfo.value.agent_named_yes_required || (Number(agentRules.cap) || 0) !== (Number(keyInfo.value.agent_spend_cap_usd) || 0)
+/** docs/ADR-098: kept outside the Default Configuration (its own file), so it is read and saved on its own. Not shown when it cannot be read. */
+const depthClear = reactive({ loaded: false, on: false, saved: false })
+async function loadDepthClear() {
+  depthClear.loaded = false
+  try { const r = await depthCleanupAPI.get(); if (typeof r?.enabled !== 'boolean') return; depthClear.on = depthClear.saved = r.enabled; depthClear.loaded = true } catch { /* a backend without it: no switch */ }
+}
 const newPanama = reactive({ access: '', secret: '' })   // the Panama bucket keys (BH): saved as app secrets, handed to a pod that has a pull set (docs/ADR-015)
 /** S3_PULL is one row of the environment table; this field edits that row, adding or removing it. */
 const pullSetting = computed({
@@ -838,6 +848,7 @@ async function load() {
   if (payload) take(payload); else error.value = mounts.error
   try { keyInfo.value = await settingsAPI.get() } catch { /* a backend without settings: the key comes from the environment */ }
   checkClaude()   // the stored Anthropic key tests itself when the panel opens
+  await loadDepthClear()
   newKey.value = ''
   loadVolume()   // after the config is in, so the line names the configured volume
   loading.value = false
@@ -991,6 +1002,11 @@ async function save() {
     try { keyInfo.value = await settingsAPI.set({ hf_token: newHf.value }); newHf.value = '' }
     catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
   }
+  let depthChanged = false
+  if (depthClear.loaded && depthClear.on !== depthClear.saved) {
+    try { depthClear.saved = depthClear.on = (await depthCleanupAPI.set(depthClear.on)).enabled; depthChanged = true }
+    catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
+  }
   const before = JSON.parse(JSON.stringify(mounts.config || {})), sent = body()
   const r = await mounts.save(sent, { quiet: !forPod.value })
   if (!r.ok) { saving.value = false; error.value = mounts.error; return }
@@ -1002,7 +1018,7 @@ async function save() {
     try { loaded = (await mounts.load())?.config } catch { loaded = null }
     const missing = loaded ? notLanded(before, loaded, keys, sent) : []
     if (missing.length) { error.value = t('config.notLanded', { what: missing.join(', ') }); toastStore.error(error.value, t('toast.failed')) }
-    else toastStore.success(`${t('toast.configSaved')} ${clockNow()}${(() => { const sec = changedSections(before, loaded || sent); return sec.length ? `: ${sec.join(', ')}` : ` · ${t('config.nothingChanged')}` })()}`, t('toast.done'), 10000)
+    else toastStore.success(`${t('toast.configSaved')} ${clockNow()}${(() => { const sec = [...changedSections(before, loaded || sent), ...(depthChanged ? [t('config.clearDepthSection')] : [])]; return sec.length ? `: ${sec.join(', ')}` : ` · ${t('config.nothingChanged')}` })()}`, t('toast.done'), 10000)
     if (missing.length) { saving.value = false; return }
   }
   followNoSpend(r.value)

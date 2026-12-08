@@ -26,7 +26,7 @@ export interface Writer { node: string; folder: string; /** never: refuses exist
 export interface Targets { writers: Writer[]; caches: string[]; /** a writer whose destination is wired in from another node: it cannot be read from the graph */ unreadable: string[] }
 
 const OUTPUT = 'comfy-shared/output/'
-const WEIGHTS = /\.(safetensors|ckpt|pt|pth|bin|gguf|onnx|pkl)$/i
+export const WEIGHTS = /\.(safetensors|ckpt|pt|pth|bin|gguf|onnx|pkl)$/i
 /** Writers that refuse to write over a file (read from their code). */
 const NEVER = new Set(['BincWritePlateDPXChunk', 'BincWritePlateDPX', 'BincWriteGenDPX', 'BincWriteGenDPX_v002', 'BincSaveImage16'])
 /** Core savers number their files, so they never replace one; encoders of the NF pack refuse an existing file and their paths are inputs. */
@@ -110,6 +110,24 @@ export function targetsOf(text: string): Targets {
     } else if (!SAFE.has(n.type)) writerOf(n, out)
   }
   return out
+}
+/**
+ * The depth caches a graph BUILDS, read strictly for removing their working passes (docs/ADR-098). Unlike `targetsOf().caches` (a warning), nothing is guessed here:
+ * a folder wired in from another node, or one that is not written as /workspace/comfy-shared/output/..., is `unclear`, never skipped. Throws when the text is not a graph.
+ */
+export function depthCachesOf(text: string): { caches: { folder: string; first?: number; last?: number }[]; unclear: string[] } {
+  const caches: { folder: string; first?: number; last?: number }[] = [], unclear: string[] = []
+  const nodes = nodesOf(JSON.parse(text))
+  if (!nodes.length) throw new Error('not a workflow graph')
+  for (const n of nodes) {
+    if (n.type !== 'BincDepthCacheBuild') continue
+    if (n.wired('cache_folder')) { unclear.push('the cache folder is wired in from another node'); continue }
+    const v = n.get('cache_folder'), path = typeof v === 'string' ? v.trim().replace(/\/{2,}/g, '/').replace(/\/+$/, '') : ''
+    if (!path.startsWith(`/workspace/${OUTPUT}`) || path.split('/').some((s) => s === '.' || s === '..') || /[\\\u0000-\u001f]/.test(path)) { unclear.push(`the cache folder ${JSON.stringify(v ?? null)} is not a folder under /workspace/comfy-shared/output`); continue }
+    const frame = (k: string) => { const x = n.get(k); return !n.wired(k) && x !== '' && x != null && Number.isInteger(Number(x)) ? Number(x) : undefined }
+    caches.push({ folder: path.slice('/workspace/'.length), first: frame('first_frame'), last: frame('last_frame') })
+  }
+  return { caches, unclear }
 }
 export const merge = (all: Targets[]): Targets => ({
   writers: [...new Map(all.flatMap((t) => t.writers).map((w) => [`${w.mode}|${w.folder}|${w.match ?? ''}`, w])).values()],

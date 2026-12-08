@@ -465,6 +465,11 @@ const TABLE = {
     dockerfile: (c, params) => c.images.dockerfile(params || {}),
     latest: (c, params) => c.images.latest(params || {}),
   },
+  // Remove a finished depth cache's working passes after a run (docs/ADR-098). A person's switch: mcp/parity.mjs gives neither call a tool.
+  depthCleanup: {
+    get: (c) => c.depthcleanup.get(),
+    set: (c, on) => c.depthcleanup.set(on),
+  },
   // The Connect › MCP tab: the two endpoints with their client snippets (the bridge's target URL flows in),
   // what the bridge can point at, Check (the core spawns the server over stdio and lists its tools; an endpoint
   // the app serves itself is asked over HTTP), and the "Serve from the app" switch with its port.
