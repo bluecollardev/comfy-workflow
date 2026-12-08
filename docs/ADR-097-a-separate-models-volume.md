@@ -34,6 +34,18 @@ Owner, same day: this keeps things off the main volume. So models must not be co
    volume again, so it does not meet the goal.
 3. **Mark only:** one volume for work and models, protected from deletion. Does not meet the goal.
 
+## Added after discussion
+
+- A pod mounts one network volume, so a models volume is not visible to a pod that mounts the working
+  volume. Files cross over the network.
+- RunPod's S3 API does not accept signed links (ADR-045: 401), so option 1 puts S3 keys on the pod.
+  As far as we know they are account-wide, so such a pod could also change the working volume.
+- Without keys: a second pod on the models volume sends the files over a one-time SSH key, as Clone
+  does. It costs that pod each time.
+- **Option 4, a separate Wasabi bucket for models:** the pod fetches with short-lived signed links made
+  on this PC, no keys on the pod, no datacenter tie. Fetching this way is not built, and its speed to a
+  pod is not measured. Deletion would be refused in the app, not in Wasabi's own console.
+
 Whichever is chosen: refuse Erase and file deletion on the models volume too, and do not let an MCP
 call clear its mark.
 

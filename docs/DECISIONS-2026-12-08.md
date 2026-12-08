@@ -1,0 +1,29 @@
+# Decisions, 2026-12-08
+
+## Decided by the owner
+
+| Decision | Where | State |
+|---|---|---|
+| Release v1.11.9 | CHANGELOG | Released |
+| Depth in "ViT packets" (the client's suggestion) is good to have | NEXT-STEPS | Not scheduled; meaning not confirmed with the client |
+| Clear the working passes after a successful shot, as its own patch | this page | Not started |
+| Be able to block off any MCP tool from Connect > MCP | ADR-096 | Being built |
+| Change default paths; folder overrides on new pod and Import Rounds; choose which folders sync; sync before new jobs | ADR-095 | Being built |
+| Build these with two subagents, tested thoroughly | | Running |
+| A separate store for models that cannot be deleted in the UI, keeping them off the main volume | ADR-097 | Requirement only; the design is open |
+| Test the models store and a generation on a real pod | ISSUES-2026-12-08 | Waiting: RunPod refuses our requests |
+
+## Proposed by Claude, not yet confirmed
+
+- Clearing the working passes is off by default until the client agrees to the deletion; `depth`, the
+  report, frames and weights are never removed.
+- Import Rounds gets four steps, with "Folders And Sync" third. Being built this way.
+- Models in a separate Wasabi bucket, fetched with signed links, so no keys reach a pod.
+
+## Open
+
+1. Models: a RunPod volume or a Wasabi bucket (ADR-097).
+2. May a test pod hold the RunPod S3 keys for one copy, with a 50 GB test volume? No yes yet.
+3. Release order: the cache clearing alone first, or together with ADR-095 and 096.
+4. Turn Auto Sync back on (it is paused on our Mac).
+5. The reports and availability files stay staged and uncommitted while the repository is public.
