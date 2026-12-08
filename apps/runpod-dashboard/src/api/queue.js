@@ -15,6 +15,8 @@ const ipc = core && {
   retryGpus: (id, gpus) => core.invoke('queue', 'retryGpus', [id, gpus]),
   purge: (opts) => core.invoke('queue', 'purge', [opts]),
   setLimits: (id, limits) => core.invoke('queue', 'setLimits', [id, limits]),
+  emptyFiles: () => core.invoke('volumes', 'emptyFiles', ['']),
+  removeEmptyFiles: (volume, files) => core.invoke('volumes', 'removeEmptyFiles', [volume, files]),
 }
 const http = {
   async plan(round, opts) { const { data } = await axios.post(`${API_BASE}/queue/plan`, { round, ...opts }); return data },
@@ -28,5 +30,7 @@ const http = {
   async gpuOptions(id) { const { data } = await axios.get(`${API_BASE}/queue/tasks/${id}/gpus`); return data },
   async retryGpus(id, gpus) { const { data } = await axios.post(`${API_BASE}/queue/tasks/${id}/gpus`, { gpus }); return data },
   async setLimits(id, limits) { const { data } = await axios.post(`${API_BASE}/queue/imports/${id}/limits`, limits); return data },
+  async emptyFiles() { const { data } = await axios.get(`${API_BASE}/volumes/empty-files`); return data },
+  async removeEmptyFiles(volume, files) { const { data } = await axios.post(`${API_BASE}/volumes/empty-files`, { volume, files }); return data },
 }
 export const queueAPI = ipc || http

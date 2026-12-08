@@ -28,7 +28,7 @@ async function loadCore() {
   const push = () => { if (timer) return; timer = setTimeout(() => { timer = null; for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('core:history', {}) }, 250) }
   core.history.onChange(push)
   core.ticks?.setTickHook((name, fn) => monitor.tick(name, fn))   // the core's timers (queue, auto-publish, auto sync, pod watches) are named in stalls.log
-  core.queue.start()   // ADR-038: the round-import queue runs while the app is open
+  core.queue.start(3000, 'window')   // ADR-038: the round-import queue runs while the app is open; one process owns it (ADR-088)
   // ADR-056, "Re-attach after a restart": chunked runs another process left on a pod are continued here (only the app adopts; the MCP server and the CLI never do)
   core.reattach?.adoptAll().then((rs) => { for (const r of rs) if (r.outcome !== 'skipped') console.log(`re-attach: ${r.outcome}: ${r.path || r.id}: ${r.reason}`) }).catch((e) => console.error(`re-attach failed: ${e.message}`))
   core.autopublish.start().catch(() => undefined)   // ADR-050: Auto-publish (off unless a person turned it on): its scheduler and the 60 s look for approved review videos
@@ -128,6 +128,8 @@ const TABLE = {
     erase: (c, id, keys, o) => c.podpull.eraseVolume(id, keys || [], o || {}),
     clone: (c, id, o) => c.podpull.cloneVolume(id, o || {}),
     job: (c, id) => c.podpull.job(id),
+    emptyFiles: (c, id) => c.emptyfiles.find(id || ''),
+    removeEmptyFiles: (c, id, files) => c.emptyfiles.remove(id || '', files, { confirmed: true }),   // the window asks first
     jobs: (c) => c.podpull.volumeJobs(),   // the volume jobs (fetch, delete, erase, clone, browse) and the pods of ones lost at a restart (ADR-042 section 16)
     dropInterrupted: (c, name) => c.podpull.dropInterrupted(name),
     reattach: (c, name) => c.podpull.reattach(name),   // follow a fetch the app lost (or could not reach) on its pod again (ADR-042 section 17)
@@ -321,16 +323,16 @@ const TABLE = {
   },
   queue: {   // docs/ADR-038: importing a round queues work for the pool pods
     plan: (c, round, opts) => c.queue.planImport(round, opts || {}),
-    import: (c, round, opts) => c.queue.importRound(round, opts || {}),
-    importMany: (c, items, opts) => c.queue.importRounds(items || [], opts || {}),
+    import: (c, round, opts) => c.queue.send('importRound', round, opts || {}),
+    importMany: (c, items, opts) => c.queue.send('importRounds', items || [], opts || {}),
     list: (c) => c.queue.list(),
-    cancelTask: (c, id) => c.queue.cancelTask(id),
-    cancelImport: (c, id) => c.queue.cancelImport(id),
-    retryTask: (c, id) => c.queue.retryTask(id),
+    cancelTask: (c, id) => c.queue.send('cancelTask', id),
+    cancelImport: (c, id) => c.queue.send('cancelImport', id),
+    retryTask: (c, id) => c.queue.send('retryTask', id),
     gpuOptions: (c, id) => c.queue.gpuOptions(id),
-    retryGpus: (c, id, gpus) => c.queue.retryWithGpus(id, gpus),
-    purge: (c, opts) => c.queue.purge(opts || {}),
-    setLimits: (c, id, limits) => c.queue.setImportLimits(id, limits || {}),
+    retryGpus: (c, id, gpus) => c.queue.send('retryWithGpus', id, gpus),
+    purge: (c, opts) => c.queue.send('purge', opts || {}),
+    setLimits: (c, id, limits) => c.queue.send('setImportLimits', id, limits || {}),
   },
   runflows: {   // docs/ADR-037: run workflows on a pod
     list: (c, podId) => c.runflows.list(podId),
