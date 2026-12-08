@@ -314,13 +314,13 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
         let noCard = null
         for (const card of cards) {
           const likeReq = await pods.requestLike(pid, card, undefined, cards.length > 1 ? 'alt' : undefined)
-          try { const p = await pods.create(likeReq); const auto = applyAuto(p.id); console.error(`create_pod ${p.id} (${p.name}, ${p.gpu}) like ${pid} approved by ${String(args.approved_by).trim()}`); return json({ ...p, ...(auto ? { auto_sync: auto } : {}), like: pid, old_pod_untouched: true, config: pods.config(p.id), approved_by: String(args.approved_by).trim() }) }
+          try { const p = await pods.create(likeReq); const auto = applyAuto(p.id); console.error(`create_pod ${p.id} (${p.name}, ${p.gpu}) like ${pid} approved by ${String(args.approved_by).trim()}`); return json({ ...p, ...(auto ? { auto_sync: auto } : {}), like: pid, old_pod_untouched: true, config: pods.config(p.id), approved_by: String(args.approved_by || '').trim() || undefined }) }
           catch (e) { if (e?.code !== 'no_card') throw e; noCard = e }   // nothing was made: the next card
         }
         if (!args.retry_until_free) throw new Error(`${noCard.message}\n\nretry_until_free: true keeps trying until ${cards.length > 1 ? `one of ${cards.join(', ')} is` : `a ${cards[0]} is`} free in that datacenter (the old pod ${pid} is not touched; see pod_watch).`)
         const w = await pods.createLikeWhenFree(pid, cards, watchOpts(args))
         console.error(`create_pod like ${pid}: no card, waiting (${w.id}) approved by ${String(args.approved_by).trim()}`)
-        return json({ waiting: true, message: `No card is free right now. Waiting: a new pod like ${pid} on ${cards.length > 1 ? `the first free of ${cards.join(', ')} (in that order; one pod is made)` : cards[0]} is tried every ${Math.round(w.every_s / 60)} min until a card is free (up to ${Math.round((Date.parse(w.give_up_at) - Date.parse(w.created_at)) / 3600000)} h). The old pod is not stopped or deleted. Cancel with pod_watch.`, watch: w, approved_by: String(args.approved_by).trim() })
+        return json({ waiting: true, message: `No card is free right now. Waiting: a new pod like ${pid} on ${cards.length > 1 ? `the first free of ${cards.join(', ')} (in that order; one pod is made)` : cards[0]} is tried every ${Math.round(w.every_s / 60)} min until a card is free (up to ${Math.round((Date.parse(w.give_up_at) - Date.parse(w.created_at)) / 3600000)} h). The old pod is not stopped or deleted. Cancel with pod_watch.`, watch: w, approved_by: String(args.approved_by || '').trim() || undefined })
       }
       const req = {
         name: args.name, gpu: args.gpu || mounts.load().default_gpu || gpus.DEFAULT_GPU, image: args.image || pool.imageChoice(mounts.load()), data_center_id: args.datacenter || null,
@@ -337,11 +337,11 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
         if (!args.retry_until_free) throw new Error(`${e.message}\n\nretry_until_free: true keeps trying the same create every few minutes until a card is free (one pod is made, never two; see pod_watch), or ask again with another gpu or datacenter.`)
         const w = pods.createWhenFree(req, watchOpts(args))
         console.error(`create_pod ${req.name}: no card, waiting (${w.id}) approved by ${String(args.approved_by).trim()}`)
-        return json({ waiting: true, message: `No card is free right now. Waiting: the same create is tried every ${Math.round(w.every_s / 60)} min until a card is free (up to ${Math.round((Date.parse(w.give_up_at) - Date.parse(w.created_at)) / 3600000)} h). Cancel with pod_watch.`, watch: w, approved_by: String(args.approved_by).trim() })
+        return json({ waiting: true, message: `No card is free right now. Waiting: the same create is tried every ${Math.round(w.every_s / 60)} min until a card is free (up to ${Math.round((Date.parse(w.give_up_at) - Date.parse(w.created_at)) / 3600000)} h). Cancel with pod_watch.`, watch: w, approved_by: String(args.approved_by || '').trim() || undefined })
       }
       const auto = applyAuto(p.id)
       console.error(`create_pod ${p.id} (${p.name}, ${p.gpu}) approved by ${String(args.approved_by).trim()}`)
-      return json({ ...p, ...(auto ? { auto_sync: auto } : {}), config: pods.config(p.id), approved_by: String(args.approved_by).trim() })
+      return json({ ...p, ...(auto ? { auto_sync: auto } : {}), config: pods.config(p.id), approved_by: String(args.approved_by || '').trim() || undefined })
     },
     stop_pod: async ({ pod_id }) => { const r = await pods.stop(pod_id); return text(`✓ Pod stopped: ${pod_id}\n${r.message}`) },
     resume_pod: async ({ pod_id, retry_until_free, every_minutes, give_up_hours }) => {
@@ -411,7 +411,7 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
       if (refusal) return text(refusal, true)
       const v = await volumes.create({ name: args.name, size_gb: Number(args.size_gb), datacenter: args.datacenter })
       console.error(`create_volume ${v.id} (${v.name}, ${v.size_gb} GB in ${v.datacenter}, USD ${v.cost_per_month}/month) approved by ${String(args.approved_by).trim()}`)
-      return json({ ...v, approved_by: String(args.approved_by).trim() })
+      return json({ ...v, approved_by: String(args.approved_by || '').trim() || undefined })
     },
     delete_volume: async ({ volume_id }) => { const r = await volumes.remove(volume_id); return text(`✓ Volume deleted: ${r.removed}${r.was_default ? '\nIt was the Default Configuration\'s volume: the configuration now has none (set_default_volume picks another).' : ''}`) },
     set_default_volume: async ({ volume_id }) => {

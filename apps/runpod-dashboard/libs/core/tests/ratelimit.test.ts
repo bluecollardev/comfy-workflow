@@ -142,3 +142,40 @@ describe('a volume is never "no volume" because RunPod would not list it', () =>
     await expect(volumes.list(client(bad.f))).rejects.toThrow()
   })
 })
+
+describe('RunPod states a long wait in the body', () => {
+  it('reports its time, stays limited until then, and still asks again within the hour', () => {
+    let now = 1_000_000
+    rl.reset(); rl.setClock(() => now)
+    rl.noteLimited('{"error":"Too Many Requests","retryAfter":29179}')
+    const until = new Date(now + 29_179_000).toISOString()
+    expect(rl.status().blocked_until).toBe(until)
+    now += 61 * 60_000
+    expect(rl.isLimited()).toBe(false)               // a probe is allowed
+    expect(rl.status().limited).toBe(true)           // but nothing says the limit is over
+    expect(rl.status().blocked_until).toBe(until)
+    rl.noteOk()
+    expect(rl.status().limited).toBe(false)
+    expect(rl.status().blocked_until).toBe(null)
+    rl.setClock(null)
+  })
+  it('ignores a missing or absurd figure', () => {
+    expect(rl.statedWait('rate limit exceeded')).toBe(0)
+    expect(rl.statedWait('{"retryAfter":999999999}')).toBe(0)
+  })
+})
+
+describe('each RunPod API backs off alone', () => {
+  it('a refused pod query does not hold back the volume API, and the banner still says it', () => {
+    rl.reset(); rl.setClock(() => 1_000_000)
+    rl.noteLimited('{"error":"Too Many Requests","retryAfter":600}')
+    expect(() => rl.guard()).toThrow(/limiting/)
+    expect(() => rl.guard('rest')).not.toThrow()
+    expect(rl.isLimited('rest')).toBe(false)
+    rl.noteOk('rest')
+    expect(rl.status().limited).toBe(true)
+    rl.noteLimited('rate limit exceeded for the minute window', null, 'rest')
+    expect(() => rl.guard('rest')).toThrow(/limiting/)
+    rl.reset(); rl.setClock(null)
+  })
+})
