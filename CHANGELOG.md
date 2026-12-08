@@ -13,6 +13,8 @@ completed items move here. Commit hashes are on `develop`.
 - **fix(sync): a finished workflow run raises Generated**, so the sync rules apply to it; storages Push To Storage already took are not sent again, and Sync To This PC off still holds.
 - **fix(sync): a plan for an empty folder says it is empty.**
 - **feat(folders): an optional Output Folder on this PC** (ADR-095): empty is ComfyUI-Shared/output as before. Set in Default Configuration, Folders, or for one pod or import; every route that brings outputs down writes there, keeping the sub-folders, and the Outputs window, Publish and renders still find what is in the earlier folders. Nothing is moved or removed; a set folder that is not there gets nothing.
+- **fix(ratelimit): a refused pod query no longer blocks the volume API.** RunPod's pod queries and volume API back off apart; volumes stay listed (marked stale while their pods are unknown), and the time RunPod itself states is the one shown.
+- **fix(mcp): the MCP check no longer errors on a server that closes its input first**, and a spend tool no longer records its approver as "undefined".
 
 ## v1.11.9 (2026-12-08)
 
