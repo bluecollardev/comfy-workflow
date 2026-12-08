@@ -26,7 +26,7 @@ let nowFn: () => number = () => Date.now()
 /** Tests set the clock. */
 export const setClock = (f: (() => number) | null) => { nowFn = f ?? (() => Date.now()) }
 
-interface State { until: number; window: LimitWindow; since: number; strikes: number; message: string }
+interface State { until: number; window: LimitWindow; since: number; strikes: number; message: string; blocked: number }
 let state: State | null = null
 let staleServed: { key: string; age_s: number; at: number } | null = null
 
@@ -34,6 +34,12 @@ let staleServed: { key: string; age_s: number; at: number } | null = null
 export function windowOf(text: string): LimitWindow {
   const m = /\b(minute|hour)\b/i.exec(text || '')
   return m ? (m[1].toLowerCase() as LimitWindow) : 'unknown'
+}
+
+/** The wait RunPod itself states in a refusal's body ({"retryAfter":29179}), in seconds. */
+export function statedWait(text: string): number {
+  const n = Number(/"retryAfter"\s*:\s*(\d+)/.exec(text || '')?.[1] || 0)
+  return n > 0 && n <= 86_400 ? n : 0
 }
 
 /** Record a 429. `retryAfterS` is the Retry-After header when RunPod sent one. A minute window waits a minute; an hour window waits
@@ -44,7 +50,9 @@ export function noteLimited(text: string, retryAfterS?: number | null): RateLimi
   const strikes = (state?.strikes ?? 0) + (state && now >= state.until ? 1 : 0)
   let wait = win === 'minute' ? 60_000 : win === 'hour' ? [5, 10, 15][Math.min(strikes, 2)] * 60_000 : 2 * 60_000
   if (retryAfterS && retryAfterS > 0) wait = Math.max(wait, Math.min(retryAfterS * 1000, 60 * 60_000))
-  state = { until: now + wait, window: win, since: state?.since ?? now, strikes, message: text }
+  // `until` is when this app next asks (never more than an hour off, so a limit lifted early is noticed); `blocked` is how long RunPod said
+  const stated = Math.max(statedWait(text), retryAfterS && retryAfterS > 0 && retryAfterS <= 86_400 ? retryAfterS : 0)
+  state = { until: now + wait, window: win, since: state?.since ?? now, strikes, message: text, blocked: stated ? now + stated * 1000 : 0 }
   return new RateLimited(win, state.until, text.trim().slice(0, 120))
 }
 
@@ -56,16 +64,17 @@ export function guard(): void {
   if (state && nowFn() < state.until) throw new RateLimited(state.window, state.until, state.message.trim().slice(0, 120))
 }
 
-export interface Status { limited: boolean; window: LimitWindow | null; retry_at: string | null; since: string | null; stale_age_s: number | null; message: string | null }
+export interface Status { limited: boolean; window: LimitWindow | null; retry_at: string | null; blocked_until: string | null; since: string | null; stale_age_s: number | null; message: string | null }
 /** For the window's banner and the MCP `rate_limited` field. `stale_age_s`: how old the last answer served from the cache was. */
 export function status(): Status {
   const now = nowFn()
+  const blocked_until = state && state.blocked > now ? new Date(state.blocked).toISOString() : null
   if (!state || now >= state.until) {
     // Backed off long enough: the next call is allowed (a probe); until it answers, the banner stays only while an answer was served stale recently.
     const recentStale = staleServed && now - staleServed.at < 60_000
-    return { limited: !!state && !!recentStale, window: state?.window ?? null, retry_at: state ? new Date(state.until).toISOString() : null, since: state ? new Date(state.since).toISOString() : null, stale_age_s: recentStale ? staleServed!.age_s : null, message: state?.message ?? null }
+    return { blocked_until, limited: !!blocked_until || (!!state && !!recentStale), window: state?.window ?? null, retry_at: state ? new Date(state.until).toISOString() : null, since: state ? new Date(state.since).toISOString() : null, stale_age_s: recentStale ? staleServed!.age_s : null, message: state?.message ?? null }
   }
-  return { limited: true, window: state.window, retry_at: new Date(state.until).toISOString(), since: new Date(state.since).toISOString(), stale_age_s: staleServed && now - staleServed.at < 10 * 60_000 ? staleServed.age_s : null, message: state.message }
+  return { blocked_until, limited: true, window: state.window, retry_at: new Date(state.until).toISOString(), since: new Date(state.since).toISOString(), stale_age_s: staleServed && now - staleServed.at < 10 * 60_000 ? staleServed.age_s : null, message: state.message }
 }
 export const isLimited = () => !!state && nowFn() < state.until
 export function reset(): void { state = null; staleServed = null; cache.clear() }
