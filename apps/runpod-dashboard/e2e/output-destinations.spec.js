@@ -1,6 +1,6 @@
 import { test, expect, queueTab } from './fixtures'
 
-// Where a run's outputs go (docs/ADR-094): Sync To This PC (off by default) and Push To Storage on step 3, and the push on the Queue's task. The fake core; nothing is uploaded.
+// Where a run's outputs go (docs/ADR-094): Sync To This PC (off by default) and Push To Storage on Folders And Sync, and the push on the Queue's task. The fake core; nothing is uploaded.
 const TARGETS = [
   { id: 'wasabi', name: 'Wasabi', ready: true, default: false },
   { id: 'mine', name: 'My Archive', ready: true, default: false },
@@ -13,12 +13,16 @@ async function toStep3(page) {
   await dlg.getByTestId('import-round-option').first().locator('input').check()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
+  await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-run').check()
   await dlg.getByTestId('import-round-volume').selectOption('vol1')
   await dlg.getByTestId('import-round-approved-by').fill('Lucas')
+  await dlg.getByTestId('import-round-back').click()   // Folders And Sync (docs/ADR-095): where the outputs go
   return dlg
 }
-const sent = async (dlg, api) => { await dlg.getByTestId('import-round-start').click(); await expect.poll(() => api.state.importManyBodies?.length).toBe(1); return api.state.importManyBodies[0] }
+const on = (dlg) => dlg.getByTestId('import-round-next').click()
+const back = (dlg) => dlg.getByTestId('import-round-back').click()
+const sent = async (dlg, api) => { if (await dlg.getByTestId('import-round-next').count()) await dlg.getByTestId('import-round-next').click(); await dlg.getByTestId('import-round-start').click(); await expect.poll(() => api.state.importManyBodies?.length).toBe(1); return api.state.importManyBodies[0] }
 
 test('defaults: Sync To This PC off, push to Wasabi; the summary and the help say so, and the request carries both', async ({ page, api }) => {
   api.state.pushTargets = TARGETS
@@ -28,6 +32,7 @@ test('defaults: Sync To This PC off, push to Wasabi; the summary and the help sa
   await expect(dlg.getByTestId('import-round-push')).toHaveValue('wasabi')
   await expect(dlg.getByTestId('import-round-push').locator('option')).toHaveText(['None', 'Wasabi', 'My Archive', 'Old Bucket (not ready: It is switched off)'])
   await expect(dlg.getByTestId('import-round-push').locator('option').nth(3)).toBeDisabled()
+  await on(dlg)
   await expect(dlg.getByTestId('import-round-syncpc-line')).toContainText('Sync To This PC: off')
   await expect(dlg.getByTestId('import-round-push-line')).toHaveText('Push To Storage: Wasabi')
   expect(await sent(dlg, api)).toMatchObject({ sync_to_pc: false, push_to: ['wasabi'] })
@@ -38,8 +43,11 @@ test('another destination, or None, and Sync To This PC on', async ({ page, api 
   const dlg = await toStep3(page)
   await dlg.getByTestId('import-round-sync-pc').check()
   await dlg.getByTestId('import-round-push').selectOption('mine')
+  await on(dlg)
   await expect(dlg.getByTestId('import-round-push-line')).toHaveText('Push To Storage: My Archive')
+  await back(dlg)
   await dlg.getByTestId('import-round-push').selectOption('')
+  await on(dlg)
   await expect(dlg.getByTestId('import-round-push-line')).toHaveText('Push To Storage: none')
   await expect.poll(() => api.state.planCalls.at(-1)).toMatchObject({ sync_to_pc: true, push_to: [] })
   expect(await sent(dlg, api)).toMatchObject({ sync_to_pc: true, push_to: [] })
@@ -98,9 +106,17 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await dlg.getByTestId('import-round-next').click()
     await dlg.getByTestId('import-round-approved-by').fill('Lucas')
     await expect(dlg.getByTestId('import-round-push')).toBeVisible()
+    await expect(dlg.getByTestId('folders-row')).not.toHaveCount(0)
     await snap('step3')
+    await dlg.getByTestId('import-round-sync-before').check()
+    await dlg.locator('[data-testid="folders-row"][data-key="plates"]').getByTestId('folders-sync').check()
+    await dlg.locator('.modal-body').evaluate((el) => { el.scrollTop = el.scrollHeight })
+    await snap('step3-sync-before')
+    await dlg.getByTestId('import-round-plates-by').fill('Lucas')
+    await dlg.getByTestId('import-round-next').click()
+    await snap('step4')
     await dlg.getByTestId('import-round-generate').check()
     await dlg.locator('.modal-body').evaluate((el) => { el.scrollTop = el.scrollHeight })
-    await snap('step3-options')
+    await snap('step4-options')
   })
 }

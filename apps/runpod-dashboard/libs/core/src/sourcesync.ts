@@ -19,6 +19,7 @@ import { configDir } from './paths.js'
 export const MAPPED = ['comfy-shared', 'project', 'plates'] as const
 export const PLAN_KEEP_MS = 3_600_000, KEEP_JOBS = 20, TOP_NAME = '(this folder)', SPACE_MARGIN = 1024 ** 3, NOT_MAPPED = 'not mapped on this PC'
 const WORKERS = 3, BREAKER = 5, MAX_FAILED_KEPT = 2000, MAX_NAMES = 20
+export const MIRROR = "inside Binc's read-only mirror (projects/desktop/): nothing is copied there", EMPTY = 'The folder is empty: there is nothing to copy.'
 
 export type Source = { type: 'volume'; volume_id: string } | { type: 'storage'; storage_id: string }
 export interface SourceRef { type: 'volume' | 'storage'; id: string; name: string }
@@ -97,12 +98,15 @@ function normSource(raw: unknown): Source {
 }
 /** The listing units of a plan: what to list, how a key becomes `rel` (for skip and folders) and a path below its local root. */
 function unitsOf(source: Source, prefix: string, destDir: string | undefined, cfg: mounts.MountsConfig): Unit[] {
-  const local = (n: string) => (cfg.folders[n] || '').trim()
-  if (source.type === 'storage') return [{ listPrefix: prefix, relStrip: prefix, subStrip: prefix, root: destDir ?? (local('comfy-shared') ? join(local('comfy-shared'), 'output') : null) }]
+  // docs/ADR-095: Binc's mirror is never a place a pull writes, however it is mapped
+  const mapped = (n: string) => (cfg.folders[n] || '').trim(), local = (n: string) => (mounts.inMirror(mapped(n)) ? '' : mapped(n)), why = (n: string) => (mounts.inMirror(mapped(n)) ? MIRROR : NOT_MAPPED)
+  if (source.type === 'storage') return [{ listPrefix: prefix, relStrip: prefix, subStrip: prefix, root: destDir ?? (local('comfy-shared') ? join(local('comfy-shared'), 'output') : null), ...(destDir || local('comfy-shared') ? {} : { reason: why('comfy-shared') }) }]
   if (destDir) return [{ listPrefix: prefix, relStrip: prefix, subStrip: prefix, root: destDir }]
-  if (!prefix) return MAPPED.map((n) => ({ listPrefix: `${n}/`, relStrip: '', subStrip: `${n}/`, root: local(n) || null, ...(local(n) ? {} : { reason: NOT_MAPPED }) }))
-  const top = prefix.split('/')[0], ok = (MAPPED as readonly string[]).includes(top) && local(top)
-  return [{ listPrefix: prefix, relStrip: prefix, subStrip: `${top}/`, root: ok ? local(top) : null, ...(ok ? {} : { reason: NOT_MAPPED }) }]
+  // where each mapped folder is on the volume: its pod path (docs/ADR-095), `<name>/` unless it was changed
+  const at = new Map(MAPPED.map((n) => [n as string, mounts.volumeKeyOf(cfg, n)]))
+  if (!prefix) return MAPPED.map((n) => ({ listPrefix: at.get(n)!, relStrip: '', subStrip: at.get(n)!, root: local(n) || null, ...(local(n) ? {} : { reason: why(n) }) }))
+  const top = [...at].find(([, key]) => prefix.startsWith(key))?.[0], ok = !!top && !!local(top)
+  return [{ listPrefix: prefix, relStrip: prefix, subStrip: top ? at.get(top)! : `${prefix.split('/')[0]}/`, root: ok ? local(top!) : null, ...(ok ? {} : { reason: top ? why(top) : NOT_MAPPED }) }]
 }
 /** The nearest existing folder at or above a path, and its device. */
 async function existingAncestor(p: string): Promise<{ path: string; dev: number } | null> {
@@ -131,6 +135,7 @@ export async function plan(req: Req): Promise<{ plan_id: string }> {
   if (r.dest_dir !== undefined && r.dest_dir !== null && r.dest_dir !== '') {
     dest_dir = String(r.dest_dir).replace(/(.)\/+$/, '$1')
     if (!absDir(dest_dir)) throw bad('dest_dir must be a full folder path on this PC (no "..")')
+    if (mounts.inMirror(dest_dir)) throw bad(`dest_dir is ${MIRROR}`)
     if (source.type === 'volume' && !prefix) throw bad('dest_dir with a volume needs a prefix naming one folder (the mapped folders are used otherwise)')
   }
   if (r.files !== undefined && (!Array.isArray(r.files) || !r.files.length || r.files.some((x) => typeof x !== 'string' || !x || x.includes('/')))) throw bad('files is a list of file names in the prefix folder')
@@ -215,7 +220,8 @@ async function doPlan(rec: PlanRec): Promise<void> {
     files, bytes, to_copy: { files: todo.length, bytes: copyB }, already_there: { files: thereF, bytes: thereB }, conflicts: { files: conflictN, names: conflictNames }, unsafe: { files: unsafeN, names: unsafeNames },
     excluded_weights: weights, folders: [...folders.values()].map((f) => ({ ...f, ...(dirOf(f, units) ? { dir: dirOf(f, units) } : {}) })).sort((a, b) => a.name.localeCompare(b.name)), free_bytes: sp.free, can_start: false,
   }
-  if (!roots.length) p.reason = `Nothing to copy: ${units[0]?.reason ?? NOT_MAPPED}`
+  if (!listed && !rec.req.only) p.reason = EMPTY   // nothing at all under what was asked: said first, whatever is mapped
+  else if (!roots.length) p.reason = `Nothing to copy: ${units[0]?.reason ?? NOT_MAPPED}`
   else if (sp.reason) p.reason = sp.reason
   else if (!todo.length) p.reason = thereF ? 'Everything is already on this PC.' : conflictN ? 'Nothing to copy: the files that differ are left alone (see the conflicts).' : 'There is nothing to copy.'
   p.can_start = !p.reason

@@ -44,13 +44,14 @@ export interface Found { files: PodFile[]; /** folders that could not be listed:
  */
 export async function runOutputs(volumeId: string, o: { shot: string; round: string; graphs: string[]; since: number; videos?: string[] }, opts: volumeround.VolumeOpts = {}): Promise<Found> {
   const roots = new Set((await outputRoots(volumeId, o.graphs, opts)).map((r) => `comfy-shared/${r}`))
-  const near = await outputsources.startPrefix(volumeId, { shot: o.shot, round: o.round }, opts).then((r) => r.prefix, () => '')
+  // no shot (a run started by hand, docs/ADR-095): only what the graphs name, and all of it that was written since
+  const near = o.shot ? await outputsources.startPrefix(volumeId, { shot: o.shot, round: o.round }, opts).then((r) => r.prefix, () => '') : ''
   if (near) roots.add(`${OUTPUT}/${near.replace(/\/+$/, '')}`)
   const files = new Map<string, PodFile>(), problems: string[] = []
   const add = (key: string, bytes: number) => { const rel = key.slice(OUTPUT.length + 1); if (key.startsWith(`${OUTPUT}/`) && WANTED.test(key) && !SKIP.test(rel) && !publish.isWeight(key)) files.set(key, { source_key: key, key: rel, bytes }) }
   const listed = async (folder: string) => { try { return await preflight.list(volumeId, folder, opts) } catch (e) { problems.push((e as Error).message.slice(0, 200)); return [] } }
   for (const root of roots) {
-    const specific = root.split('/').length > 3 || mentions(root.slice(OUTPUT.length + 1), o.shot)
+    const specific = !o.shot || root.split('/').length > 3 || mentions(root.slice(OUTPUT.length + 1), o.shot)
     for (const f of await listed(root)) {
       const at = f.modified ? Date.parse(f.modified) : NaN
       if (!f.key.startsWith(`${root}/`) || !(at >= o.since - CLOCK_SLACK_MS)) continue

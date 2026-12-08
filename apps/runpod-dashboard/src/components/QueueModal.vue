@@ -67,6 +67,7 @@
         <BButton v-if="imp.state === 'active'" size="sm" variant="outline-danger" data-testid="queue-cancel-import" @click="cancelAll(imp)">{{ $t('queue.cancelAll') }}</BButton>
       </div>
       <div v-if="imp.generate_outputs" class="small text-body-secondary mb-1" data-testid="queue-import-outputs"><i class="fa-solid fa-film me-1"></i>{{ $t(imp.publish ? 'queue.outputsPublish' : 'queue.outputsGenerate', { who: imp.approved_by }) }}<span class="ms-2" data-testid="queue-import-rec709"><i class="fa-solid fa-circle-half-stroke me-1"></i>{{ $t(imp.convert_rec709 === false ? 'queue.tagOnly' : 'queue.convertRec709') }}</span></div>
+      <div v-if="imp.sync_before || imp.folders" class="small text-body-secondary mb-1" data-testid="queue-import-folders"><i class="fa-solid fa-folder-tree me-1"></i>{{ [imp.sync_before && $t('queue.syncBefore'), imp.folders && $t('queue.foldersOwn')].filter(Boolean).join(' · ') }}</div>
       <div v-if="imp.push_to" class="small text-body-secondary mb-1" data-testid="queue-import-dest"><i class="fa-solid fa-hard-drive me-1"></i>{{ $t('queue.dest', { pc: $t(imp.sync_to_pc ? 'queue.destOn' : 'queue.destOff'), push: imp.push_to.join(', ') || $t('queue.destNone') }) }}</div>
       <div v-for="(n, i) in imp.output_notes || []" :key="i" class="small text-warning mb-1" data-testid="queue-import-output-note"><i class="fa-solid fa-circle-info me-1"></i>{{ n }}</div>
       <table class="table table-sm align-middle mb-0">

@@ -23,6 +23,7 @@ const toRequest = (podData) => ({
   start_jupyter: podData.startJupyter === true,
   apply_mounts: podData.applyMounts !== false,
   round: podData.round || undefined,   // the round to put the new pod in (ADR-039)
+  folders: podData.folders || undefined,   // this pod's own folder paths and ticks (ADR-095)
   config: podData.config || null,   // this pod's own configuration (the Default Configuration's shape), or the default
 });
 

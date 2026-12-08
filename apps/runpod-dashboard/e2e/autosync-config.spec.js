@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { test, expect, podCard, modal, cfgTab } from './fixtures'
 import { t } from './i18n'
 
-// Auto sync in configuration and import (docs/ADR-046 section 3, 5): the Default Configuration and a pod's own configuration carry `auto_sync`; Import Round step 3 can ask for it on the pods an import creates.
+// Auto sync in configuration and import (docs/ADR-046 section 3, 5): the Default Configuration and a pod's own configuration carry `auto_sync`; Import Round's Folders And Sync step can ask for it on the pods an import creates.
 const calls = (api, method, path) => api.calls.filter((c) => c.method === method && c.path === path)
 
 async function toStep3(page, n = 1) {
@@ -12,25 +12,34 @@ async function toStep3(page, n = 1) {
   for (let i = 0; i < n; i++) await dlg.getByTestId('import-round-option').nth(i).locator('input').check()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
+  await dlg.getByTestId('import-round-sync-pc').check()   // Folders And Sync (docs/ADR-095): Auto sync is offered under Sync To This PC (docs/ADR-094)
+  await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-run').check()
-  await dlg.getByTestId('import-round-sync-pc').check()   // Auto sync is offered under Sync To This PC (docs/ADR-094)
   await dlg.getByTestId('import-round-volume').selectOption('vol1')
+  await step(dlg, 3)
   return dlg
 }
-const start = async (page, dlg) => { await dlg.getByTestId('import-round-approved-by').fill('Lucas'); await dlg.getByTestId('import-round-start').click(); await expect(dlg).toBeHidden() }
+/** Between Folders And Sync (3: Auto sync) and Configure Deployment (4: the summary and Import). */
+const step = async (dlg, n) => { await dlg.locator(`[data-testid="import-round-step"][data-step="${n}"]`).click(); await expect(dlg.locator(`[data-testid="import-round-step"][data-step="${n}"]`)).toHaveAttribute('data-active', 'true') }
+const start = async (page, dlg) => { await step(dlg, 4); await dlg.getByTestId('import-round-approved-by').fill('Lucas'); await dlg.getByTestId('import-round-start').click(); await expect(dlg).toBeHidden() }
 
-test.describe('Import Round step 3', () => {
+test.describe('Import Round: Folders And Sync', () => {
   test('shows the checkbox unticked with its hint; push appears only once ticked', async ({ page }) => {
     const dlg = await toStep3(page)
     await expect(dlg.getByTestId('import-round-autosync')).not.toBeChecked()
     await expect(dlg.getByTestId('import-round-autosync-push')).toHaveCount(0)
     await expect(dlg.getByTestId('import-round-autosync-block')).toContainText(t('importRound.autoSync'))
     await expect(dlg.getByTestId('import-round-autosync-hint')).toHaveText(t('importRound.autoSyncHint'))
+    await step(dlg, 4)
     await expect(dlg.getByTestId('import-round-autosync-line')).toHaveCount(0)
+    await step(dlg, 3)
     await dlg.getByTestId('import-round-autosync').check()
     await expect(dlg.getByTestId('import-round-autosync-push')).not.toBeChecked()
+    await step(dlg, 4)
     await expect(dlg.getByTestId('import-round-autosync-line')).toHaveText(t('importRound.autoSyncLine'))
+    await step(dlg, 3)
     await dlg.getByTestId('import-round-autosync-push').check()
+    await step(dlg, 4)
     await expect(dlg.getByTestId('import-round-autosync-line')).toHaveText(t('importRound.autoSyncLinePush'))
   })
 
@@ -48,6 +57,7 @@ test.describe('Import Round step 3', () => {
   test('ticked: auto_sync true on the plan, every item and the options; the Approved by name is the import\'s', async ({ page, api }) => {
     const dlg = await toStep3(page)
     await dlg.getByTestId('import-round-autosync').check()
+    await step(dlg, 4)
     await expect.poll(() => calls(api, 'POST', '/queue/plan').some((c) => c.body.auto_sync === true)).toBe(true)
     await start(page, dlg)
     const imp = calls(api, 'POST', '/queue/import-many')[0].body
@@ -61,6 +71,7 @@ test.describe('Import Round step 3', () => {
     const dlg = await toStep3(page)
     await dlg.getByTestId('import-round-autosync').check()
     await dlg.getByTestId('import-round-autosync-push').check()
+    await step(dlg, 4)
     await expect.poll(() => calls(api, 'POST', '/queue/plan').some((c) => c.body.auto_sync?.push === true)).toBe(true)
     await start(page, dlg)
     const imp = calls(api, 'POST', '/queue/import-many')[0].body
@@ -82,6 +93,7 @@ test.describe('Import Round step 3', () => {
     await page.evaluate(() => localStorage.removeItem('runpod-manager.approved-by'))
     await dlg.getByTestId('import-round-approved-by').fill('')
     await dlg.getByTestId('import-round-autosync').check()
+    await step(dlg, 4)
     await expect(dlg.getByTestId('import-round-start')).toBeDisabled()
     await expect(dlg.getByTestId('import-round-hint')).toHaveText(t('importRound.hintApprove'))
   })

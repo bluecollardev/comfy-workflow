@@ -17,6 +17,7 @@ async function toStep3(page, api, rounds = ['proxy_v005']) {
   await dlg.getByTestId('import-round-next').click()
   await expect(dlg.getByTestId('import-round-shot').first()).toBeVisible()
   await dlg.getByTestId('import-round-next').click()
+  await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-approved-by').fill('Lucas')
   return dlg
 }
@@ -90,7 +91,9 @@ test.describe('Import Round, step 3', () => {
     const dlg = await toStep3(page, api)
     await yes(dlg).check(); await expect(start(dlg)).toBeEnabled()
     await dlg.getByTestId('import-round-back').click()
+    await dlg.getByTestId('import-round-back').click()
     await dlg.getByTestId('import-round-shot').filter({ hasText: 'archival-084' }).locator('input[type="checkbox"]').uncheck()
+    await dlg.getByTestId('import-round-next').click()
     await dlg.getByTestId('import-round-next').click()
     await expect(rows(dlg)).toHaveCount(1)
     await expect(yes(dlg)).not.toBeChecked()

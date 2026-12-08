@@ -1299,6 +1299,8 @@ export function reset(): void { retained.clear(); retLocks.clear(); sizeCache.cl
 export type Source = 'local-output' | 'volume-output' | 'volume-pipe-finals' | 'volume-deliveries'
 export const SOURCES: Source[] = ['local-output', 'volume-output', 'volume-pipe-finals', 'volume-deliveries']
 export const VOLUME_PREFIX: Record<Exclude<Source, 'local-output'>, string> = { 'volume-output': 'comfy-shared/output/', 'volume-pipe-finals': 'comfy-shared/input/pipe_finals/', 'volume-deliveries': 'project/90_DELIVERIES/' }
+/** The deliveries follow the project's pod path when it was changed (docs/ADR-095). */
+export const volumePrefix = (src: Exclude<Source, 'local-output'>): string => (src === 'volume-deliveries' ? `${mounts.volumeKeyOf(mounts.load(), 'project')}90_DELIVERIES/` : VOLUME_PREFIX[src])
 export const SCAN_CAP = 200_000, INVENTORY_CAP = 100_000, STREAM_MAX = 3, FIRST_SHOTS = 15
 export type RowKind = 'dpx-sequence' | 'review' | 'proxy' | 'movie' | 'other'
 export interface InvRow {
@@ -1407,7 +1409,7 @@ async function doScan(rec: { view: ScanView; rows: ScanRow[]; unreadable: { sour
   for (const src of sources.filter((x) => x !== 'local-output') as Exclude<Source, 'local-output'>[]) {
     if (!vol) { rec.unreadable.push({ source: src, reason: 'No Shared or network volume is set (Default Configuration)' }); continue }
     try {
-      const prefix = VOLUME_PREFIX[src], ks = await deps.volumeKeys(vol, prefix)
+      const prefix = volumePrefix(src), ks = await deps.volumeKeys(vol, prefix)
       if (ks === null) { rec.unreadable.push({ source: src, reason: "The volume cannot be read over RunPod's S3 API (its datacenter has none, or the S3 keys are not set)" }); continue }
       const files = ks.slice(0, SCAN_CAP).filter((k) => !k.key.endsWith('/')).map((k) => ({ rel: k.key.slice(prefix.length), bytes: k.bytes, modified: k.modified ? new Date(k.modified.includes('T') ? k.modified : `${k.modified.replace(' ', 'T')}Z`).toISOString() : '', where: 'volume' as const, key: k.key }))
       if (ks.length > SCAN_CAP) rec.unreadable.push({ source: src, reason: `Stopped at ${SCAN_CAP.toLocaleString('en-US')} files` })
