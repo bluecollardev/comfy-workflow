@@ -27,3 +27,8 @@ test the transport itself; the result is in the log below.
 - Ask for from the operator's PC: app version, Connect > MCP, Auto Sync state, History and app logs.
 
 ## Log
+
+- 2026-12-08, hand pull of `output/chunk_proof/hadal_p10`, volume to this PC, no pod: **worked**.
+  11 of 11 files, 497,682,470 bytes, about 20 seconds, none failed. So the transport and the
+  ComfyUI-Shared mapping work on our Mac; what is missing is the trigger (findings 1 to 3).
+  Not tested: Auto Sync itself (left paused), a Generated event from a real run, and the operator's PC.
