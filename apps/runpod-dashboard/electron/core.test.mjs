@@ -23,7 +23,7 @@ const EXPECTED = {
   panama: ['status', 'rounds', 'size', 'files', 'pull', 'job', 'cancel', 'remove', 'podRounds', 'podPlan', 'podPull', 'podJob', 'podCancel', 'podRemove'],
   imports: ['list', 'detect', 'plan', 'apply', 'source', 'save', 'spec', 'draftPreview', 'draft', 'validateSource', 'describe', 'syncAfter', 'remove', 'template', 'duplicate', 'getPrompt', 'savePrompt', 'rename', 'history'],
   studio: ['step', 'saveChecked', 'document', 'tree', 'file', 'problems', 'context'],
-  mcp: ['endpoints', 'targets', 'probe', 'serve'],
+  mcp: ['endpoints', 'targets', 'probe', 'serve', 'blocks', 'setBlocked'],
   autosync: ['get', 'set', 'status', 'pause', 'syncNow', 'approve', 'dismiss'],
   syncs: ['active', 'recent', 'log', 'watch'],
   sync: ['folders', 'measure', 'measureCancel'],
@@ -73,4 +73,37 @@ test('mounts.dirs is async and takes a filter: a list with total, narrowed by na
   const dir = mkdtempSync(join(tmpdir(), 'ipc-dirs2-')); for (const n of ['CANALV2', 'other', 'canal-old']) mkdirSync(join(dir, n))
   const p = TABLE.mounts.dirs(core, dir, false, 'canal'); assert.equal(typeof p.then, 'function')
   const r = await p; assert.deepEqual(r.dirs.map((d) => d.name), ['canal-old', 'CANALV2']); assert.equal(r.total, 2); assert.equal((await TABLE.mounts.dirs(core, dir)).total, 3)
+})
+
+// Blocked MCP tools (docs/ADR-096): the window's two calls over the real (built) core and the servers' own factories, with a scratch configuration.
+test('mcp.blocks lists every tool of both servers, blocked ones too; setBlocked blocks, allows and repairs a damaged file', async () => {
+  const { mkdtempSync, readFileSync, writeFileSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path'), { pathToFileURL } = await import('node:url')
+  const dir = mkdtempSync(join(tmpdir(), 'ipc-blocks-'))
+  Object.assign(process.env, { POD_MANAGER_CONFIG_DIR: dir, HISTORY_FILE: join(dir, 'h.jsonl'), RUNPOD_DRY_RUN: '1' })
+  const core = await import(pathToFileURL(join(import.meta.dirname, '..', 'libs', 'core', 'dist', 'index.js')).href)
+  const T = TABLE.mcp
+  const names = (s, id) => s.endpoints[id].tools.map((t) => t.name)
+  const off = (s, id) => s.endpoints[id].tools.filter((t) => t.blocked).map((t) => t.name)
+  const first = await T.blocks(core)
+  assert.equal(first.damaged, false); assert.equal(first.file, join(dir, 'mcp-blocks.json'))
+  for (const id of ['pod-manager', 'comfy-bridge']) { assert.equal(first.endpoints[id].error, null); assert.ok(names(first, id).length > 30, id); assert.deepEqual(off(first, id), []) }
+  assert.ok(names(first, 'pod-manager').includes('delete_pod')); assert.ok(names(first, 'comfy-bridge').includes('queue_prompt'))
+
+  const one = await T.setBlocked(core, 'pod-manager', ['delete_pod'], true)
+  assert.deepEqual(off(one, 'pod-manager'), ['delete_pod'])
+  assert.deepEqual(names(one, 'pod-manager'), names(first, 'pod-manager'))   // still listed for the person
+  const all = await T.setBlocked(core, 'comfy-bridge', names(first, 'comfy-bridge'), true)
+  assert.deepEqual(off(all, 'comfy-bridge'), names(first, 'comfy-bridge'))
+  assert.deepEqual(off(await T.setBlocked(core, 'comfy-bridge', names(first, 'comfy-bridge'), false), 'comfy-bridge'), [])
+
+  writeFileSync(first.file, 'broken')
+  const broken = await T.blocks(core)
+  assert.equal(broken.damaged, true); assert.match(broken.error, /not valid JSON/)
+  assert.deepEqual(off(broken, 'pod-manager'), names(first, 'pod-manager'))
+  const repaired = await T.setBlocked(core, 'pod-manager', ['list_pods'], false)
+  assert.equal(repaired.damaged, false)
+  assert.deepEqual(off(repaired, 'pod-manager'), names(first, 'pod-manager').filter((n) => n !== 'list_pods'))
+  assert.deepEqual(off(repaired, 'comfy-bridge'), names(first, 'comfy-bridge'))
+  assert.equal(JSON.parse(readFileSync(first.file, 'utf8')).version, 1)
+  await assert.rejects(() => T.setBlocked(core, 'nope', ['x'], true), /No MCP endpoint/)
 })

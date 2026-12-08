@@ -57,6 +57,8 @@ export const PARITY = {
   'mcp.endpoints': 'mcp_endpoints', 'mcp.targets': 'mcp_endpoints',
   'mcp.probe': 'window: probes the servers this app itself serves, from the Connect tab',
   'mcp.serve': "window: switches the app's own MCP hosting on and off, and a client connected to it already has it",
+  'mcp.blocks': "window: which tools a person has blocked, shown in Connect > MCP; a client sees the result as the tools it is given (docs/ADR-096)",
+  'mcp.setBlocked': "window: blocking and allowing MCP tools is a person's act; no agent may change what it is allowed to call (docs/ADR-096)",
 }
 // The streams the page opens outside the dispatch table: a pod's logs (get_logs), the sync job (sync, sync_status), the idle watch (set_idle_stop).
 export const STREAMS = { logs: 'get_logs', sync: 'sync', 'sync-status': 'sync_status' }

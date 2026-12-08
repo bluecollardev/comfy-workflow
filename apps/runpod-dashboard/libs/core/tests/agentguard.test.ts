@@ -24,6 +24,60 @@ describe('the guard script', () => {
     expect(agentguard.SCRIPT).toBe(readFileSync(join(REPO_ROOT, '.claude', 'hooks', 'guard-bash.sh'), 'utf8'))
   })
   const run = (command: string) => spawnSync('bash', [join(REPO_ROOT, '.claude', 'hooks', 'guard-bash.sh')], { input: JSON.stringify({ tool_input: { command } }), encoding: 'utf8' })
+  it('blocks ssh, scp, sftp and rsync to a RunPod pod, and the CLI\'s sync and pull (ADR-096)', () => {
+    for (const c of [
+      'ssh root@abc123def.proxy.runpod.io',
+      'ssh abc123def-64411a2b@ssh.runpod.io -i ~/.ssh/id_ed25519',
+      "ssh -o StrictHostKeyChecking=accept-new root@abc123.proxy.runpod.io 'ls /workspace'",
+      '/usr/bin/ssh root@abc123.proxy.runpod.io uptime',
+      'cd /tmp && scp a.dpx root@abc123.proxy.runpod.io:/workspace/',
+      'scp -r root@abc123.proxy.runpod.io:/workspace/comfy-shared/output ./out',
+      'sftp root@abc123.proxy.runpod.io',
+      'rsync -a ./input/ root@abc123.proxy.runpod.io:/workspace/comfy-shared/input/',
+      'rsync -av -e "ssh -p 22123" root@69.30.85.12:/workspace/comfy-shared/output/ ./output/',
+      "rsync -rlt -e 'ssh -p 40123 -o StrictHostKeyChecking=accept-new' ./models/ root@194.68.245.9:/workspace/models/",
+      'scp -P 22123 plate.dpx root@69.30.85.12:/workspace/input/',
+      'ssh -p 22123 root@69.30.85.12 "ls /workspace"',
+      'ssh root@69.30.85.12 -p 22123 -i ~/.ssh/id_ed25519 nvidia-smi /workspace',
+      'rsync -av \\\n  ./input/ \\\n  root@abc123.proxy.runpod.io:/workspace/input/',
+      './start.sh sync --pod abc123',
+      './start.sh pull --s3',
+      'bash /x/comfy_workflow/start.sh sync --s3 && echo ok',
+      'cd apps/runpod-dashboard && node cli/index.mjs pull --pod abc123',
+      'node apps/runpod-dashboard/cli/index.mjs sync',
+      'npm run cli -- sync --pod abc123',
+      'npm run --silent cli pull',
+    ]) {
+      const r = run(c); expect(r.status, c).toBe(2); expect(r.stderr, c).toMatch(/^blocked: .*pod-manager MCP/)
+    }
+  })
+  it('leaves ssh, scp and rsync to other hosts, and ordinary commands, alone', () => {
+    for (const c of [
+      'ssh lucas@binc-pc',
+      'ssh -p 2222 root@203.0.113.7 uptime',
+      'ssh root@203.0.113.7 "ls /workspace"',                 // no mapped port: not the pod form
+      'ssh -p 22123 root@203.0.113.7 "ls /srv"',             // no /workspace
+      'rsync -av ./site/ deploy@dot.properties:/var/www/',
+      'rsync -av -e "ssh -p 22022" ./a/ lucas@192.168.1.5:/workspace/a/',   // not root
+      'rsync -a ./workspace/ ./backup/',
+      'scp ~/.ssh/runpod_key.pub lucas@myserver.example.com:',
+      'scp -i ~/.ssh/id_runpod.io file admin@host.example.com:/tmp/',
+      'ssh git@github.com',
+      'ssh-keygen -t ed25519 -f ~/.ssh/runpod',
+      'ssh-add ~/.ssh/id_ed25519',
+      'rsync -a notes/ me@host.example.com:docs/ && curl https://docs.runpod.io/',
+      'ls ~/.ssh',
+      'grep -rn "proxy.runpod.io" libs/core/src',
+      'curl https://abc123-8188.proxy.runpod.net/system_stats',
+      'git pull origin develop',
+      'git pull && ./start.sh test',
+      './start.sh test --fast',
+      './start.sh desktop',
+      './start.sh pod list',
+      'npm run cli -- pod list',
+      'node cli/index.mjs config export',
+    ]) { const r = run(c); expect(r.status, `${c}: ${r.stderr}`).toBe(0) }
+  })
   it('blocks the shell routes around the pod manager, with the way back', () => {
     for (const c of ['runpodctl create pod', 'curl https://rest.runpod.io/v1/pods', 'curl https://api.runpod.io/graphql', './start.sh pod create --gpu auto', 'aws s3 rm s3://bh-panama-exchange-610140802195/x', 'rm -rf projects/desktop/CANALV2/x', 'echo hi > projects/desktop/x', 'cp /tmp/a projects/desktop/CANALV2/']) {
       const r = run(c); expect(r.status, c).toBe(2); expect(r.stderr, c).toMatch(/^blocked: /)
@@ -66,6 +120,16 @@ describe('install and uninstall in the user\'s Claude Code settings', () => {
     expect(() => agentguard.install()).toThrow(/not valid JSON/)
     expect(readFileSync(claude, 'utf8')).toBe('{ "hooks": '); expect(existsSync(agentguard.scriptFile())).toBe(false)
     expect(agentguard.status().error).toMatch(/not valid JSON/)
+  })
+  it('refresh brings an installed guard up to this release and does nothing when it is not installed', () => {
+    expect(agentguard.refresh()).toBe(false); expect(existsSync(agentguard.scriptFile())).toBe(false)
+    agentguard.install(); expect(agentguard.refresh()).toBe(false)   // already current
+    writeFileSync(agentguard.scriptFile(), '#!/usr/bin/env bash\nexit 0\n')
+    const settingsBefore = readFileSync(claude, 'utf8')
+    expect(agentguard.refresh()).toBe(true)
+    expect(readFileSync(agentguard.scriptFile(), 'utf8')).toBe(agentguard.SCRIPT); expect(readFileSync(claude, 'utf8')).toBe(settingsBefore)
+    agentguard.uninstall(); writeFileSync(agentguard.scriptFile(), 'old'); expect(agentguard.refresh()).toBe(false); expect(readFileSync(agentguard.scriptFile(), 'utf8')).toBe('old')
+    writeFileSync(claude, 'not json'); expect(agentguard.refresh()).toBe(false)
   })
   it('is not installed when the script is missing or not executable, even with the entry present', () => {
     agentguard.install(); chmodSync(agentguard.scriptFile(), 0o644); expect(agentguard.status().installed).toBe(false)

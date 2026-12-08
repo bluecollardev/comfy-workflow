@@ -34,12 +34,24 @@ function createMcpHost({ loadCore, syncJobs, timeTool, mcpDir, preferBundle = fa
     return import(pathToFileURL(path.join(__dirname, '..', 'mcp', `${FILES[id]}.mjs`)).href)
   }
 
-  async function open(id, port) {
-    const [core, mod] = await Promise.all([loadCore(), loadModule(id)])
+  async function factory(id, given) {
+    const [core, mod] = await Promise.all([given || loadCore(), loadModule(id)])
     const make = id === 'pod-manager'
       ? () => mod.createPodManagerServer({ core, syncHost: syncJobs, timeTool })
       : () => mod.createComfyBridgeServer({ core, target: process.env.COMFY_URL || '', targetFrom: 'COMFY_URL', project: process.env.PROJECT_ROOT || '', state: bridgeState })
+    return { mod, make }
+  }
+
+  async function open(id, port) {
+    const { mod, make } = await factory(id)
     return mod.startHttp(make, { port, onError: log })
+  }
+
+  /** Every tool a server has, blocked or not (docs/ADR-096): tools/list leaves the blocked ones out, so Connect > MCP asks here. Nothing is listened on or run. */
+  async function catalog(id, core) {
+    if (!FILES[id]) throw Object.assign(new Error(`No MCP endpoint ${id}`), { status: 400 })
+    const { make } = await factory(id, core)
+    return make().allTools.map(({ name, description }) => ({ name, description: description || '' }))
   }
 
   /** Make what is listening match the configuration; resolves with status(). A port that cannot be bound is reported, not thrown. */
@@ -82,7 +94,7 @@ function createMcpHost({ loadCore, syncJobs, timeTool, mcpDir, preferBundle = fa
     for (const [id, r] of running) { await r.close().catch(() => {}); running.delete(id) }
   }
 
-  return { apply, status, stop }
+  return { apply, status, stop, catalog }
 }
 
 module.exports = { createMcpHost }

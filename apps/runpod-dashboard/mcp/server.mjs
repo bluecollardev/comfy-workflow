@@ -493,9 +493,15 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
       instructions: governance.instructions() + (docs.root() ? '\n\n---\nThe README and our documentation (the ADRs, setup, MCP, workflows) are readable here: call the docs tool (no arguments lists the pages, page reads one, search finds text), or read the docs:// resources.\nAnything the app window can do has a tool here (docs/ADR-028); list_pods, list_datacenters and get_configuration are the quick look.' : '\n\n---\nAnything the app window can do has a tool here (docs/ADR-028).'),   // applied to every client at initialize
     })
 
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }))
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: core.mcpblocks.allowed('pod-manager', TOOLS) }))   // blocked tools are left out (docs/ADR-096), read on every request
 
-    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
+      // A tool a person blocked in Connect > MCP is refused before anything else, and the refusal is kept in the History (docs/ADR-096).
+      const refused = core.mcpblocks.refusal('pod-manager', params.name)
+      if (refused) {
+        core.mcpblocks.noteRefusal('pod-manager', params.name, server.getClientVersion?.()?.name || extra?.requestInfo?.headers?.['user-agent'])   // over HTTP each request is its own server: the User-Agent names the client
+        return plain(refused, true)
+      }
       const handler = HANDLERS[params.name]
       if (!handler) return text(`Unknown tool: ${params.name}`, true)
       try {
@@ -532,7 +538,9 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
     })
     return server
   }
-    return makeServer()
+  const server = makeServer()
+  server.allTools = TOOLS   // every tool, blocked or not: what the app's Connect > MCP tab lists
+  return server
 }
 
 /** stdio (or --http <port>): the core by path, the settings the panel saved, then serve. */

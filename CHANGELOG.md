@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.10 (unreleased)
+
+- **feat(mcp): block any MCP tool from Connect > MCP** (ADR-096): a switch per tool, Block All, Allow All and a filter, for the pod manager and the ComfyUI bridge. A blocked tool is not listed and a call is refused and written to the History; both servers, stdio and HTTP, without a restart. Kept in `mcp-blocks.json`, which only the window changes; a damaged file blocks everything.
+- **feat(guard): the shell guard also refuses ssh, scp, sftp and rsync to a RunPod pod, and the CLI's sync and pull.** A guard already installed is updated when the app starts.
+
 ## v1.11.9 (2026-12-08)
 
 - **feat(reports): run reports** (ADR-092): after each pod run an analysis is rewritten; each import has a run report and each batch a summary. In Activity (Run Reports), History, the Queue (Batch Summary) and the pod card; Send To Slack shows the text and asks first; automatic posting is off by default; for rounds queued together it posts One Batch Summary (default), One Report Per Round or Both. MCP: `run_report`, `run_analysis`.

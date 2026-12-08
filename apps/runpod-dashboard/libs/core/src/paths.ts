@@ -17,6 +17,7 @@ export const podWatchesFile = () => process.env.POD_WATCHES_FILE || join(configD
 export const idleFile = () => process.env.IDLE_FILE || join(configDir(), 'idle.json')
 export const podConfigsFile = () => process.env.POD_CONFIGS_FILE || join(configDir(), 'pod-configs.json')
 export const queueFile = () => process.env.QUEUE_FILE || join(configDir(), 'queue.json')
+export const mcpBlocksFile = () => join(configDir(), 'mcp-blocks.json')   // the MCP tools a person blocked (docs/ADR-096): only the window writes it
 export const historyFile = () => process.env.HISTORY_FILE || join(configDir(), 'history.jsonl')
 export const podNamesFile = () => process.env.POD_NAMES_FILE || join(configDir(), 'pod-names.json')
 export const podRoundsFile = () => process.env.POD_ROUNDS_FILE || join(configDir(), 'pod-rounds.json')

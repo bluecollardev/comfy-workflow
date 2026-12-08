@@ -1,6 +1,6 @@
 /**
  * The agent shell guard (ADR-042 section 10): a Claude Code PreToolUse hook for Bash that refuses the shell routes that go around the pod manager
- * (runpodctl, RunPod's REST/GraphQL/S3 endpoints, the pod CLI's create/resume/recreate/delete, writes to BH's bucket, writes into projects/desktop).
+ * (runpodctl, RunPod's REST/GraphQL/S3 endpoints, the pod CLI's create/resume/recreate/delete, writes to BH's bucket, writes into projects/desktop, ssh/scp/rsync to a RunPod pod and the CLI's sync and pull: docs/ADR-096).
  * A heuristic on purpose, not a sandbox: it catches the common bypasses, not every one. It is a setting (AGENT_SHELL_GUARD, system-wide):
  * switching it on writes the script under the config folder and adds ONE PreToolUse entry to the current OS user's ~/.claude/settings.json
  * (every project of that user, in that user's sessions); switching it off removes only that entry.
@@ -73,6 +73,17 @@ export function install(): GuardStatus {
     writeDoc(doc)
   }
   return status()
+}
+
+/** An installed guard follows the app: when our hook is in the user's settings and the script is an older release's, write the current one.
+ *  Touches only our own script file, never the settings. Returns whether it wrote. */
+export function refresh(): boolean {
+  const f = scriptFile()
+  try {
+    if (!hasOurs(readDoc()) || (existsSync(f) && readFileSync(f, 'utf8') === SCRIPT)) return false
+    mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, SCRIPT); chmodSync(f, 0o755)
+    return true
+  } catch { return false }   // an unreadable settings file or script: status() says so in the tab
 }
 
 /** Remove only our entry (and its Bash group if ours was the only hook in it). The script file is left in the config folder. */

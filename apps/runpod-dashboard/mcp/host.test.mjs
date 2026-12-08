@@ -6,12 +6,16 @@
 import assert from 'node:assert/strict'
 import { request, createServer } from 'node:http'
 import { createRequire } from 'node:module'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+process.env.POD_MANAGER_CONFIG_DIR = mkdtempSync(join(tmpdir(), 'mcp-host-'))   // the block list and the History of these tests, never the user's
+const mcpblocks = await import(pathToFileURL(join(APP, 'libs', 'core', 'dist', 'mcpblocks.js')).href)
 const { createMcpHost } = require('../electron/mcp-host.cjs')
 const { createSyncJobs } = require('../electron/sync-jobs.cjs')
 
@@ -20,6 +24,7 @@ const POD = { id: 'pod-1', name: 'ComfyUI-Dev', status: 'running', gpu: 'rtx4090
 /** Just enough of the core for the pod manager's tools used here. */
 function fakeCore(events) {
   return {
+    mcpblocks,   // the real one, over this run's scratch configuration (docs/ADR-096)
     governance: { spendCap: () => 0, gateOn: () => false, instructions: () => '# Governance (fake)', listing: () => [], read: () => null, uriToName: (u) => u, folder: () => null },
     pool: { GPU_TYPES: ['auto', 'rtx4090'], dryRun: () => false },
     gpus: { DEFAULT_GPU: 'rtx4090' },
