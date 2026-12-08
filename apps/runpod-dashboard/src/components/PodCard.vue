@@ -363,6 +363,11 @@ const outputBase = computed(() => {
 })
 const outputVolumeName = computed(() => volumes.volumes.find((v) => v.id === outputVolumeId.value)?.name || outputVolumeId.value)
 const ui = useUiStore()
+// While this card's Outputs window is open the dashboard keeps its cards where they are (a card that moves or goes takes its window with it)
+let holding = false
+const holdDashboard = (on) => { if (on !== holding) { holding = on; ui.outputsHeld += on ? 1 : -1 } }
+watch(showOutputs, holdDashboard)
+onBeforeUnmount(() => holdDashboard(false))
 const confirm = useConfirmStore()
 /** Import Shot Pack: its own modal (a package folder into ComfyUI-Shared through an adapter; Sync then puts it on this pod, ADR-008). */
 /** One button: the modal opens on the source picker (a folder or zip on this PC, or the Panama bucket). */
