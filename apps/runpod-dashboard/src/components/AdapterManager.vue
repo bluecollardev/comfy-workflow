@@ -31,7 +31,7 @@
       </div>
       <div class="d-flex align-items-start gap-2 flex-nowrap flex-shrink-0">
         <div class="d-flex flex-column align-items-end gap-1" style="width: 9.5rem">
-          <BBadge :variant="a.kind === 'round' ? 'primary' : 'success'" class="fw-normal" :title="$t(a.kind === 'round' ? 'adapters.kindRoundHint' : 'adapters.kindShotPackHint')" data-testid="adapter-kind" :data-kind="a.kind === 'round' ? 'round' : 'shot-pack'">{{ $t(a.kind === 'round' ? 'adapters.kindRound' : 'adapters.kindShotPack') }}</BBadge>
+          <BBadge :variant="a.kind === 'round' ? 'primary' : a.kind === 'output' ? 'info' : 'success'" class="fw-normal" :title="$t(`adapters.${KIND_KEY[a.kind] || 'kindShotPack'}Hint`)" data-testid="adapter-kind" :data-kind="a.kind || 'shot-pack'">{{ $t(`adapters.${KIND_KEY[a.kind] || 'kindShotPack'}`) }}</BBadge>
           <BBadge v-if="a.builtin" :variant="a.modified ? 'warning' : 'secondary'" class="fw-normal" data-testid="adapter-builtin">{{ a.modified ? $t('studio.builtinModified') : $t('import.builtIn') }}</BBadge>
           <BBadge v-else variant="info" class="fw-normal" data-testid="adapter-yours">{{ $t('import.yours') }}</BBadge>
         </div>
@@ -75,6 +75,7 @@ async function resetAll() {
   try { for (const id of ids) await importsAPI.remove(id); toast.success(t('adapters.resetDone', { n: ids.length })); await store.loadAdapters() } catch (e) { error.value = errorText(e) } finally { busy.value = false }
 }
 const renaming = ref(''), draft = ref('')   // the adapter whose name is being edited in its row, and the text
+const KIND_KEY = { 'shot-pack': 'kindShotPack', round: 'kindRound', output: 'kindOutput' }
 function startRename(a) { renaming.value = a.id; draft.value = a.name }
 async function saveName(a) {
   busy.value = true; error.value = null

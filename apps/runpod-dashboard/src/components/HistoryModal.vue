@@ -43,7 +43,7 @@
               <td class="text-nowrap">{{ when(e.ts) }}</td>
               <td v-if="e.kind === 'change'"><BBadge variant="warning" data-testid="history-change-area">{{ $t(`history.area_${e.area}`) }}</BBadge></td>
               <td v-else>{{ e.job }}</td>
-              <td v-if="e.kind === 'change'" class="history-wrap"><span data-testid="history-change-action">{{ e.action }}</span> {{ e.what }}<div v-if="e.detail" class="small text-body-secondary">{{ e.detail }}</div></td>
+              <td v-if="e.kind === 'change'" class="history-wrap"><span data-testid="history-change-action">{{ e.action }}</span> {{ e.what }}<BButton v-if="e.run_report" size="sm" variant="outline-light" class="ms-2 py-0" data-testid="history-view-report" @click="showReport('report', e.run_report.import_id)">{{ $t('history.viewReport') }}</BButton><BButton v-if="e.pod_run" size="sm" variant="outline-light" class="ms-2 py-0" data-testid="history-view-analysis" @click="showReport('analysis', e.pod_run.job_id)">{{ $t('history.viewAnalysis') }}</BButton><BButton v-if="e.batch_summary" size="sm" variant="outline-light" class="ms-2 py-0" data-testid="history-view-summary" @click="showReport('batch', e.batch_summary.batch_id)">{{ $t('history.viewSummary') }}</BButton><div v-if="e.detail" class="small text-body-secondary">{{ e.detail }}</div></td>
               <td v-else class="history-wrap">{{ e.what }}<BBadge v-if="isAuto(e.trigger)" variant="info" class="ms-1" data-testid="history-auto">{{ $t('history.autoBadge') }}</BBadge><div v-if="detailText(e.detail)" class="small text-body-secondary" data-testid="history-job-detail">{{ detailText(e.detail) }}</div></td>
               <td class="history-wrap">{{ e.pod_name || '' }}</td>
               <td><BBadge :variant="STATE[e.state] || 'secondary'" data-testid="history-state">{{ e.state }}</BBadge></td>
@@ -66,6 +66,9 @@
         </div>
         </template>
       </BTab>
+      <BTab :title="$t('history.tabReports')" data-testid="history-tab-reports">
+        <RunReportsPane :active="ui.historyOpen && tabIndex === 3" :pick="reportPick" />
+      </BTab>
     </BTabs>
   </BModal>
 </template>
@@ -78,6 +81,7 @@
 import { t } from '../i18n'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import ActivityPanel from './ActivityPanel.vue'
+import RunReportsPane from './RunReportsPane.vue'
 import { useUiStore } from '../stores/ui'
 import { historyAPI, onHistoryChange } from '../api/history'
 import { saveTextFile, savePdfFile } from '../api/configio'
@@ -91,6 +95,9 @@ const STATE = { done: 'success', failed: 'danger', cancelled: 'secondary' }
 
 
 const tabIndex = ref(0)
+/** A History row's View Report / View Analysis: the Run Reports tab on that one. */
+const reportPick = ref(null)
+const showReport = (kind, id) => { reportPick.value = { kind, id }; tabIndex.value = 3 }
 const events = ref([])
 const spend = ref(null)
 const loading = ref(false)

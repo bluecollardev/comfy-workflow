@@ -38,7 +38,7 @@ test('Volume source: locked shots are disabled with a reference-only badge; the 
   await expect(dlg.getByTestId('import-round-inplace')).toBeVisible()
   const run = dlg.getByTestId('import-round-run')   // a volume round is run in place: Run Workflows is there, ticked and locked, the first of the four
   await expect(run).toBeVisible(); await expect(run).toBeChecked(); await expect(run).toBeDisabled(); await expect(dlg.getByTestId('import-round-run-hint')).toContainText('run in place')
-  await expect(dlg.getByTestId('import-round-autosync')).toBeVisible(); await expect(dlg.getByTestId('import-round-generate')).toBeVisible()   // the chain below it is offered
+  await expect(dlg.getByTestId('import-round-sync-pc')).toBeVisible(); await expect(dlg.getByTestId('import-round-generate')).toBeVisible()   // the chain below it is offered
   await expect(dlg.getByTestId('import-round-volume')).toHaveCount(0)
   await expect(dlg.getByTestId('import-round-volume-fixed')).toContainText('comfy-workspace')
   await expect(dlg.getByTestId('import-round-vol-estimate')).toContainText('$0.12 for 2 graphs')
@@ -257,4 +257,32 @@ test('Volume source: a round on both sources browses the one the Source select i
   await dlg.getByTestId('import-round-source').selectOption('volume')
   await dlg.getByTestId('import-round-browse').first().click()
   await expect(page.getByTestId('round-files-modal')).toContainText('comfy-shared/workflows/')
+})
+
+test('ADR-090: step 2 says the defaults, marks the shots whose graphs state no colour, sets them in a batch or one by one, and Start sends the choices', async ({ page, api }) => {
+  api.state.graphColours = { 'archival-080': '', 'archival-084': 'Gamma 2.4 Encoded Rec.709' }
+  const dlg = await openVolume(page, api)
+  await dlg.locator('[data-testid="import-round-option"][data-round="proxy_v005"] input').check()
+  await dlg.getByTestId('import-round-next').click()
+  const row = (s) => dlg.getByTestId('import-round-shot').filter({ hasText: s })
+  await expect(dlg.getByTestId('import-round-video-options')).toContainText('Anything left on its default follows the Default Configuration')
+  await expect(dlg.getByTestId('import-round-colour-all')).toHaveValue('')
+  await expect(dlg.getByTestId('import-round-colour-help')).toContainText('Default: Use Graph')
+  await expect(dlg.getByTestId('import-round-sbs').locator('option').first()).toHaveText('Default: None')
+  await expect(row('archival-080').getByTestId('import-round-shot-no-colour')).toHaveText('No Colour In Graph')
+  await expect(row('archival-084').getByTestId('import-round-shot-graph-colour')).toHaveText('Gamma 2.4 Encoded Rec.709')
+  await expect(dlg.getByTestId('import-round-colour-missing')).toContainText('1 shot(s) state no colour')
+  await dlg.getByTestId('import-round-colour-missing-set').selectOption('p3-d65-gamma26')
+  await expect(row('archival-080').getByTestId('import-round-shot-colour')).toHaveValue('p3-d65-gamma26')
+  await expect(row('archival-084').getByTestId('import-round-shot-colour')).toHaveValue('')   // the graph states its own: left alone
+  await row('archival-084').getByTestId('import-round-shot-colour').selectOption('linear-rec709')
+  await dlg.getByTestId('import-round-sbs').selectOption('review')
+  await dlg.getByTestId('import-round-next').click()
+  await dlg.getByTestId('import-round-approved-by').fill('Lucas')
+  await dlg.getByTestId('import-round-generate').check()
+  await expect(dlg.getByTestId('import-round-video-summary')).toContainText('Side by side: 3840 Review Only')
+  await dlg.getByTestId('import-round-start').click()
+  await expect.poll(() => api.state.volumeImportCalls?.length).toBe(1)
+  expect(api.state.volumeImportCalls[0]).toMatchObject({ generate_outputs: true, sbs: 'review', items: [{ round: 'proxy_v005', colour_ins: { 'archival-080': 'p3-d65-gamma26', 'archival-084': 'linear-rec709' } }] })
+  expect(api.state.volumeImportCalls[0]).not.toHaveProperty('colour_in')
 })

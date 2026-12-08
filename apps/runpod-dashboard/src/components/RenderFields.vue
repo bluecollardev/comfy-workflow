@@ -33,6 +33,12 @@
       <label><input v-model="render.skip_existing" type="checkbox" class="form-check-input me-1" data-testid="config-render-skip-existing" />{{ $t('outputs.render.cfg.skipExisting') }}</label>
       <label :title="$t('outputs.render.cfg.convertRec709Tip')"><input v-model="render.rec709" type="checkbox" class="form-check-input me-1" data-testid="config-render-rec709" />{{ $t('outputs.render.cfg.convertRec709') }}</label>
     </div>
+    <div class="small mt-2">
+      <label class="mb-0">{{ $t('importRound.sbs') }}
+        <select v-model="render.sbs" class="form-select form-select-sm" data-testid="config-render-sbs"><option v-for="m in ['both', 'review', 'full', 'off']" :key="m" :value="m">{{ $t(`importRound.sbs_${m}`) }}</option></select>
+      </label>
+      <div class="text-body-secondary">{{ $t('importRound.sbsHelp') }} {{ $t('importRound.sbsConfigHelp') }}</div>
+    </div>
     <div class="d-flex gap-3 flex-wrap align-items-end small mt-2" data-testid="config-render-preset-row">
       <label class="mb-0">{{ $t('outputs.render.preset') }}
         <select v-model="render.preset" class="form-select form-select-sm" data-testid="config-render-preset" @change="renderPresetChanged"><option value="none">{{ $t('outputs.render.presetStandard') }}</option><option value="tunnel">{{ $t('outputs.render.presetTunnel') }}</option></select>

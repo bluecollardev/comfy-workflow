@@ -8,12 +8,12 @@ const NO_CALL = /no core call/i
 const noCall = (e) => NO_CALL.test(String(e?.response?.data?.detail || e?.message || e))
 const guard = (fn, fallback) => async (...a) => { try { return await fn(...a) } catch (e) { if (noCall(e)) return fallback; throw e } }
 const ipc = core && {
-  list: guard((o) => core.invoke('failures', 'list', [o || {}]), { old: true }), retry: guard((id) => core.invoke('failures', 'retry', [id]), { old: true }),
+  list: guard((o) => core.invoke('failures', 'list', [o || {}]), { old: true }), retry: guard((id, ok) => core.invoke('failures', 'retry', [id, ok === true]), { old: true }),
   plan: guard((o) => core.invoke('failures', 'plan', [o]), { old: true }), dismiss: guard((o) => core.invoke('failures', 'dismiss', [o]), { old: true }), restore: guard((o) => core.invoke('failures', 'restore', [o]), { old: true }),
 }
 const http = {
   list: guard(async (o) => (await axios.get(`${API_BASE}/failures`, { params: o?.dismissed ? { dismissed: o.dismissed } : {} })).data, { old: true }),
-  retry: guard(async (id) => (await axios.post(`${API_BASE}/failures/retry`, { id })).data, { old: true }),
+  retry: guard(async (id, ok) => (await axios.post(`${API_BASE}/failures/retry`, { id, ...(ok === true ? { overwrite_ok: true } : {}) })).data, { old: true }),
   plan: guard(async (o) => (await axios.post(`${API_BASE}/failures/plan`, o)).data, { old: true }),
   dismiss: guard(async (o) => (await axios.post(`${API_BASE}/failures/dismiss`, o)).data, { old: true }),
   restore: guard(async (o) => (await axios.post(`${API_BASE}/failures/restore`, o)).data, { old: true }),
@@ -33,5 +33,5 @@ export const failuresAPI = {
   plan: async (o) => { const r = await raw.plan(o); if (r?.old) throw new Error('Restart the app to dismiss failures'); return r },
   dismiss: async (o) => { const r = await raw.dismiss(o); if (r?.old) throw new Error('Restart the app to dismiss failures'); return r },
   restore: async (o) => { const r = await raw.restore(o); if (r?.old) throw new Error('Restart the app to restore failures'); return r },
-  retry: async (id) => { const r = await raw.retry(id); if (r?.old) throw new Error('Restart the app to retry a failure'); return r || {} },
+  retry: async (id, overwriteOk) => { const r = await raw.retry(id, overwriteOk); if (r?.old) throw new Error('Restart the app to retry a failure'); return r || {} },
 }

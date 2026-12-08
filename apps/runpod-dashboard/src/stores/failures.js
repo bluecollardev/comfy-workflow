@@ -19,7 +19,7 @@ export const useFailuresStore = defineStore('failures', () => {
     } catch (e) { error.value = e?.response?.data?.detail || e?.message || String(e) } finally { busy = false; loaded.value = true }
   }
   function use(on) { clearInterval(timer); timer = null; if (on) { refresh(); timer = setInterval(refresh, 5000) } }
-  async function retry(id) { await failuresAPI.retry(id); await refresh() }
+  async function retry(id, overwriteOk) { await failuresAPI.retry(id, overwriteOk); await refresh() }
   /** How many a Dismiss All (or Restore All) would cover: the confirm names it. */
   const planAll = (restore = false) => failuresAPI.plan({ all: true, restore })
   async function dismiss(ids) { const r = await failuresAPI.dismiss({ ids }); await refresh(); return r }

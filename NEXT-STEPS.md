@@ -16,6 +16,14 @@
 4. **One codebase, no second runtime**: the Python API retired, the core in
    TypeScript, the merge gate green (`docs/ADR-005`).
 
+## Good to have: depth in "ViT packets" (2026-12-08)
+
+Not scheduled. Binc, relayed by Lucas: "the serious fix is to do it separate and solve with ViT packets".
+
+- **Our reading, not yet confirmed with Binc:** run depth (Depth Anything, a Vision Transformer) as its own step, in overlapping blocks of frames, so each block's working files can be removed before the next. "Packet" could instead mean a separate job packet for the depth model.
+- **Why:** `ComfyUI-BincDepthCache-v003` smooths forwards and backwards over the whole shot, so `raw`, `med` and `fwd` pile up on the volume. Blocks would lower the peak during a run; clearing the working passes after a successful shot only frees space afterwards.
+- **Before building:** ask Binc what they mean, with block size and overlap. The depth output may change, so compare side by side with a whole-shot cache.
+
 ## Open from 2026-12-07 (v1.11.x, `docs/ADR-085`, `docs/ADR-086`)
 
 - Confirm pod image 1.11.3 on one short pod run: an odd-sized proxy is written, the `rife` model loads. Spends money.

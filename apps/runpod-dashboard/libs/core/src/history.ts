@@ -17,7 +17,7 @@ export interface JobEvent { ts: string; kind: 'job'; job: 'pull' | 'remove' | 'b
   /** What started a sync run (ADR-046): 'auto-sync:output' (a run's files, pulled at once), 'auto-sync:feed' (the change feed), 'auto-sync:reconcile' (found by the reconciler), 'auto-sync:push' (this PC's watcher), 'auto-sync:enable' (the catch-up pull when Auto sync was turned on). Absent: a person pressed Sync. Old entries have none. */
   trigger?: string }
 /** A change to something that is not a pod or a job: a volume made, resized, deleted or made the default; the configuration saved or imported; a shot pack imported; an adapter saved. */
-export interface ChangeEvent { ts: string; kind: 'change'; area: 'volume' | 'configuration' | 'import' | 'adapter' | 'pod' | 'outputs'; action: string; what: string; detail?: string }
+export interface ChangeEvent { ts: string; kind: 'change'; area: 'volume' | 'configuration' | 'import' | 'adapter' | 'pod' | 'outputs' | 'queue'; action: string; what: string; detail?: string; /** the report of an import that ended (runreports.ts) */ run_report?: unknown; /** what the records said about a pod run that ended (runanalysis.ts) */ pod_run?: unknown; /** a batch whose rounds have all ended (runbatch.ts) */ batch_summary?: { batch_id: string } }
 export type HistoryEvent = (PodEvent | JobEvent | ChangeEvent) & Origin
 /** Who did it: `source` is the app's window (default) or an MCP tool call (`tool`, and the `approved_by` of a spend). Taken from the context the caller runs in (`runAs`). */
 export interface Origin { source?: 'app' | 'mcp'; tool?: string; approved_by?: string; /** the MCP client's name when the session gave one */ client?: string }

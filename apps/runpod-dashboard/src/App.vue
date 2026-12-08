@@ -68,6 +68,7 @@
     <ConnectModal />
     <ImportModal />
     <AdapterStudio />
+    <AdapterTypeModal />
     <SharedModal />
     <VolumesModal />
     <SyncModal v-if="ui.syncFor" :model-value="true" :volume-id="ui.syncFor.volumeId" :volume-name="ui.syncFor.volumeName" :source="ui.syncFor.source || null" @update:model-value="ui.syncFor = null" />
@@ -135,6 +136,7 @@ import AppBrand from './components/AppBrand.vue'
 import ConnectModal from './components/ConnectModal.vue'
 import ImportModal from './components/ImportModal.vue'
 import AdapterStudio from './components/AdapterStudio.vue'
+import AdapterTypeModal from './components/AdapterTypeModal.vue'
 import ConfigModal from './components/ConfigModal.vue'
 import WelcomeModal from './components/WelcomeModal.vue'
 import { mountsAPI } from './api/mounts'

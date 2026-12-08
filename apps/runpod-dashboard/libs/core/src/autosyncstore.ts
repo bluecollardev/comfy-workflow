@@ -25,7 +25,7 @@ export const NEEDS_NAME = 'Auto sync needs the name of who says yes'
 /** What was true of a file at the last sync: here (size, mtime) and on the volume (size, LastModified). The conflict rule compares against it. */
 export interface Synced { size: number; mtime: number; remote_size: number; remote_modified: string }
 export interface Conflict { path: string; reason: string }
-export interface State { paused: boolean; cursors: Record<string, string>; conflicts: Record<string, Conflict[]> }
+export interface State { paused: boolean; cursors: Record<string, string>; conflicts: Record<string, Conflict[]>; /** docs/ADR-094: outputs of runs whose Sync To This PC is off */ kept_off?: KeptOff[] }
 export const MAX_CONFLICTS = 200, MAX_MANIFEST = 20_000
 
 // ALLOWED SYNC IO (tiny config, a few KB): readJson / writeJson below, used only for autosync.json and autosync-state.json.
@@ -177,7 +177,7 @@ export function applyFromConfig(podId: string, a: { enabled?: boolean; pull?: bo
 
 export const loadState = (): State => {
   const s = readJson<Partial<State>>(autosyncStateFile(), {})
-  return { paused: s.paused === true, cursors: s.cursors && typeof s.cursors === 'object' ? s.cursors : {}, conflicts: s.conflicts && typeof s.conflicts === 'object' ? s.conflicts : {} }
+  return { paused: s.paused === true, cursors: s.cursors && typeof s.cursors === 'object' ? s.cursors : {}, conflicts: s.conflicts && typeof s.conflicts === 'object' ? s.conflicts : {}, ...(Array.isArray(s.kept_off) && s.kept_off.length ? { kept_off: s.kept_off } : {}) }
 }
 export const saveState = (s: State): void => writeJson(autosyncStateFile(), s)
 /** Change the state under one read and one write. */
@@ -234,4 +234,48 @@ export function carry(fromId: string, toId: string): void {
   const s = loadState()
   if (s.conflicts[fromId]) { s.conflicts[toId] = s.conflicts[fromId]; saveState(s) }
   void manifests().then((m) => { if (m[fromId]) { m[toId] = m[fromId]; return persist() } }).catch(() => undefined)
+}
+
+// ----- kept off this PC (docs/ADR-094): the outputs of a run whose Sync To This PC is off -----
+
+/** What the existing automatic copies (auto sync, the sync rules' This PC, a render's default pull) must leave out. Paths are relative to comfy-shared/. */
+export interface KeptOff { task_id: string; volume_id: string; shot: string; /** when the run started */ since: number; /** when its run, videos and push were over; absent: still going */ until?: number; /** folders the run's graphs name */ roots: string[]; /** folders known to hold this run's files */ folders: string[] }
+const CLOCK_SLACK_MS = 120_000, OPEN_MAX_MS = 48 * 3_600_000, KEEP_MS = 30 * 86_400_000, MAX_KEPT = 500
+const changeKept = (fn: (list: KeptOff[]) => KeptOff[]): void => { updateState((s) => { s.kept_off = fn(s.kept_off ?? []).slice(-MAX_KEPT) }) }
+/** Add a run, or add folders to it. */
+export function keepOffPc(e: { task_id: string; volume_id: string; shot: string; since?: number; roots?: string[]; folders?: string[] }, now = Date.now()): void {
+  changeKept((list) => {
+    const old = list.find((x) => x.task_id === e.task_id)
+    const next: KeptOff = { task_id: e.task_id, volume_id: e.volume_id, shot: e.shot, since: Math.min(old?.since ?? Infinity, e.since ?? now), roots: [...new Set([...(old?.roots ?? []), ...(e.roots ?? [])])], folders: [...new Set([...(old?.folders ?? []), ...(e.folders ?? [])])] }
+    return [...list.filter((x) => x.task_id !== e.task_id && now - (x.until ?? x.since) < KEEP_MS), next]
+  })
+}
+/** The run is over: files written later are not its own. */
+export function endKeptOff(taskId: string, now = Date.now()): void { changeKept((list) => list.map((x) => (x.task_id === taskId && !x.until ? { ...x, until: now } : x))) }
+/** A later run of the same shot with Sync To This PC ON: what it writes comes down again, also in the same folders. */
+export function allowPc(volumeId: string, shot: string, now = Date.now()): void {
+  if (!loadState().kept_off?.some((x) => x.volume_id === volumeId && x.shot === shot)) return
+  changeKept((list) => list.map((x) => (x.volume_id === volumeId && x.shot === shot ? { ...x, until: Math.min(x.until ?? now, now - CLOCK_SLACK_MS), roots: [], folders: [] } : x)))
+}
+/**
+ * Whether the app must not bring this to this PC by itself. `rel` is a file or folder under comfy-shared/ (`output/...`). With `modified` (ms) only files written during the run count;
+ * without it, the folders known to be the run's, and while it is going anything of its shot.
+ */
+export function keptOffPc(volumeId: string | null | undefined, rel: string, modified?: number, now = Date.now()): boolean {
+  const list = loadState().kept_off
+  if (!list?.length) return false
+  const path = rel.replace(/\/+$/, '').replace(/^output\/\.proxies\//, 'output/')
+  const within = (dir: string) => path === dir || path.startsWith(`${dir}/`)
+  const dated = modified !== undefined && Number.isFinite(modified)
+  return list.some((e) => {
+    if (volumeId && e.volume_id !== volumeId) return false
+    const until = e.until ?? (now - e.since > OPEN_MAX_MS ? e.since + OPEN_MAX_MS : undefined)   // an app that died mid-run does not keep a shot off for ever
+    if (dated && (modified! < e.since - CLOCK_SLACK_MS || (until !== undefined && modified! > until + CLOCK_SLACK_MS))) return false
+    // a folder that HOLDS one of the run's folders would bring its files along
+    if (e.folders.some((f) => within(f.replace(/^output\/\.proxies\//, 'output/')) || (!dated && f.startsWith(`${path}/`)))) return true
+    const ofShot = (p: string) => p.split('/').slice(1).some((seg) => seg === e.shot || (seg.startsWith(e.shot) && /^[._-]/.test(seg.slice(e.shot.length))))
+    // a finished run, asked about a folder only (Approved, Published): the folders its graphs name for its own shot stay off; a folder other shots share does not
+    if (!dated && until !== undefined) return e.roots.some((r) => within(r) && ofShot(r))
+    return e.roots.some((r) => within(r)) || ofShot(path)
+  })
 }

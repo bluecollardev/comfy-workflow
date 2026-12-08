@@ -46,6 +46,7 @@
       </div>
     </div>
     <div v-if="error" class="alert alert-danger small py-2" data-testid="queue-error">{{ error }}</div>
+    <div v-if="actionError" class="alert alert-danger small py-2 d-flex align-items-start gap-2" data-testid="queue-action-error"><span class="flex-grow-1">{{ actionError }}</span><button type="button" class="btn-close" :aria-label="$t('queue.dismissError')" @click="actionError = ''"></button></div>
     <div v-if="ui.queueStartError" class="alert alert-danger small py-2" data-testid="queue-start-error">{{ $t('queue.startFailed', { why: ui.queueStartError }) }}</div>
     <div v-if="ui.queueStarting.length" class="alert alert-info small py-2 d-flex align-items-center gap-2" data-testid="queue-starting"><BSpinner small />{{ $t('queue.starting', { rounds: ui.queueStarting.join(', ') }, ui.queueStarting.length) }}</div>
     <div v-if="!view.imports.length && !ui.queueStarting.length && !vjobs.jobs.length && !vjobs.interrupted.length" class="text-body-secondary small" data-testid="queue-empty">{{ $t('queue.empty') }}</div>
@@ -62,9 +63,11 @@
         <strong class="font-monospace">{{ imp.round }}</strong>
         <span class="badge" :class="imp.state === 'active' ? 'text-bg-primary' : 'text-bg-secondary'">{{ $t(`queue.import.${imp.state}`) }}</span>
         <span class="small text-body-secondary">{{ $t('queue.approvedBy', { who: imp.approved_by }) }} · {{ $t('queue.spent', { spent: imp.spent_usd, cap: imp.cap_enabled && imp.cost_cap_usd != null ? imp.cost_cap_usd : '∞' }) }} · {{ $t('queue.podLimit', { n: imp.max_pods ?? '∞' }) }}</span>
-        <BButton v-if="imp.state === 'active'" size="sm" variant="outline-danger" class="ms-auto" data-testid="queue-cancel-import" @click="cancelAll(imp)">{{ $t('queue.cancelAll') }}</BButton>
+        <BButton size="sm" variant="outline-light" class="ms-auto" data-testid="queue-batch-summary" @click="summaryFor = imp.batch_id || imp.id">{{ $t('queue.batchSummary') }}</BButton>
+        <BButton v-if="imp.state === 'active'" size="sm" variant="outline-danger" data-testid="queue-cancel-import" @click="cancelAll(imp)">{{ $t('queue.cancelAll') }}</BButton>
       </div>
       <div v-if="imp.generate_outputs" class="small text-body-secondary mb-1" data-testid="queue-import-outputs"><i class="fa-solid fa-film me-1"></i>{{ $t(imp.publish ? 'queue.outputsPublish' : 'queue.outputsGenerate', { who: imp.approved_by }) }}<span class="ms-2" data-testid="queue-import-rec709"><i class="fa-solid fa-circle-half-stroke me-1"></i>{{ $t(imp.convert_rec709 === false ? 'queue.tagOnly' : 'queue.convertRec709') }}</span></div>
+      <div v-if="imp.push_to" class="small text-body-secondary mb-1" data-testid="queue-import-dest"><i class="fa-solid fa-hard-drive me-1"></i>{{ $t('queue.dest', { pc: $t(imp.sync_to_pc ? 'queue.destOn' : 'queue.destOff'), push: imp.push_to.join(', ') || $t('queue.destNone') }) }}</div>
       <div v-for="(n, i) in imp.output_notes || []" :key="i" class="small text-warning mb-1" data-testid="queue-import-output-note"><i class="fa-solid fa-circle-info me-1"></i>{{ n }}</div>
       <table class="table table-sm align-middle mb-0">
         <thead><tr><th style="width: 1.8rem"><input v-if="cancellableOf(imp).length" type="checkbox" class="form-check-input" :checked="allPicked(imp)" :indeterminate.prop="somePicked(imp) && !allPicked(imp)" :title="$t('queue.selectAll')" :aria-label="$t('queue.selectAll')" data-testid="queue-select-all" @change="togglePickAll(imp)" /></th><th>{{ $t('queue.task') }}</th><th>{{ $t('queue.state') }}</th><th>{{ $t('queue.pod') }}</th><th>{{ $t('queue.result') }}</th><th></th></tr></thead>
@@ -77,6 +80,7 @@
                 <span class="badge" :class="badge(t.state)" data-testid="queue-task-state">{{ $t(`queue.state_${t.state}`) }}</span>
                 <div v-if="t.stage" class="small text-body-secondary" data-testid="queue-task-stage">{{ t.stage }}</div>
                 <div v-if="t.post" class="small" :class="t.post.state === 'failed' ? 'text-danger' : t.post.state === 'skipped' ? 'text-warning' : 'text-body-secondary'" data-testid="queue-task-post" :data-post="t.post.state">{{ $t({ rendering: 'queue.postRendering', publishing: 'queue.postPublishing', done: 'queue.postDone', failed: 'queue.postFailed', skipped: 'queue.postSkipped' }[t.post.state]) }}<template v-if="t.post.note">: {{ t.post.note }}</template></div>
+                <div v-if="t.push" class="small" :class="t.push.state === 'failed' ? 'text-danger' : t.push.state === 'skipped' ? 'text-warning' : 'text-body-secondary'" data-testid="queue-task-push" :data-push="t.push.state">{{ $t(`queue.push_${t.push.state}`) }}<template v-if="t.push.note">: {{ t.push.note }}</template></div>
               </td>
               <td class="small">
                 <template v-if="t.pod_id">{{ t.pod_name }}<div class="text-body-secondary font-monospace">{{ t.pod_id }}</div></template>
@@ -89,7 +93,9 @@
                 <div class="d-inline-flex gap-2 justify-content-end" data-testid="queue-actions">
                   <BButton v-if="t.events?.length" size="sm" variant="outline-light" :aria-expanded="open_.has(t.id)" data-testid="queue-details" @click="toggleDetails(t.id)"><i class="fa-solid" :class="open_.has(t.id) ? 'fa-chevron-up' : 'fa-list'"></i></BButton>
                   <BButton v-if="['waiting', 'running', 'held'].includes(t.state)" size="sm" variant="outline-light" data-testid="queue-cancel" @click="cancelTask(t)">{{ $t('queue.cancel') }}</BButton>
+                  <BButton v-if="t.state === 'held' && t.needs_approval?.length" size="sm" variant="warning" data-testid="queue-approve-overwrite" @click="approveOverwrite(t)">{{ $t('queue.approveOverwrite') }}</BButton>
                   <BButton v-if="['failed', 'held', 'interrupted', 'cancelled'].includes(t.state)" size="sm" variant="outline-light" data-testid="queue-retry" @click="act(() => queueAPI.retryTask(t.id))">{{ $t('queue.retry') }}</BButton>
+                  <BButton v-if="t.state === 'done' && t.push?.state === 'failed'" size="sm" variant="outline-warning" data-testid="queue-retry-push" @click="act(() => queueAPI.retryPush(t.id))">{{ $t('queue.retryPush') }}</BButton>
                   <BButton v-if="wroteNothing(t)" size="sm" variant="outline-warning" :title="$t('queue.emptyFilesTitle')" :disabled="finding" data-testid="queue-empty-files" @click="emptyFiles">{{ $t('queue.emptyFiles') }}</BButton>
                   <template v-if="t.kind === 'run' && ['failed', 'held', 'interrupted', 'cancelled'].includes(t.state)">
                     <BButton v-for="n in [2, 4].filter((x) => x > (t.gpu_count || 1))" :key="n" size="sm" :variant="t.oom ? 'outline-warning' : 'outline-light'" data-testid="queue-retry-gpus" :data-gpus="n" @click="withGpus(t, n)">{{ $t('queue.retryGpus', { n }) }}</BButton>
@@ -114,6 +120,9 @@
         <template v-else-if="ui.queueTab === 'generations'"><GenerationsPane /><FailuresPane /><div class="text-body-secondary small" data-testid="queue-empty-generations">{{ $t('queue.emptyHint.generations') }}</div></template>
         <template v-else-if="ui.queueTab === 'publishing'"><AutoPublishPane ref="apPane" /><PublishingPane /></template>
     </div>
+    <BModal v-if="summaryFor" :model-value="true" :title="$t('queue.batchSummary')" size="xl" scrollable ok-only :ok-title="$t('runReports.close')" ok-variant="outline-light" data-testid="batch-summary-modal" @update:model-value="(v) => !v && (summaryFor = '')">
+      <RunReportView :key="summaryFor" kind="batch" :id="summaryFor" />
+    </BModal>
   </BModal>
 </template>
 
@@ -137,6 +146,7 @@ import PublishingPane from './PublishingPane.vue'
 import AutoPublishPane from './AutoPublishPane.vue'
 import QueueOverview from './QueueOverview.vue'
 import FailuresPane from './FailuresPane.vue'
+import RunReportView from './RunReportView.vue'
 import { useFailuresStore } from '../stores/failures'
 import { whenText } from '../utils/when'
 import QueueLoadingBanner from './QueueLoadingBanner.vue'
@@ -149,6 +159,7 @@ import { queueRows, toCsv, toHtml, stamp } from '../utils/logexport'
 import { saveTextFile, savePdfFile } from '../api/configio'
 
 const ui = useUiStore()
+const summaryFor = ref('')   // the batch whose summary is open (docs/ADR-092)
 const TABS = [{ id: 'overview' }, { id: 'imports' }, { id: 'syncs' }, { id: 'generations' }, { id: 'publishing' }]
 /** One source of truth for the active tab: ui.queueTab, written only by a click or the arrow keys and only when it changes. */
 const goTab = (id) => { if (id && id !== ui.queueTab) ui.queueTab = id }
@@ -229,6 +240,12 @@ const toggleDetails = (id) => { const n = new Set(open_.value); n.has(id) ? n.de
 const clock = (iso) => whenText(iso)
 const mins = (t) => Math.max(1, Math.round((new Date(t.finished_at) - new Date(t.started_at)) / 60000))
 const tasksOf = (imp) => view.value.tasks.filter((t) => t.import_id === imp.id)
+// ADR-091: the run waits until a person says it may write over what it named
+function approveOverwrite(task) {
+  const by = view.value.imports.find((i) => i.id === task.import_id)?.approved_by || ''
+  if (!window.confirm(`${task.held_reason}\n\n${t('queue.approveOverwriteAsk')}`)) return
+  act(() => queueAPI.approveOverwrite(task.id, by))
+}
 const badge = (s) => ({ done: 'text-bg-success', failed: 'text-bg-danger', running: 'text-bg-primary', waiting: 'text-bg-secondary', held: 'text-bg-warning', cancelled: 'text-bg-dark', interrupted: 'text-bg-warning' }[s] || 'text-bg-secondary')
 async function refresh() { try { view.value = await queueAPI.list(); error.value = ''; ui.queueListLoaded = true; ui.queueListError = '' } catch (e) { error.value = errorText(e); ui.queueListError = error.value } }
 watch(() => ui.queueRetry, refresh)
@@ -250,7 +267,7 @@ async function cancelPicked() {
   if (!todo.length) { picked.value = new Set(); return }
   const running = todo.filter((x) => x.state === 'running').length
   if (!(await confirm.ask(t('queue.confirmCancelSelected', { n: todo.length, running }), { okLabel: t('queue.cancelSelected', { n: todo.length }) }))) return
-  for (const x of todo) { try { await queueAPI.cancelTask(x.id) } catch (e) { error.value = errorText(e) } }
+  actionError.value = ''; for (const x of todo) { try { await queueAPI.cancelTask(x.id) } catch (e) { actionError.value = errorText(e) } }
   picked.value = new Set(); await refresh()
 }
 /** Cancel on one task asks first too: a running one stops and its pod goes. */
@@ -266,7 +283,7 @@ async function dropPod(p) { if (await confirm.ask(t('queue.confirmDeletePod', { 
 /** Run a task with another GPU count (ADR-087): the price an hour is said first, and a failure that was not memory is named, as more GPUs would not fix it. */
 async function withGpus(task, n) {
   let o
-  try { o = await queueAPI.gpuOptions(task.id) } catch (e) { error.value = errorText(e); return }
+  try { o = await queueAPI.gpuOptions(task.id) } catch (e) { actionError.value = errorText(e); return }
   const usd = o.options.find((x) => x.gpus === n)?.usd_per_hour ?? '?'
   const warn = task.state === 'failed' && !o.oom ? `${t('queue.notMemory')} ` : ''
   const ask = t(task.state === 'waiting' ? 'queue.confirmUseGpus' : 'queue.confirmRetryGpus', { n, card: o.card || t('queue.poolCard'), usd, what: task.shot || task.round })
@@ -277,10 +294,11 @@ const manyGpuWaiting = computed(() => newestFirst.value.flatMap((i) => tasksOf(i
 async function useOneForAll() {
   const list = [...manyGpuWaiting.value]
   if (!(await confirm.ask(t('queue.confirmUseOneAll', { n: list.length }), { okLabel: t('queue.useOneAll', { n: list.length }), danger: false }))) return
-  for (const x of list) { try { await queueAPI.retryGpus(x.id, 1) } catch (e) { error.value = errorText(e) } }   // one that started meanwhile says so; the others still change
+  actionError.value = ''; for (const x of list) { try { await queueAPI.retryGpus(x.id, 1) } catch (e) { actionError.value = errorText(e) } }   // one that started meanwhile says so; the others still change
   await refresh()
 }
-async function act(fn) { try { await fn() } catch (e) { error.value = errorText(e) } await refresh() }
+const actionError = ref('')   // why the last action was refused: the list's refresh (every few seconds) leaves it
+async function act(fn) { actionError.value = ''; try { await fn() } catch (e) { actionError.value = errorText(e) } await refresh() }
 watch(() => ui.queueVersion, refresh)   // an import was just queued: show it now, not at the next tick
 // the stores behind every tab poll fast while the Queue is open, whichever tab is showing (the tab panes are only mounted when active)
 const failuresStore = useFailuresStore()

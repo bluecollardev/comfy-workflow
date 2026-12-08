@@ -63,6 +63,7 @@ import { useFailuresStore } from '../stores/failures'
 import { useConfirmStore } from '../stores/confirm'
 import { useUiStore } from '../stores/ui'
 import { errorText } from '../stores/toast'
+import { withOverwriteYes } from '../utils/overwrite'
 import { whenText, agoShort } from '../utils/when'
 import { paged, PAGE_SIZES } from '../utils/generations'
 
@@ -101,7 +102,10 @@ watch(() => pg.value.page, (p) => { if (p !== page.value) page.value = p })
 watch(() => ui.failureFocus, (id) => { const i = fl.items.findIndex((x) => x.id === id); if (i >= 0) page.value = Math.floor(i / pageSize.value) }, { immediate: true })
 const focus = computed(() => ui.failureFocus)
 const first = (m) => String(m || '').split('\n')[0]
-async function retry(f) { busy[f.id] = true; errors[f.id] = ''; try { await fl.retry(f.id) } catch (e) { errors[f.id] = errorText(e) } finally { busy[f.id] = false } }
+async function retry(f) {
+  busy[f.id] = true; errors[f.id] = ''
+  try { await withOverwriteYes((ok) => fl.retry(f.id, ok)) } catch (e) { errors[f.id] = errorText(e) } finally { busy[f.id] = false }
+}
 async function copy(f) { try { await navigator.clipboard.writeText(JSON.stringify(f, null, 2)); copied.value = f.id; setTimeout(() => (copied.value = ''), 2000) } catch { copied.value = '' } }
 watch(focus, (id) => { if (id) setTimeout(() => document.querySelector(`[data-testid="failure-row"][data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' }), 100) }, { immediate: true })
 </script>

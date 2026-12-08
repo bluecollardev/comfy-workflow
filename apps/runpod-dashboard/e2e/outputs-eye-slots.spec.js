@@ -107,15 +107,15 @@ test('The DPX previews are grouped by eye: a Left Eye and a Right Eye heading, e
   await expect(h).toContainText(['Video Outputs', 'DPX Frame Outputs', 'Left Eye', 'Right Eye', 'View All Frames'])
 })
 
-test('DPX Frame Outputs toggles Both, Left Eye, Right Eye, and the choice is remembered; a mono element has no toggle', async ({ page, api }) => {
+test('DPX Frame Outputs toggles Both, Left Eye, Right Eye, opening on Both; a mono element has no toggle', async ({ page, api }) => {
   const m = await open(page, api, [...seq('clip_v008_L'), ...seq('clip_v008_R')])
   const view = (v) => m.locator(`[data-testid="outputs-eye-view"][data-view="${v}"]`)
   const row = (r) => m.locator(`[data-testid="outputs-eye-frame"][data-role="${r}"]`)
   await expect(m.getByTestId('outputs-eye-view')).toHaveText(['Both', 'Left Eye', 'Right Eye'])
+  await expect(view('both')).toHaveAttribute('aria-pressed', 'true')
   await view('right').click()
   await expect(row('right')).toBeVisible(); await expect(row('left')).toBeHidden()
   await expect(view('right')).toHaveAttribute('aria-pressed', 'true')
-  expect(await page.evaluate(() => localStorage.getItem('outputs.dpxEyes'))).toBe('right')
   await view('left').click()
   await expect(row('left')).toBeVisible(); await expect(row('right')).toBeHidden()
   await view('both').click()

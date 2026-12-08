@@ -83,7 +83,7 @@
       <div v-if="scope === 'all' && volAll.running" class="d-flex align-items-center gap-2 small mb-1" data-testid="pod-outputs-all-loading"><BSpinner small /><span data-testid="pod-outputs-all-loading-text">{{ volAll.progress ? $t('outputs.all.listingCount', { files: volAll.filesSeen.toLocaleString('en-US'), folders: volAll.foldersSeen.toLocaleString('en-US') }) : $t('outputs.all.listing') }}</span><BButton size="sm" variant="outline-warning" data-testid="pod-outputs-all-stop" @click="stopAll"><i class="fa-solid fa-stop me-1"></i>{{ $t('outputs.all.stop') }}</BButton></div>
       <div v-else-if="scope === 'all' && volAll.stopped" class="text-warning small mb-1" data-testid="pod-outputs-all-stopped">{{ $t('outputs.all.stopped') }}</div>
       <div v-else-if="scope === 'all' && volAll.error" class="alert alert-warning py-1 px-2 small d-flex align-items-center gap-2 mb-1" data-testid="pod-outputs-all-error"><span data-testid="pod-outputs-all-error-text">{{ volAll.error }}</span><BButton size="sm" variant="outline-primary" data-testid="pod-outputs-all-retry" @click="ensureAll(true)">{{ $t('outputs.all.retry') }}</BButton></div>
-      <div v-if="vol.loading" class="text-body-secondary small" data-testid="pod-outputs-volume-loading"><BSpinner small class="me-2" />{{ $t('outputs.volumeLoading', { path: `output/${vol.prefix}`.replace(/\/$/, '') }) }}</div>
+      <div v-if="vol.loading" class="text-body-secondary small" data-testid="pod-outputs-volume-loading"><BSpinner small class="me-2" />{{ scope === 'all' ? $t('outputs.volumeLoading', { path: `output/${vol.prefix}`.replace(/\/$/, '') }) : $t('outputs.folderLoading') }}</div>
       <div v-else-if="roundMissing" class="alert alert-info py-2 small mb-1" data-testid="pod-outputs-round-none"><i class="fa-solid fa-circle-info me-1"></i>{{ $t('outputs.roundNone', { round: pod.round }) }}</div>
       <div v-else>
         <div class="d-flex align-items-center gap-3 small mb-1" data-testid="pod-outputs-stereo-toggle-row"><label class="mb-0"><input v-model="showStereo" type="checkbox" class="form-check-input me-1" data-testid="pod-outputs-show-stereo" />{{ $t('outputs.showStereo') }}</label></div>
@@ -229,6 +229,9 @@
 </template>
 
 <script setup>
+import { useImportsStore } from '../stores/imports'
+import { eyeView } from '../utils/eyeview'
+import { useLayouts } from '../utils/outputlayouts'
 /** PodOutputsModal: every file the pod's finished runs produced (from ComfyUI's history), run by run, in the reusable OutputsGallery (viewer, download). With a network volume it also browses the volume's comfy-shared/output/ by folder over RunPod's S3 API, no pod needed (docs/ADR-045). */
 import DownloadPanel from './DownloadPanel.vue'
 import { useConfirmStore } from '../stores/confirm'
@@ -351,6 +354,7 @@ const hiddenByFolder = computed(() => shotRuns.value.length - shown.value.length
 const fileCount = (rs) => rs.reduce((n, r) => n + (r.files || []).length, 0)
 
 // The volume source: one prefix at a time (the whole tree takes minutes to list), starting in the pod's shot folder when there is one.
+const imports = useImportsStore()
 const vol = reactive({ info: {}, failed: false, restart: false, loaded: false, loading: false, ok: false, reason: '', keysMissing: false, runs: [], folders: [], prefix: '', capped: false, total: 0, shownCount: 0, note: '' })
 let seq = 0
 const roundRoot = ref(null)   // null: not looked up yet; '': the volume has no folder for the pod's round; else its prefix (ADR-082)
@@ -442,6 +446,8 @@ function setScope(v, auto = false) {
 onMounted(async () => {
   if (!mountsStore.config) { await mountsStore.load(); if (!hideTouched) { hideEmpty.value = mountsStore.config?.outputs?.hide_empty_folders !== false; hideTouched = false } if (!skipTouched) { skipExisting.value = mountsStore.config?.render?.skip_existing !== false; skipTouched = false } }
 })
+onMounted(async () => { try { await imports.loadAdapters(); useLayouts(imports.adapters) } catch { /* the built-in table stands in */ } })   // ADR-089: the eye folders come from the output adapters
+eyeView.value = 'both'   // DPX Frame Outputs always opens on Both
 onMounted(() => { sharedThumbs().reset(); previewBus.capped = 0; previewBus.loadAll = false; loadVolume(ui.openFolder || (props.pod.round || shot.value ? undefined : '')); if (scope.value === 'all') ensureAll() })   // the automatic preview cap starts again for each open
 onBeforeUnmount(() => { allToken++; if (!previewsStore.running) sharedThumbs().abortAll(); previewBus.capped = 0; previewBus.loadAll = false })   // a running batch is the app's job: closing the window does not stop it
 /** The preview cache (IndexedDB): how many are kept, and a Clear that only means they are downloaded again. */
@@ -684,7 +690,8 @@ const renderItems = computed(() => renderSeqs.value.items), renderSkipped = comp
 const renderJob = computed(() => { const j = renders.jobForPod(props.pod.id); return isActive(j) ? j : null })
 let proxyTimer = null
 const proxySig = computed(() => renderItems.value.map((i) => `${i.dir}/${i.name}`).join('|'))
-watch(proxySig, () => { clearTimeout(proxyTimer); proxyTimer = setTimeout(() => renders.loadProxies({ pod_id: props.pod.id, ...(props.volumeId ? { volume_id: props.volumeId } : {}), items: renderItems.value.map((i) => ({ dir: i.dir, name: i.name })) }), 120) }, { immediate: true })
+// a stereo shot's side-by-side video is asked for beside its eyes'
+watch(proxySig, () => { clearTimeout(proxyTimer); proxyTimer = setTimeout(() => renders.loadProxies({ pod_id: props.pod.id, ...(props.volumeId ? { volume_id: props.volumeId } : {}), items: [...renderItems.value.map((i) => ({ dir: i.dir, name: i.name })), ...renderItems.value.filter((i) => i.bare && i.name.endsWith('_LEFT')).map((i) => ({ dir: i.dir, name: i.name.replace(/_LEFT$/, '_SBS') }))] }), 120) }, { immediate: true })
 onMounted(() => renders.watch())
 onBeforeUnmount(() => clearTimeout(proxyTimer))
 /** Where a run's files are fetched from: a running pod's address when there is one, else the volume over S3 (its keys set), else nowhere (only listed). */

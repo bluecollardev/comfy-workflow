@@ -26,3 +26,7 @@
 ## 4. Open
 - Build the mode switch, the fifth-frame source and a browser spec (First Frame default, Fifth Frame swaps the picture and the viewer start index, fewer than five frames shows the last, the choice is remembered).
 - Ask Binc how their right-eye and side-by-side videos will be named (the role tokens are a guess until a real file exists, ADR-058).
+
+## Amendment (2026-12-08)
+
+Which eyes the DPX row shows is not remembered: every Outputs window opens on Both.

@@ -4,6 +4,7 @@
  * are skipped, a file of another size is left alone, nothing is deleted, weights never come, and it is a Queue job. Best effort: it never fails the event.
  */
 import { join, posix } from 'node:path'
+import * as autosyncstore from './autosyncstore.js'
 import * as history from './history.js'
 import * as mounts from './mounts.js'
 import * as publish from './publish.js'
@@ -11,6 +12,7 @@ import * as sourcesync from './sourcesync.js'
 import * as syncrules from './syncrules.js'
 import type { Event } from './syncrules.js'
 
+const KEPT = 'not copied: a run with Sync To This PC off made it (docs/ADR-094)'
 const WAIT_MS = 200, MAX_WAIT_MS = 15 * 60_000
 const note = (ev: Event, what: string, detail: string) => { try { history.record({ kind: 'change', area: 'configuration', action: `copy to this PC on ${ev}`, what, detail: publish.redact(detail) }) } catch { /* a courtesy */ } }
 
@@ -31,6 +33,8 @@ async function copy(ev: Event, source: sourcesync.Source, prefix: string, dest_d
 export async function onEvent(ev: Event, volumeId: string | null | undefined, folders: string[]): Promise<void> {
   try {
     if (!volumeId || !syncrules.wantsLocal(ev, volumeId)) return
+    folders = folders.filter((f) => { const kept = autosyncstore.keptOffPc(volumeId, f.replace(/^comfy-shared\//, '')); if (kept) note(ev, f, KEPT); return !kept })   // before anything else: a folder kept off asks for no mapping and is no error
+    if (!folders.length) return
     const shared = (mounts.load().folders['comfy-shared'] || '').trim()
     if (!shared) return note(ev, volumeId, 'not copied: ComfyUI-Shared is not mapped in Default Configuration > Folders')
     for (const folder of [...new Set(folders.map((f) => f.replace(/\/+$/, '')))]) {
@@ -41,9 +45,13 @@ export async function onEvent(ev: Event, volumeId: string | null | undefined, fo
 }
 
 /** This PC pulls from a storage: `keys` (below the storage's directory) are what the app just put there on this event; their folders come down to the same place under ComfyUI-Shared/output, as Pull Now lays them out. */
-export async function fromStorage(ev: Event, storageId: string, keys: string[]): Promise<void> {
+export async function fromStorage(ev: Event, storageId: string, keys: string[], volumeId?: string | null): Promise<void> {
   try {
     if (!syncrules.storageWantsLocal(ev, storageId)) return
+    const kept = new Set(keys.filter((k) => autosyncstore.keptOffPc(volumeId, `output/${k}`)).map((k) => posix.dirname(k)))
+    for (const folder of kept) note(ev, `${storageId}: ${folder}`, KEPT)
+    keys = keys.filter((k) => !kept.has(posix.dirname(k)))
+    if (!keys.length) return
     const shared = (mounts.load().folders['comfy-shared'] || '').trim()
     if (!shared) return note(ev, storageId, 'not copied: ComfyUI-Shared is not mapped in Default Configuration > Folders')
     for (const folder of [...new Set(keys.map((k) => posix.dirname(k)))]) {

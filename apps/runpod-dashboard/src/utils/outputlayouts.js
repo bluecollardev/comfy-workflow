@@ -1,19 +1,28 @@
 /**
  * Output layout adapters: how a render's folders map onto what the Outputs window shows. A graph that writes `<element>/L`, `<element>/R` and `<element>/proxy`
  * is ONE element with two eyes and its videos, not three unrelated folders. A layout is data: the folder names directly under an element's folder, and the eye each is
- * (null: the file's own name says it, as for the videos in `proxy`). Another tree shape is another entry here. Display only: nothing on the volume is read or changed.
+ * (null: the file's own name says it, as for the videos in `proxy`). The tables come from the OUTPUT ADAPTERS (ADR-089; the built-in
+ * stereo-eye-outputs is the preset), so another tree shape is another adapter; the entry below only stands in until they are loaded. Display only: nothing on the volume is read or changed.
  */
+import { shallowRef } from 'vue'
 import { eyeRoleOf, eyeStemOf } from './eyeroles.js'
 
 export const OUTPUT_LAYOUTS = [
   { id: 'eye-folders', parts: { l: 'left', r: 'right', left: 'left', right: 'right', sbs: 'sbs', proxy: null } },
 ]
 
+const loaded = shallowRef(OUTPUT_LAYOUTS)
+/** Take the folder tables from the output adapters; yours come before the built-ins, so they win. */
+export function useLayouts(adapters) {
+  const found = (adapters || []).filter((a) => a.kind === 'output' && a.parts && !a.error).sort((a, b) => Number(!!a.builtin) - Number(!!b.builtin)).map((a) => ({ id: a.id, parts: a.parts }))
+  loaded.value = found.length ? found : OUTPUT_LAYOUTS
+}
+
 /** A ComfyUI history gives a graph's absolute output folder (`workspace/comfy-shared/output/x`); the volume listing gives `x`. The same folder, one spelling. */
 export const relativeFolder = (subfolder) => String(subfolder || '').replace(/^\/?(workspace\/)?comfy-shared\/output(\/|$)/, '').replace(/^\/+|\/+$/g, '')
 
 /** Where a folder sits in a layout: { element, role, layout }, or null for a folder no layout describes. */
-export function placeOf(subfolder, layouts = OUTPUT_LAYOUTS) {
+export function placeOf(subfolder, layouts = loaded.value) {
   const parts = relativeFolder(subfolder).split('/')
   if (parts.length < 2) return null
   const part = parts[parts.length - 1].toLowerCase()

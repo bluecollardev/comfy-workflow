@@ -108,3 +108,7 @@ Lucas: "have a setting that allows guess, or specifically chooses a format, in t
 ## Amendment 2026-11-20: the OCIO record beats the DPX header (v1.6.8)
 
 ComfyUI-OCIO writes `<dir>/<stem>.json` next to every sequence (`attributes.colorInteropID`, `com.ocio.colorspace`, `com.ocio.gamut`). All 45 sequences on the volume carry `g26_p3d65_display` while their headers say transfer 2 (linear), so the header-based conversion re-encoded Gamma 2.6 pixels. Precedence, strongest first: (1) a stated `colour_in`, per sequence or per run; (2) the record (`colour_source: ocio-record`, stated by the writer, not guessed); (3) `render.colour.mode` (format, ask, guess); (4) `known`. Read from this PC, else the pod over ssh (batches of 40), else the volume (`publish.volumeReadText`); at most 256 KB; missing, unreadable or unknown ids are "no record". The table is `OCIO_INTEROP` in `renders.ts`; it holds only ids whose target the converter supports. When the header disagrees: `header_disagrees`, an info flag `header-disagrees`, the sidecar's `colour_source`/`ocio`/`header_disagrees`, a line in DELIVERY.md; `colour.verdict` is ok and a review is not refused. Tests: `renders.test.ts` ("the OCIO record"), `renders-colour.test.ts`, `mcp/server.test.mjs`, `e2e/edl.spec.js`.
+
+## Amendment (2026-12-08)
+
+Frames named by number only in eye folders are sequences too, and a complete stereo pair also gets side-by-side videos (ADR-090).

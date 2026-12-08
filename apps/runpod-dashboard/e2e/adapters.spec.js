@@ -43,6 +43,8 @@ test.describe('Default Configuration › Import adapters', () => {
   test('New adapter opens the Studio on a new adapter', async ({ page }) => {
     const cfg = await openManager(page)
     await cfg.getByTestId('adapter-new').click()
+    await expect(page.getByTestId('studio')).toHaveCount(0)   // the type is chosen first (ADR-089)
+    await page.getByTestId('adapter-type-output').click()
     await expect(page.getByTestId('studio').getByTestId('studio-adapter-new')).toBeVisible()
   })
 

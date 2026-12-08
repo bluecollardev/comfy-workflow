@@ -109,12 +109,12 @@ async function remoteFiles(volumeId: string, entries: Entry[]): Promise<Remote[]
   return [...out.values()]
 }
 /** Straight from a running pod on the volume when there is one; files over one PUT, or with no pod, are read from the volume through this PC. */
-async function sendToStorages(volumeId: string, storages: string[], files: storage.PodFile[], again: Set<string>): Promise<string[]> {
+export async function sendToStorages(volumeId: string, storages: string[], files: storage.PodFile[], again: Set<string>, there?: storage.SendOpts['there']): Promise<string[]> {
   const pod = (await publish.runningPodsOn(volumeId).catch(() => []))[0]
   const direct = pod ? files.filter((f) => f.bytes <= publish.PUT_MAX_BYTES) : [], relayed = files.filter((f) => !direct.includes(f))
   const out: string[] = []
-  if (pod && direct.length) out.push(...await storage.uploadFromPod('change', pod, direct, undefined, volumeId, { storages, again }))
-  if (relayed.length) out.push(...await storage.uploadFromVolume('change', volumeId, relayed, undefined, { storages, again }))
+  if (pod && direct.length) out.push(...await storage.uploadFromPod('change', pod, direct, undefined, volumeId, { storages, again, ...(there ? { there } : {}) }))
+  if (relayed.length) out.push(...await storage.uploadFromVolume('change', volumeId, relayed, undefined, { storages, again, ...(there ? { there } : {}) }))
   return out
 }
 const realDeps = (): Deps => ({
@@ -305,6 +305,8 @@ async function cycle(podId: string, mode: Mode): Promise<void> {
     rt.transientFails = 0   // the storage answered
     // queued output paths that were found leave the queue; the rest are tried a few more times (the volume may not list them yet)
     const have = new Set(remote.map((r) => r.path))
+    // docs/ADR-094: outputs of a run whose Sync To This PC is off never come down by themselves (a person's Sync Now still brings them)
+    if (mode !== 'now') remote = remote.filter((r) => !store.keptOffPc(vol, r.path, r.modified ? Date.parse(r.modified) : undefined, deps.now()))
     // files modified a moment ago may still be being written: wait for them to be stable
     const young = new Set<string>(), nowMs = deps.now()
     for (const r of remote) { const m = Date.parse(r.modified); if (r.modified && Number.isFinite(m) && nowMs - m < STABLE_MS && nowMs - m > -86_400_000) young.add(r.path) }

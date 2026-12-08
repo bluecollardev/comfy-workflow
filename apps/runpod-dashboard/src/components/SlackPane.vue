@@ -48,6 +48,17 @@
         <div class="small mt-1">{{ $t('publish.jobs.when') }}</div>
         <div class="d-flex flex-wrap gap-3"><label v-for="k in JOB_OUTCOMES" :key="k" class="d-flex align-items-center gap-2 small mb-0"><input v-model="form[`jobs_${k}`]" type="checkbox" class="form-check-input mt-0" :data-testid="`slack-jobs-${k}`" />{{ $t(`publish.jobs.${k}`) }}</label></div>
       </div>
+      <div v-if="hasReports" class="mt-2 border rounded p-2" data-testid="slack-reports">
+        <div class="small fw-semibold">{{ $t('publish.reports.title') }}</div>
+        <label class="d-flex align-items-center gap-2 small mb-0"><input v-model="form.reports_auto" type="checkbox" class="form-check-input mt-0" data-testid="slack-reports-auto" />{{ $t('publish.reports.auto') }}</label>
+        <label v-if="hasBatchMode" class="d-flex align-items-center gap-2 small mb-0 mt-1 flex-wrap">{{ $t('publish.reports.together') }}
+          <select v-model="form.reports_batch" class="form-select form-select-sm w-auto" :disabled="!form.reports_auto" data-testid="slack-reports-batch">
+            <option v-for="m in BATCH_MODES" :key="m" :value="m">{{ $t(`publish.reports.mode.${m}`) }}</option>
+          </select>
+        </label>
+        <div v-if="hasBatchMode" class="form-text mt-0" data-testid="slack-reports-batch-help">{{ $t('publish.reports.togetherHelp') }}</div>
+        <div class="form-text mt-0" data-testid="slack-reports-help">{{ $t('publish.reports.help') }}</div>
+      </div>
       <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
         <BButton variant="primary" size="sm" :disabled="saving" data-testid="publish-slack-save" @click="save()"><BSpinner v-if="saving" small class="me-1" />{{ $t('publish.save') }}</BButton>
         <span v-if="savedFlag" class="small text-success" data-testid="publish-slack-saved">{{ $t('publish.saved') }}</span>
@@ -78,6 +89,9 @@ const form = ref(null), webhook = ref('')
 const JOB_GROUPS = ['run', 'render', 'queue', 'transfer', 'pods'], JOB_OUTCOMES = ['started', 'done', 'failed', 'cancelled']
 const JOB_KEYS = [...JOB_GROUPS, ...JOB_OUTCOMES].map((k) => `jobs_${k}`)
 const hasJobs = computed(() => typeof store.settings.slack?.jobs_run === 'boolean')   // an older core posts publish messages only
+const hasReports = computed(() => typeof store.settings.slack?.reports_auto === 'boolean')   // an older core has no run reports
+const BATCH_MODES = ['summary', 'rounds', 'both']
+const hasBatchMode = computed(() => typeof store.settings.slack?.reports_batch === 'string')
 const hasPerShot = computed(() => typeof store.settings.slack?.per_shot === 'boolean')   // an older core posts one message per publish
 const hasLinks = computed(() => typeof store.settings.slack?.file_links === 'boolean')   // an older core has no link settings
 const countBad = computed(() => hasLinks.value && !!form.value && form.value.file_links && !(Number.isInteger(form.value.file_link_count) && form.value.file_link_count >= 1 && form.value.file_link_count <= 25))
@@ -85,8 +99,8 @@ const hasVolumeSource = computed(() => typeof store.settings.slack?.volume_sourc
 const hasPreview = computed(() => typeof store.settings.slack?.preview_frame === 'boolean')   // an older core has no preview setting
 const saving = ref(false), savedFlag = ref(false), error = ref(''), errField = ref(''), testing = ref(false), result = ref(null)
 /** Edited and not saved: the test acts on the saved settings, so it waits for Save. */
-const dirty = computed(() => { const s = store.settings.slack, f = form.value; return !!f && (!!webhook.value || (hasJobs.value && JOB_KEYS.some((k) => f[k] !== (s[k] === true))) || f.workspace_name !== (s.workspace_name || 'Beinghuman') || f.workspace_url !== (s.workspace_url || 'https://beinghuman-hq.slack.com') || (f.channel || '') !== (s.channel || '') || (f.username || '') !== (s.username || '') || (hasPreview.value && f.preview_frame !== (s.preview_frame !== false)) || (hasVolumeSource.value && f.volume_source !== (s.volume_source !== false)) || (hasPerShot.value && f.per_shot !== (s.per_shot !== false)) || (hasLinks.value && (f.file_links !== (s.file_links !== false) || f.folder_link !== (s.folder_link !== false) || f.file_link_count !== (s.file_link_count ?? 10)))) })
-function fill() { const s = store.settings.slack; form.value = { workspace_name: s.workspace_name || 'Beinghuman', workspace_url: s.workspace_url || 'https://beinghuman-hq.slack.com', channel: s.channel || '', username: s.username || '', ...(typeof s.preview_frame === 'boolean' ? { preview_frame: s.preview_frame } : {}), ...(typeof s.volume_source === 'boolean' ? { volume_source: s.volume_source } : {}), ...(typeof s.per_shot === 'boolean' ? { per_shot: s.per_shot } : {}), ...(typeof s.file_links === 'boolean' ? { file_links: s.file_links, folder_link: s.folder_link !== false, file_link_count: s.file_link_count ?? 10 } : {}) }; if (hasJobs.value) for (const j of JOB_KEYS) form.value[j] = s[j] === true }
+const dirty = computed(() => { const s = store.settings.slack, f = form.value; return !!f && (!!webhook.value || (hasReports.value && f.reports_auto !== (s.reports_auto === true)) || (hasBatchMode.value && f.reports_batch !== s.reports_batch) || (hasJobs.value && JOB_KEYS.some((k) => f[k] !== (s[k] === true))) || f.workspace_name !== (s.workspace_name || 'Beinghuman') || f.workspace_url !== (s.workspace_url || 'https://beinghuman-hq.slack.com') || (f.channel || '') !== (s.channel || '') || (f.username || '') !== (s.username || '') || (hasPreview.value && f.preview_frame !== (s.preview_frame !== false)) || (hasVolumeSource.value && f.volume_source !== (s.volume_source !== false)) || (hasPerShot.value && f.per_shot !== (s.per_shot !== false)) || (hasLinks.value && (f.file_links !== (s.file_links !== false) || f.folder_link !== (s.folder_link !== false) || f.file_link_count !== (s.file_link_count ?? 10)))) })
+function fill() { const s = store.settings.slack; form.value = { workspace_name: s.workspace_name || 'Beinghuman', workspace_url: s.workspace_url || 'https://beinghuman-hq.slack.com', channel: s.channel || '', username: s.username || '', ...(typeof s.preview_frame === 'boolean' ? { preview_frame: s.preview_frame } : {}), ...(typeof s.volume_source === 'boolean' ? { volume_source: s.volume_source } : {}), ...(typeof s.per_shot === 'boolean' ? { per_shot: s.per_shot } : {}), ...(typeof s.file_links === 'boolean' ? { file_links: s.file_links, folder_link: s.folder_link !== false, file_link_count: s.file_link_count ?? 10 } : {}) }; if (hasJobs.value) for (const j of JOB_KEYS) form.value[j] = s[j] === true; if (hasReports.value) form.value.reports_auto = s.reports_auto === true; if (hasBatchMode.value) form.value.reports_batch = s.reports_batch }
 onMounted(async () => { await store.loadSettings(); if (!store.old) fill() })
 const fieldError = (f) => (errField.value === `slack.${f}` ? error.value.replace(/^[\w.]+:\s*/, '') : '')
 async function save(extra = {}) {

@@ -29,6 +29,7 @@ export interface SplitRequest {
   /** card key for created pods (default rtxpro4500) and GPUs per pod (default 2) */ gpu?: string; gpu_count?: number
   /** frames per unit the range boundaries are aligned to (default 50, the chunk size) */ unit?: number
   approved_by?: string
+  /** a person approved writing over existing files (ADR-091) */ overwrite_ok?: boolean
 }
 export interface SplitRange { index: number; pod_id: string; pod_name?: string; created: boolean; first: number; last: number; frames: number; state: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'; attempts: number; job_id?: string; started_at?: string; finished_at?: string; seconds?: number; error?: string; files?: number }
 export interface SplitJob {
@@ -39,6 +40,7 @@ export interface SplitJob {
   error?: string; log: string[]
 }
 export interface Deps {
+  /** refuses a run that would write over files nobody approved (ADR-091) */ guard?: (podId: string, path: string, ok: boolean) => Promise<void>
   /** the graph's frame window, read from the UI graph on a pod */ graphWindow: (podId: string, path: string) => Promise<gc.GraphWindow>
   run: (podId: string, paths: string[], o: runflows.RunOpts) => Promise<{ id: string }>
   job: (id: string) => runflows.RunJob | null
@@ -56,6 +58,7 @@ const real = (): Deps => ({
     return gc.describeGraph(await x.json())
   },
   run: (podId, paths, o) => runflows.run(podId, paths, o),
+  guard: (podId, path, ok) => runflows.guardPod(podId, [path], { overwriteOk: ok }),
   job: (id) => runflows.job(id),
   cancelJob: (id) => { try { runflows.cancel(id) } catch { /* already over */ } },
   createPod: async (o) => {
@@ -106,6 +109,7 @@ export async function start(req: SplitRequest): Promise<SplitJob> {
   const win = await deps.graphWindow(pool[0], req.path)
   const parts = Math.max(1, Math.min(req.parts ?? pool.length + toCreate, pool.length + toCreate))
   const ranges = gc.splitRanges(win, parts, req.unit)
+  await deps.guard?.(pool[0], req.path, req.overwrite_ok === true)   // ADR-091: asked once, before any range; the ranges fill one folder
   const id = `split-${deps.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   const job: SplitJob = {
     id, path: req.path, state: 'running', started_at: iso(deps.now()), window: { first: win.first, last: win.last, startNumber: win.startNumber, frames: win.count },
@@ -159,7 +163,7 @@ async function runRange(r: SplitRange, req: SplitRequest, ctl: { stop: boolean }
     r.attempts++; r.state = 'running'; r.started_at = iso(deps.now()); delete r.error
     let jobId = ''
     try {
-      jobId = (await deps.run(r.pod_id, [req.path], { ranges: { [req.path]: { first: r.first, last: r.last } }, ...(req.approved_by ? { approvedBy: req.approved_by } : {}) })).id
+      jobId = (await deps.run(r.pod_id, [req.path], { preflighted: true, ranges: { [req.path]: { first: r.first, last: r.last } }, ...(req.approved_by ? { approvedBy: req.approved_by } : {}) })).id
       r.job_id = jobId; say(`range ${r.first}-${r.last} started on ${r.pod_id}${r.attempts > 1 ? ' (second try)' : ''}: job ${jobId}`)
       for (;;) {
         if (ctl.stop) { deps.cancelJob(jobId); r.state = 'cancelled'; return }

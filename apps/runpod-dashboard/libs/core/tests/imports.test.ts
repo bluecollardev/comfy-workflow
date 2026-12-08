@@ -44,16 +44,16 @@ const OK_ADAPTER = (ops = '[]') => `${HEADER}export default { id: 'mine', name: 
 describe('adapters', () => {
   it('lists the four built-ins, with their code hash, and none of yours until you add them', async () => {
     const rows = await im.list()
-    expect(rows.map((r) => r.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'canal-rounds-layout', 'canal-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux'])
+    expect(rows.map((r) => r.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'canal-rounds-layout', 'canal-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux', 'stereo-eye-outputs'])
     expect(rows.every((r) => r.builtin && !r.error && /^[0-9a-f]{64}$/.test(r.sha256))).toBe(true)
   }, 20000)
 
   it('says what each adapter reads (a chip in the list): the two package adapters are shot packs, the rounds adapter is a round, yours default to a shot pack; a bad kind is refused', async () => {
-    expect(Object.fromEntries((await im.list()).map((r) => [r.id, r.kind]))).toEqual({ 'brynley-rounds': 'round', 'brynley-rounds-layout': 'round', 'canal-rounds': 'round', 'canal-rounds-layout': 'round', 'comfy-shared': 'shot-pack', 'nf-rounds': 'round', 'nf-rounds-layout': 'round', 'panama-imax-redux': 'shot-pack' })
+    expect(Object.fromEntries((await im.list()).map((r) => [r.id, r.kind]))).toEqual({ 'brynley-rounds': 'round', 'brynley-rounds-layout': 'round', 'canal-rounds': 'round', 'canal-rounds-layout': 'round', 'stereo-eye-outputs': 'output', 'comfy-shared': 'shot-pack', 'nf-rounds': 'round', 'nf-rounds-layout': 'round', 'panama-imax-redux': 'shot-pack' })
     const text = im.template('mine', 'Mine')
     expect(text).toMatch(/^ {2}kind: 'shot-pack'/m)   // a new adapter starts as a shot pack
     expect(im.validateSource(text, 'mine').filter((e) => /kind/.test(e))).toEqual([])
-    expect(im.validateSource(text.replace("kind: 'shot-pack'", "kind: 'bogus'"), 'mine')).toEqual(expect.arrayContaining([expect.stringMatching(/kind "bogus" must be 'shot-pack' or 'round'/)]))
+    expect(im.validateSource(text.replace("kind: 'shot-pack'", "kind: 'bogus'"), 'mine')).toEqual(expect.arrayContaining([expect.stringMatching(/kind "bogus" must be 'shot-pack', 'round' or 'output'/)]))
     await im.save('mine', text.replace("kind: 'shot-pack'", "kind: 'round'"))
     expect((await im.list()).find((r) => r.id === 'mine')).toMatchObject({ builtin: false, kind: 'round' })
     await im.save('plain', text.replace(/^ {2}kind:.*\n/m, '').replace("id: 'mine'", "id: 'plain'"))   // no kind at all: a shot pack
@@ -378,7 +378,7 @@ describe('managing your adapters', () => {
   it('deletes yours, refuses a built-in, and says when there is none', async () => {
     await im.save('mine', OK_ADAPTER())
     expect(im.remove('mine')).toEqual({ id: 'mine' })
-    expect((await im.list()).map((a) => a.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'canal-rounds-layout', 'canal-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux'])
+    expect((await im.list()).map((a) => a.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'canal-rounds-layout', 'canal-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux', 'stereo-eye-outputs'])
     expect(existsSync(join(adaptersDir(), 'mine.mjs'))).toBe(false)
     expect(() => im.remove('comfy-shared')).toThrow(/built-in/)
     expect(() => im.remove('mine')).toThrow(/no adapter mine/)
@@ -453,7 +453,7 @@ describe('the Studio\'s files: built-in overrides, prompts, history, names, the 
     const row = await im.save('comfy-shared', text)
     expect(row).toMatchObject({ id: 'comfy-shared', builtin: true, modified: true, name: 'Mine, edited' })
     expect(row.original).toBe(shipped); expect(row.file).toBe(join(adaptersDir(), 'comfy-shared.mjs'))
-    expect((await im.list()).map((a) => a.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'canal-rounds-layout', 'canal-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux'])   // one row, not two
+    expect((await im.list()).map((a) => a.id)).toEqual(['brynley-rounds-layout', 'brynley-rounds', 'canal-rounds-layout', 'canal-rounds', 'comfy-shared', 'nf-rounds-layout', 'nf-rounds', 'panama-imax-redux', 'stereo-eye-outputs'])   // one row, not two
     const src = im.source('comfy-shared')
     expect(src).toMatchObject({ builtin: true, modified: true, text }); expect(src.original).toBe(before)
     expect(readFileSync(shipped, 'utf8')).toBe(before)
@@ -501,12 +501,35 @@ describe('the Studio\'s files: built-in overrides, prompts, history, names, the 
     expect(im.validateSource(bare, 'bare')).toEqual([expect.stringContaining('no documentation header')])
     expect(im.validateSource('// short\n' + bare, 'bare')).toEqual([expect.stringContaining('no documentation header')])   // a comment is not documentation until it says something
     expect(im.validateSource(OK_ADAPTER(), 'mine')).toEqual([])
-    for (const id of ['brynley-rounds', 'brynley-rounds-layout', 'canal-rounds', 'canal-rounds-layout', 'comfy-shared', 'nf-rounds', 'nf-rounds-layout', 'panama-imax-redux']) expect(im.validateSource(im.source(id).text, id), id).toEqual([])
+    for (const id of ['brynley-rounds', 'brynley-rounds-layout', 'canal-rounds', 'canal-rounds-layout', 'comfy-shared', 'nf-rounds', 'nf-rounds-layout', 'panama-imax-redux', 'stereo-eye-outputs']) expect(im.validateSource(im.source(id).text, id), id).toEqual([])
     expect(im.validateSource(im.template('new-one'), 'new-one')).toEqual([])
     const doc = '/**\n * Rewritten header. What it does: it maps nothing, on purpose. Detects: nothing. Maps: nothing. Leaves in place: everything. Needs: nothing. Limits: none.\n */'
     const out = im.withDocHeader(OK_ADAPTER(), doc)
     expect(im.docHeader(out)).toBe(doc)
     expect(out.slice(out.indexOf('export default'))).toBe(OK_ADAPTER().slice(OK_ADAPTER().indexOf('export default')))   // the code is byte-identical
     expect(() => im.withDocHeader(OK_ADAPTER(), 'not a comment')).toThrow(/comment block/)
+  })
+})
+
+describe('output adapters (ADR-089)', () => {
+  it('an output template is well formed and keeps its type; saving another type over it is refused', async () => {
+    const text = im.template('where-it-writes', 'Where', 'output')
+    expect(im.validateSource(text, 'where-it-writes')).toEqual([]); expect(im.kindOfSource(text)).toBe('output')
+    expect(await im.save('where-it-writes', text)).toMatchObject({ kind: 'output' })
+    await expect(im.save('where-it-writes', text.replace("kind: 'output'", "kind: 'round'"))).rejects.toThrow(/cannot be changed/)
+    expect(im.kindOfSource(im.template('r', 'R', 'round'))).toBe('round')
+    expect(() => im.template('x', 'X', 'nope' as never)).toThrow(/adapter type/)
+    im.remove('where-it-writes')
+  })
+  it('a built-in cannot be overridden with another type', async () => {
+    const text = im.source('comfy-shared').text.replace(/export default \{/, "export default {\n  kind: 'output',")
+    await expect(im.save('comfy-shared', text.replace("kind: 'shot-pack',", ''))).rejects.toThrow(/cannot be changed/)
+  })
+  it('stereo-eye-outputs reads the round folder from the writer paths, not from the round name', async () => {
+    const graph = JSON.stringify({ nodes: [{ widgets_values: ['/workspace/comfy-shared/output/nf-v030-production/nf-41/LEFT'] }, { widgets_values: ['/workspace/comfy-shared/output/nf-v030-production/nf-41/depth_cache'] }] })
+    const r = await im.locateOutputs([{ path: 'nf-41/nf-41__v030.json', shot: 'nf-41', text: graph }], { round: 'nf-v030-production_20261207' })
+    expect(r.folders).toEqual(['nf-v030-production']); expect(r.adapter).toBe('stereo-eye-outputs')
+    expect((await im.list()).find((a) => a.id === 'stereo-eye-outputs')?.parts).toMatchObject({ left: 'left', right: 'right', proxy: null })
+    await expect(im.locateOutputs([], { round: 'x', adapter: 'comfy-shared' })).rejects.toThrow(/needs an output adapter/)
   })
 })

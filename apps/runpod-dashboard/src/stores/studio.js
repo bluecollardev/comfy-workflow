@@ -48,6 +48,7 @@ export const useStudioStore = defineStore('studio', () => {
   const id = ref('')
   const name = ref('')
   const code = ref(''); const savedCode = ref('')
+  const choosing = ref(null)        // New Adapter waiting for its type: { folder }
   const baseline = ref('')          // what an unsaved new adapter started as (the template): editing it is what makes it modified
   const prompt = ref(''); const savedPrompt = ref('')
   const original = ref('')          // a modified built-in's shipped code
@@ -87,6 +88,9 @@ export const useStudioStore = defineStore('studio', () => {
   const modified = computed(() => !!row.value?.modified)
   const dirtyCode = computed(() => code.value !== (isNew.value ? baseline.value : savedCode.value))
   const dirtyPrompt = computed(() => prompt.value !== savedPrompt.value)
+  /** The adapter's type, read from its code (its own top-level `kind`; none means a shot pack). */
+  const kind = computed(() => { const t = code.value || '', k = /^ {1,2}kind\s*:\s*['"`]([^'"`]*)['"`]/m.exec(t.slice(Math.max(0, t.search(/export\s+default/))))?.[1]; return k === 'round' || k === 'output' ? k : 'shot-pack' })
+
   const dirty = computed(() => dirtyCode.value || dirtyPrompt.value)
   const header = computed(() => docHeaderOf(code.value))
   const valid = computed(() => problems.value.length === 0 && !planError.value)
@@ -150,7 +154,9 @@ export const useStudioStore = defineStore('studio', () => {
   }
 
   /** A new adapter from the template, or a copy of another one (`copyOf`); with `folder`, the package is attached and the chat is where the person starts. */
-  async function openNew({ folder: dir = '', copyOf = '' } = {}) {
+  async function openNew({ folder: dir = '', copyOf = '', kind = '' } = {}) {
+    if (!copyOf && !kind) { choosing.value = { folder: dir }; return }   // the type is chosen first: it cannot be changed afterwards (ADR-089)
+    choosing.value = null
     reset()
     await imports.loadAdapters()
     const base = (copyOf ? `${copyOf}-copy` : dir ? dir.split('/').filter(Boolean).pop() || 'my-adapter' : 'my-adapter').toLowerCase().replace(SLUG, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'my-adapter'
@@ -158,7 +164,7 @@ export const useStudioStore = defineStore('studio', () => {
     while (imports.adapters.some((a) => a.id === candidate)) candidate = `${base}-${n++}`
     id.value = candidate; name.value = candidate
     try {
-      code.value = copyOf ? patchField(patchField((await importsAPI.duplicate(copyOf, candidate)), 'name', candidate), 'id', candidate) : await importsAPI.template(candidate, candidate)
+      code.value = copyOf ? patchField(patchField((await importsAPI.duplicate(copyOf, candidate)), 'name', candidate), 'id', candidate) : await importsAPI.template(candidate, candidate, kind)
     } catch (e) { error.value = errorText(e); toast.error(error.value); return }
     savedCode.value = ''; baseline.value = code.value; prompt.value = savedPrompt.value = ''; original.value = ''; row.value = null; filePath.value = ''
     isNew.value = true
@@ -297,6 +303,6 @@ export const useStudioStore = defineStore('studio', () => {
     open, error, isNew, row, id, name, code, savedCode, prompt, savedPrompt, original, filePath, saving, problems, tab, view, wrap,
     folder, tree, treeError, viewing, plan, planError, planning, messages, log, calls, created, running, consented, context, chatInput,
     builtin, modified, dirtyCode, dirtyPrompt, dirty, header, valid,
-    openAdapter, openNew, attach, loadPlan, setName, setId, save, savePromptOnly, documentIt, resetBuiltin, openFile, send, stop, consent, close, check, note,
+    openAdapter, openNew, choosing, kind, attach, loadPlan, setName, setId, save, savePromptOnly, documentIt, resetBuiltin, openFile, send, stop, consent, close, check, note,
   }
 })

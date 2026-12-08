@@ -1,3 +1,4 @@
+import { placeOf } from './outputlayouts.js'
 /**
  * Render sequences (docs/ADR-048), pure helpers: a DPX sequence tile of the Outputs window as the item the core renders, the frame rate a name carries,
  * the plan line, a job's progress. No DOM, no Vue; `npm run dpx:test`.
@@ -111,6 +112,12 @@ export function sequenceItem(tile, fpsChoice = 'auto') {
   const first = tile.frames[0]
   if (first.type === 'temp') return null
   const p = parseFrameName(first.filename), last = parseFrameName(tile.frames[tile.frames.length - 1].filename)
+  if (p && last && !p.name && !p.sep) {   // frames named by number only: the eye folder and the shot above it name them (<shot>/LEFT/135308.dpx is <shot>_LEFT), as the core does
+    const place = placeOf(first.subfolder), shot = place?.element.split('/').pop()
+    if (!shot || (place.role !== 'left' && place.role !== 'right')) return null
+    const name = `${shot}_${place.role.toUpperCase()}`
+    return { dir: first.subfolder, name, bare: true, first: p.number, last: last.number, frames: tile.frames.length, pad: p.pad, fps: fpsFor(fpsChoice, name) }
+  }
   if (!p || !last || p.sep !== '.' || !p.name) return null
   return { dir: first.subfolder || '', name: p.name, first: p.number, last: last.number, frames: tile.frames.length, pad: p.pad, fps: fpsFor(fpsChoice, p.name) }
 }

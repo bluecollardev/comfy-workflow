@@ -104,6 +104,7 @@
  * Run workflows (ADR-037): a pod card's button opens this. It lists the graphs in the pod's Workflows panel grouped by folder (a shot or a round), all ticked, so the user picks which to run;
  * running converts each to an API graph, queues it on the pod, waits, and shows each one's result. Every error is also written to the History (see the core).
  */
+import { withOverwriteYes } from '../utils/overwrite'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { runflowsAPI } from '../api/runflows'
 import { historyAPI } from '../api/history'
@@ -205,7 +206,7 @@ const setAll = (on) => { picked.value = on ? new Set(files.value.map((f) => f.pa
 
 async function run() {
   error.value = ''; save(); selectedPath.value = null
-  try { job.value = await runflowsAPI.run(props.pod.id, [...picked.value]); poll() } catch (e) { error.value = errorText(e) }
+  try { job.value = await withOverwriteYes((ok) => runflowsAPI.run(props.pod.id, [...picked.value], '', ok)); poll() } catch (e) { error.value = errorText(e) }
 }
 let pollFails = 0
 function poll() {

@@ -179,7 +179,7 @@ import { viewUrl, galleryTiles, sizeText, isDpx } from '../utils/outputs'
 import { isExpanded, toggleSeq, setAll, shownFrames, showMore, showAll, groupView, groupExpanded, toggleGroup, shownFiles, groupMore, groupShowAll, setShowTemp, HAS_IO } from '../utils/dpxcollapse'
 import { isTemp, groupTiles, tempGroup, shortName, dataFilesOf } from '../utils/videogroups'
 import { withEyeSlots, eyeRoleOf, slotStemOf } from '../utils/eyeroles'
-import { layoutVideo, reviewSlotVideo, namesAnotherSlot, layoutEmpty } from '../utils/outputlayouts'
+import { layoutVideo, reviewSlotVideo, namesAnotherSlot, layoutEmpty, placeOf } from '../utils/outputlayouts'
 import { eyeView, EYE_VIEWS } from '../utils/eyeview'
 import CachedImg from './CachedImg.vue'
 import { availableFrames } from '../utils/framepreviews'
@@ -296,6 +296,11 @@ const videoOfSlot = (t) => {
   const item = t.slot?.kind === 'dpx' && (t.eye === 'left' || t.eye === 'right') ? sequenceItem(t.slot) : null
   const review = item && reviewSlotVideo(renders.ownReviews(item))
   if (review) return review
+  if (t.eye === 'sbs') {   // the side-by-side review copy made from the two eyes' frames
+    const left = tiles.value.find((x) => x.kind === 'dpx' && x.eye === 'left' && placeOf(x.file.subfolder)?.element === t.sub), li = left && sequenceItem(left)
+    const made = li?.bare && reviewSlotVideo(renders.ownReviews({ dir: li.dir, name: li.name.replace(/_LEFT$/, '_SBS') }))
+    if (made) return made
+  }
   const inLayout = layoutVideo(realFiles.value, t.sub, t.eye)   // an element's own folders (utils/outputlayouts.js): `proxy` holds videos whose names do not match the sequence's
   if (inLayout) return inLayout
   const main = t.eye === 'overall' && t.mainKey ? mainVideos.value.get(t.mainKey) : null

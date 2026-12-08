@@ -106,6 +106,7 @@ export interface ChunkJob {
   chunks: ChunkResult[]; ok: number; error?: string; ram?: { pct: number; used: string; limit: string; peak_pct: number } | null; ram_note?: string
 }
 export interface ChunkOpts extends runflows.RunOpts {
+  /** a person approved writing over existing files (ADR-091) */ overwriteOk?: boolean
   /** The graph, API format. */ graph?: Record<string, unknown>
   /** Or a panel path (a UI graph on the pod, converted like run_pod_workflows does). */ path?: string
   first: number; last: number; chunk?: number; ramGuardPct?: number
@@ -136,6 +137,12 @@ export async function run(podId: string, o: ChunkOpts): Promise<ChunkJob> {
     const pod = await pods.get(podId, o.client)
     if (pod.status !== 'running' || !pod.web_ui_url) throw new CoreError(409, `Pod ${podId} is not running: start it to run a shot.`)
     base = pod.web_ui_url.replace(/\/$/, ''); podName = pod.name
+    if (!o.path && o.graph && !o.overwriteOk) {
+      const volumeId = (await import('./podvolume.js')).recall(podId)
+      const found = volumeId ? await (await import('./preflight.js')).checkTexts(volumeId, 'graph', [typeof o.graph === 'string' ? o.graph : JSON.stringify(o.graph)]) : []
+      if (found.length) throw new CoreError(409, `Needs your approval before it runs. ${found.map((f) => f.message).join(' ')}`)
+    }
+    if (o.path) await (await import('./runflows.js')).guardPod(podId, [o.path], { overwriteOk: o.overwriteOk, client: o.client, fetchFn: o.fetchFn })   // ADR-091
   }
   const j: ChunkJob = {
     id: `chunk-${podId}-${Date.now()}`, pod_id: podId, pod_name: podName, what: o.path || 'graph', unit: null, chunk: size, ram_guard_pct: limit, state: 'running', started_at: new Date().toISOString(),

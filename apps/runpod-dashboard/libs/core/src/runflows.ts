@@ -109,6 +109,9 @@ export interface RunJob {
 }
 export interface LogLine { ts: string; level: 'info' | 'warn' | 'error'; text: string; /** the graph it is about; none for the run as a whole */ path?: string }
 export interface RunOpts {
+  /** ADR-091: a person approved writing over existing files */ overwriteOk?: boolean
+  /** ADR-091: the caller already checked (the queue), or this continues a run under way (reattach, split ranges) */ preflighted?: boolean
+  /** how the pod's outputs are checked before a manual run; tests inject it */ preflight?: (volumeId: string, graphs: { path: string; text: string | null }[]) => Promise<{ folder: string; message: string; approvable: boolean }[]>
   /** the other ComfyUI instances of the pod as base URLs (default: probed, see lanesOf); tests inject them */ lanes?: string[]
   /** waits before the retries of a transient failure (default 5 then 20 minutes); tests pass short ones */ backoffMs?: number[]
   /** how long to wait for a starting ComfyUI to answer before the first graph (default 5 minutes), and how often to ask (default 5 s) */ waitComfyMs?: number; pollComfyMs?: number; /** how many times to try the graph conversion (default 8) and the wait between tries (default 30 s) */ convertTries?: number; convertWaitMs?: number; /** the graph fetch: tries (default 3), the first wait for an answer (default 60 s, longer each try) and the pause between tries (default 10 s) */ fetchTries?: number; fetchTimeoutMs?: number; fetchWaitMs?: number
@@ -560,6 +563,30 @@ export function checkRanges(paths: string[], o: Pick<RunOpts, 'ranges' | 'chunki
 }
 
 /** Start running the chosen graphs, one after another, on a running pod. Returns the job at once; poll it with `job`. Every graph's outcome (and every error) is written to the History. */
+const finishedListeners = new Set<(job: RunJob, ctx: { meta?: chunkrecord.Meta; approved_by?: string }) => void>()
+/** Told when a run on a pod ends, however it ended (the pod run analysis, docs/ADR-092). */
+export function onFinished(cb: (job: RunJob, ctx: { meta?: chunkrecord.Meta; approved_by?: string }) => void): () => void { finishedListeners.add(cb); return () => { finishedListeners.delete(cb) } }
+export async function guardOverwrite(volumeId: string, base: string, paths: string[], o: Pick<RunOpts, 'overwriteOk' | 'preflight'>, fetchFn: typeof fetch): Promise<void> {
+  const graphs = await Promise.all(paths.map(async (path) => ({ path, text: await fetchFn(`${base}/api/userdata/${encodeURIComponent(`workflows/${path}`)}`, { signal: AbortSignal.timeout(20_000) }).then((r) => (r.ok ? r.text() : null)).catch(() => null) })))
+  const check = o.preflight ?? (async (v: string, g: { path: string; text: string | null }[]) => {
+    const pre = await import('./preflight.js')
+    return (await Promise.all(g.map((x) => pre.checkTexts(v, x.path, x.text ? [x.text] : [])))).flat()
+  })
+  const found = await check(volumeId, graphs)
+  const stop = found.filter((f) => !f.approvable)
+  if (stop.length) throw new CoreError(409, `Not started: ${stop.map((f) => f.message).join(' ')}`)
+  if (found.length && !o.overwriteOk) throw new CoreError(409, `${NEEDS_APPROVAL} ${[...new Set(found.map((f) => f.message))].join(' ')}`)
+}
+/** The same check for a caller that holds only the pod id. */
+export async function guardPod(podId: string, paths: string[], o: Pick<RunOpts, 'overwriteOk' | 'preflight' | 'client' | 'fetchFn'> = {}): Promise<void> {
+  const volumeId = podvolume.recall(podId)
+  if (!volumeId || mounts.dryRun(mounts.load())) return
+  const pod = await pods.get(podId, o.client)
+  if (pod.status === 'running' && pod.web_ui_url) await guardOverwrite(volumeId, pod.web_ui_url.replace(/\/$/, ''), paths, o, o.fetchFn ?? fetch)
+}
+/** The words a refused manual run starts with; the window offers the approval on them. */
+export const NEEDS_APPROVAL = 'Needs your approval before it runs.'
+
 export async function run(podId: string, paths: string[], o: RunOpts = {}): Promise<RunJob> {
   if (!paths.length) throw new CoreError(400, 'Choose at least one workflow to run.')
   for (const p of paths) if (!isGraphPath(p) || p.includes('..') || p.startsWith('/')) throw new CoreError(400, `Not a workflow path: ${p}`)
@@ -570,6 +597,9 @@ export async function run(podId: string, paths: string[], o: RunOpts = {}): Prom
     const pod = await pods.get(podId, o.client)
     if (pod.status !== 'running' || !pod.web_ui_url) throw new CoreError(409, `Pod ${podId} is not running: start it to run workflows.`)
     base = pod.web_ui_url.replace(/\/$/, ''); podName = pod.name
+    // ADR-091: a manual run that would write over existing files on the pod's volume needs a person's yes first
+    const volumeId = podvolume.recall(podId)
+    if (volumeId && !o.preflighted) await guardOverwrite(volumeId, base, paths, o, fetchFn)
   }
   const j: RunJob = { id: `run-${podId}-${Date.now()}`, pod_id: podId, pod_name: podName, base_url: base, state: 'running', started_at: new Date().toISOString(), results: paths.map((path) => ({ path, state: 'pending' })), ok: 0, failed: 0, log: [] }
   const i: Internal = { job: j, abort: new AbortController() }
@@ -655,5 +685,6 @@ export async function run(podId: string, paths: string[], o: RunOpts = {}): Prom
     j.finished_at = new Date().toISOString()
     note(i, `Run ${j.state}: ${j.ok} finished, ${j.failed} failed of ${j.results.length}`, undefined, j.failed ? 'warn' : 'info')
   })().catch((e) => { j.state = 'failed'; j.error = (e as Error).message; j.finished_at = new Date().toISOString() })   // whatever throws, the run never stays 'running'
+    .then(() => { for (const l of finishedListeners) { try { l(view(i), { meta: o.meta, approved_by: o.approvedBy }) } catch { /* a listener never breaks a run */ } } })
   return view(i)
 }

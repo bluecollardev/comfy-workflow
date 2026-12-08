@@ -20,9 +20,14 @@ export const TARGET = {
 
 const [adapterFile, action, sourceArg, optionsJson] = process.argv.slice(2)
 
+const kindOf = (k) => (k === 'round' || k === 'output' ? k : 'shot-pack')
+
+/** An output adapter's folder table, kept to plain names and the known eyes. */
+const partsOf = (a) => Object.fromEntries(Object.entries(a.kind === 'output' && a.parts && typeof a.parts === 'object' ? a.parts : {}).filter(([k, v]) => /^[\w.-]{1,40}$/.test(k) && [null, 'left', 'right', 'sbs', 'overall'].includes(v)).map(([k, v]) => [k.toLowerCase(), v]))
+
 async function main() {
-  if (!adapterFile || !['info', 'detect', 'plan', 'describe'].includes(action) || (action !== 'info' && action !== 'describe' && !sourceArg)) throw new Error('usage: adapter-runner.mjs <adapter file> <info|detect|plan|describe> [source folder | -] [options json]')
-  const root = sourceArg && action !== 'describe' ? await realpath(resolve(sourceArg)) : process.cwd()
+  if (!adapterFile || !['info', 'detect', 'plan', 'describe', 'outputs'].includes(action) || (!['info', 'describe', 'outputs'].includes(action) && !sourceArg)) throw new Error('usage: adapter-runner.mjs <adapter file> <info|detect|plan|describe> [source folder | -] [options json]')
+  const root = sourceArg && action !== 'describe' && action !== 'outputs' ? await realpath(resolve(sourceArg)) : process.cwd()
   const options = optionsJson ? JSON.parse(optionsJson) : {}
 
   /** A path inside the source, or an error: no absolute paths, no `..` out, no symlink out. */
@@ -75,12 +80,20 @@ async function main() {
     const listing = raw.filter((e) => e && typeof e.path === 'string' && !isAbsolute(e.path) && !e.path.split('/').includes('..')).map((e) => ({ path: e.path, bytes: Number(e.bytes) || 0 }))
     const dctx = { roundName: typeof options.round === 'string' ? options.round : '', target: TARGET, options }
     const result = await adapter.describe(listing, dctx)
-    return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: adapter.kind === 'round' ? 'round' : 'shot-pack', result }
+    return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: kindOf(adapter.kind), result }
+  }
+  if (action === 'outputs') {
+    // An output adapter reads the graphs it is handed ([{path, shot, text}]) and answers where they write.
+    if (typeof adapter.outputs !== 'function') throw new Error('the adapter has no outputs(graphs, ctx) function')
+    const chunks = []; for await (const c of process.stdin) chunks.push(c)
+    const graphs = JSON.parse(Buffer.concat(chunks).toString('utf8') || '[]')
+    const result = await adapter.outputs(graphs, { roundName: typeof options.round === 'string' ? options.round : '', target: TARGET, options })
+    return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: kindOf(adapter.kind), result }
   }
   for (const k of ['detect', 'plan']) if (typeof adapter[k] !== 'function') throw new Error(`the adapter needs a ${k}(root, ctx) function`)
-  if (action === 'info') return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: adapter.kind === 'round' ? 'round' : 'shot-pack', root: typeof adapter.root === 'string' ? adapter.root : '', layout: typeof adapter.layout === 'string' ? adapter.layout : '', result: null }
+  if (action === 'info') return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: kindOf(adapter.kind), root: typeof adapter.root === 'string' ? adapter.root : '', layout: typeof adapter.layout === 'string' ? adapter.layout : '', parts: partsOf(adapter), result: null }
   const result = action === 'detect' ? await adapter.detect(root, ctx) : await adapter.plan(root, ctx)
-  return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: adapter.kind === 'round' ? 'round' : 'shot-pack', result }
+  return { id: adapter.id, name: adapter.name, version: adapter.version ?? 1, kind: kindOf(adapter.kind), result }
 }
 
 main().then(
