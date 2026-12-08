@@ -56,6 +56,7 @@ export interface CreatePodRequest {
   apply_mounts?: boolean | null; idle_stop_minutes?: number | null
   data_center_id?: string | null   // where to create the pod when no network volume pins it; the volume's datacenter wins otherwise
   config?: Partial<mounts.MountsConfig> | null   // this pod's own configuration (the Default Configuration's shape); null = the default
+  folders?: mounts.FolderOverride | null   // docs/ADR-095: other folder paths and sync ticks for this pod, over `config` or the default; the Default Configuration is not changed
 }
 export interface PodStatus {
   id: string; name: string; status: 'running' | 'stopped' | 'starting'; gpu: string; vram: number   // vram: per card
@@ -151,9 +152,10 @@ export function plan(req: CreatePodRequest, cfg: mounts.MountsConfig, credential
  *  app-wide, so it always comes from the default. */
 export function effectiveConfig(req: CreatePodRequest): { cfg: mounts.MountsConfig; own: boolean } {
   const base = mounts.load()
-  if (!req.config) return { cfg: base, own: false }
-  const cfg = mounts.validate(mounts.normalize({ ...req.config, dry_run: base.dry_run }))
-  return { cfg, own: true }
+  const folders = mounts.normalizeFolderOverride(req.folders)
+  const cfg = req.config ? mounts.validate(mounts.normalize({ ...req.config, dry_run: base.dry_run })) : base
+  // a pod with folders of its own keeps them as its own configuration, so its env, links and syncs go on following them
+  return { cfg: folders ? mounts.withFolders(cfg, folders) : cfg, own: !!req.config || !!folders }
 }
 
 /** One pod event into the history, with the pod's card, datacenter and hourly price as RunPod reports them now (best effort, never throws, never waited on by the caller). */

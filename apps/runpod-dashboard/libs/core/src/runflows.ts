@@ -15,6 +15,7 @@ import * as rp from './runpod.js'
 import * as podpull from './podpull.js'
 import * as podmodels from './podmodels.js'
 import * as foreignpaths from './foreignpaths.js'
+import * as podconfigs from './podconfigs.js'
 import * as podvolume from './podvolume.js'
 import * as nodecheck from './nodecheck.js'
 import * as shots from './shots.js'
@@ -566,6 +567,14 @@ export function checkRanges(paths: string[], o: Pick<RunOpts, 'ranges' | 'chunki
 const finishedListeners = new Set<(job: RunJob, ctx: { meta?: chunkrecord.Meta; approved_by?: string }) => void>()
 /** Told when a run on a pod ends, however it ended (the pod run analysis, docs/ADR-092). */
 export function onFinished(cb: (job: RunJob, ctx: { meta?: chunkrecord.Meta; approved_by?: string }) => void): () => void { finishedListeners.add(cb); return () => { finishedListeners.delete(cb) } }
+/** Generated for a run nobody queued: what the finished graphs wrote on the pod's volume since it started. */
+export async function afterRun(j: RunJob): Promise<void> {
+  const volume = podvolume.recall(j.pod_id), graphs = j.results.filter((r) => r.state === 'done').map((r) => r.path)
+  if (j.state === 'cancelled' || !volume || !graphs.length || mounts.dryRun(mounts.load())) return
+  const { raise } = await import('./rungenerated.js')
+  const own = podconfigs.get(j.pod_id)?.folders['comfy-shared']
+  await raise({ volume_id: volume, shot: '', round: '', graphs, since: Date.parse(j.started_at), what: `run on ${j.pod_name}`, ...(own ? { shared: own } : {}) })
+}
 export async function guardOverwrite(volumeId: string, base: string, paths: string[], o: Pick<RunOpts, 'overwriteOk' | 'preflight'>, fetchFn: typeof fetch): Promise<void> {
   const graphs = await Promise.all(paths.map(async (path) => ({ path, text: await fetchFn(`${base}/api/userdata/${encodeURIComponent(`workflows/${path}`)}`, { signal: AbortSignal.timeout(20_000) }).then((r) => (r.ok ? r.text() : null)).catch(() => null) })))
   const check = o.preflight ?? (async (v: string, g: { path: string; text: string | null }[]) => {
@@ -686,5 +695,7 @@ export async function run(podId: string, paths: string[], o: RunOpts = {}): Prom
     note(i, `Run ${j.state}: ${j.ok} finished, ${j.failed} failed of ${j.results.length}`, undefined, j.failed ? 'warn' : 'info')
   })().catch((e) => { j.state = 'failed'; j.error = (e as Error).message; j.finished_at = new Date().toISOString() })   // whatever throws, the run never stays 'running'
     .then(() => { for (const l of finishedListeners) { try { l(view(i), { meta: o.meta, approved_by: o.approvedBy }) } catch { /* a listener never breaks a run */ } } })
+    // docs/ADR-095: Generated for what the run wrote. A run of the queue's raises it there, where the import's choices are known.
+    .then(() => (o.meta?.task_id ? undefined : afterRun(view(i)))).catch(() => undefined)
   return view(i)
 }

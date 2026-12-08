@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { test, expect, answerConfirm, queueTab } from './fixtures'
 
 // Import Round and Queue (docs/ADR-038): a call to action at the right of the top bar; one approval queues a pull and a run per shot; the Queue shows each task with its state and error.
-test('Import Round: three steps - rounds, shots, cards - then Import with the approval in the footer; the Queue shows the tasks', async ({ page, api }) => {
+test('Import Round: four steps - rounds, shots, folders, cards - then Import with the approval in the footer; the Queue shows the tasks', async ({ page, api }) => {
   api.state.datacenters.datacenters[2].cards = [{ key: 'rtx6000ada', name: 'RTX 6000 Ada', vram: 48, price: 1.09, stock: 'Low' }]   // a datacenter with a card but no volume of ours
   await page.goto('/')
   await expect(page.getByTestId('open-queue')).toBeVisible()
@@ -38,10 +38,13 @@ test('Import Round: three steps - rounds, shots, cards - then Import with the ap
   await expect(dlg.getByTestId('import-round-shot').locator('input:checked')).toHaveCount(2)
   await dlg.getByTestId('import-round-shot').filter({ hasText: 'cgi-043' }).locator('input').uncheck()
   await dlg.getByTestId('import-round-next').click()
-  // 3. Configure deployment: cards for the shots, volume, caps
+  // 3. Folders and sync, filled from the Default Configuration
+  await expect(dlg.locator('[data-testid="import-round-step"][data-active="true"]')).toContainText('Folders And Sync')
+  await dlg.getByTestId('import-round-next').click()
+  // 4. Configure deployment: cards for the shots, volume, caps
   await dlg.locator('[data-testid="import-round-step"][data-step="1"]').click()   // a finished step can be revisited from the stepper
   await expect(dlg.getByTestId('import-round-option').first()).toBeVisible()
-  await dlg.locator('[data-testid="import-round-step"][data-step="3"]').click()   // and so can the next one, once its shots are chosen
+  await dlg.locator('[data-testid="import-round-step"][data-step="4"]').click()   // and so can a later one, once its shots are chosen
   await expect(dlg.getByTestId('import-round-card-row')).toHaveCount(0)   // no per-shot card rows: Choose Card gives every shot its card
   await expect(dlg.getByTestId('import-round-estimate')).toContainText('6.98')
   await expect(dlg.getByTestId('import-round-max-pods')).toHaveValue('1')   // one pod per shot ticked
@@ -79,8 +82,8 @@ test('Import Round: three steps - rounds, shots, cards - then Import with the ap
   await expect(dlg.getByTestId('import-round-start')).toBeDisabled()   // no volume yet
   await dlg.getByTestId('import-round-volume').selectOption('vol1')
   await expect(dlg.getByTestId('import-round-volume-note')).toBeVisible()   // it becomes the default
-  await expect(dlg.locator('.stepper-item[data-done="true"]')).toHaveCount(3)   // all three are green with a check once it can be imported
-  await expect(dlg.locator('.stepper-item.done .fa-check')).toHaveCount(3)
+  await expect(dlg.locator('.stepper-item[data-done="true"]')).toHaveCount(4)   // all four are green with a check once it can be imported
+  await expect(dlg.locator('.stepper-item.done .fa-check')).toHaveCount(4)
   await page.route('**/queue/import-many', async (route) => { await new Promise((r) => setTimeout(r, 1200)); await route.fallback() })   // planning takes a while
   await dlg.getByTestId('import-round-start').click()   // Approved by is in the footer
   await expect(dlg).toBeHidden()   // the wizard gives way at once to the Queue, which says what is going on
@@ -103,6 +106,7 @@ test('Import Round(s): several rounds can be ticked; each is its own import, the
   await dlg.getByTestId('import-round-option').nth(1).locator('input').check()
   await dlg.getByTestId('import-round-next').click()
   await expect(dlg.getByTestId('import-round-group')).toHaveCount(2)
+  await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
   await expect(dlg.getByTestId('import-round-estimate')).toContainText('13.96')   // 6.98 for each round
   await dlg.getByTestId('import-round-volume').selectOption('vol1')
@@ -272,6 +276,7 @@ test('Import Round: no volume in the card\'s datacenter - tick Create a new volu
   await dlg.getByTestId('import-round-option').first().locator('input').check()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
+  await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-approved-by').fill('Lucas')
   await dlg.getByTestId('import-round-run').check()
   await dlg.getByTestId('import-round-choose-card-btn').click()
@@ -357,6 +362,7 @@ test('Import Round: step 3 opens with the Default Configuration cards already ch
   await page.getByTestId('open-import-round').click()
   const dlg = page.getByTestId('import-round-modal')
   await dlg.getByTestId('import-round-option').first().locator('input').check()
+  await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-run').check()

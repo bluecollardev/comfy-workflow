@@ -217,11 +217,11 @@ function mountsPayload(state) {
   const required = state.mounts.mode === 'prod' ? { project: true, plates: true, 'comfy-shared': true } : c.required || {}
   const folders = Object.keys(CONTAINERS).map((key) => ({
     key, what: FOLDER_WHAT[key], mode: 'rw', required: !!required[key], local: c.folders?.[key] || '', exists: !!c.folders?.[key],
-    mirror: false, container: CONTAINERS[key], env_key: ENV_KEYS[key], env_keys: [ENV_KEYS[key]],
+    mirror: false, container: c.containers?.[key] || CONTAINERS[key], default_container: CONTAINERS[key], container_editable: key !== 'comfy-shared', env_key: ENV_KEYS[key], env_keys: [ENV_KEYS[key]],
     declared: key === 'project' && c.folders?.project ? { path: '/home/binc/CANALV2_r3/CANALV2', source: "the tree's job files", count: 17 } : null,
   }))
   for (const cf of c.custom || []) folders.push({ key: cf.name, what: '', mode: cf.mode, required: false, custom: true, local: cf.local, exists: !!cf.local, mirror: false,
-    container: cf.container || `${c.mount_path}/${cf.name}`, env_key: '', env_keys: [], declared: cf.link ? { path: cf.link, source: 'the path typed here', count: 1 } : null })
+    container: cf.container || `${c.mount_path}/${cf.name}`, container_editable: cf.name !== 'custom-nodes', env_key: '', env_keys: [], declared: cf.link ? { path: cf.link, source: 'the path typed here', count: 1 } : null })
   const links = folders.filter((f) => f.declared).map((f) => ({ path: f.declared.path, target: f.container, required: f.required, mode: f.mode, what: f.what, folder: f.key }))
   const env = Object.fromEntries(folders.filter((f) => f.env_key).map((f) => [f.env_key, f.container]))
   if (links.length) env.COMFY_LINKS = links.map((l) => `${l.path}=${l.target}`).join(';')

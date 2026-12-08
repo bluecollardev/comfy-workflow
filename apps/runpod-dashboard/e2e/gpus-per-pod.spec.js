@@ -10,6 +10,7 @@ test('Import Round: GPUs per pod, per shot, and the out-of-memory choice are sen
   await dlg.getByTestId('import-round-option').first().locator('input').check()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
+  await dlg.getByTestId('import-round-next').click()
   await expect(dlg.getByTestId('import-round-gpus')).toHaveCount(0)   // nothing runs: no GPUs to choose
   await dlg.getByTestId('import-round-run').check()
   await dlg.getByTestId('import-round-gpus').selectOption('2')
@@ -25,7 +26,7 @@ test('Import Round: GPUs per pod, per shot, and the out-of-memory choice are sen
   await expect(dlg.getByTestId('import-round-all-card')).toBeVisible()
   await page.screenshot({ path: process.env.SHOT_STEP2 || 'test-results/gpus-step2.png' })
   await dlg.getByTestId('import-round-shot-gpus').first().selectOption('4')
-  await dlg.locator('[data-testid="import-round-step"][data-step="3"]').click()
+  await dlg.locator('[data-testid="import-round-step"][data-step="4"]').click()
   await dlg.getByTestId('import-round-volume').selectOption('vol1')
   await dlg.getByTestId('import-round-gpus').scrollIntoViewIfNeeded()
   await page.screenshot({ path: process.env.SHOT_IMPORT || 'test-results/gpus-import.png' })

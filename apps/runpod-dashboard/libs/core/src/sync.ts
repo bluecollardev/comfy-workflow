@@ -79,10 +79,10 @@ export const progressFlag = (version: string) => (/openrsync/.test(version) ? '-
 
 /** What a copy does with a file that is already at the other end. `update` (rsync's own check: size and time) is the default and replaces what
  *  changed; `size` skips a file with the same name and size whatever its time says; `checksum` skips only files whose content is identical (reads
- *  every file at both ends: slow, exact); `replace` sends everything again. */
-export const EXISTING = ['update', 'size', 'checksum', 'replace'] as const
+ *  every file at both ends: slow, exact); `replace` sends everything again; `keep` sends only what is not there at all, so nothing is ever overwritten (a push only, docs/ADR-095). */
+export const EXISTING = ['update', 'size', 'checksum', 'replace', 'keep'] as const
 export type Existing = (typeof EXISTING)[number]
-const EXISTING_FLAG: Record<Exclude<Existing, 'update'>, string> = { size: '--size-only', checksum: '--checksum', replace: '--ignore-times' }
+const EXISTING_FLAG: Record<Exclude<Existing, 'update'>, string> = { size: '--size-only', checksum: '--checksum', replace: '--ignore-times', keep: '--ignore-existing' }
 
 /** verbose: every file named as it lands (the app's progress view); stats: the counts at the end (the listing pass);
  *  existing: what to do with a file already there (docs/ADR-011): by default rsync sends what differs in size or time;

@@ -26,10 +26,13 @@ import * as publish from './publish.js'
 import * as runflows from './runflows.js'
 import * as runpush from './runpush.js'
 import * as storage from './storage.js'
+import * as syncrun from './syncrun.js'
+import * as rungenerated from './rungenerated.js'
 import * as volumes from './volumes.js'
 import * as volumeround from './volumeround.js'
 
-export type TaskKind = 'pull' | 'run'
+/** `sync` (docs/ADR-095): the ticked folders copied from this PC to the volume before the runs */
+export type TaskKind = 'pull' | 'run' | 'sync'
 export type TaskState = 'waiting' | 'running' | 'done' | 'failed' | 'held' | 'cancelled' | 'interrupted'
 export interface Task {
   id: string; import_id: string; round: string; shot: string | null; kind: TaskKind; state: TaskState
@@ -65,6 +68,8 @@ export interface Task {
   /** docs/ADR-094: when this task's run first started, every graph it was asked to run, and the videos generated for it: what its outputs are */ output_since?: string; output_graphs?: string[]; videos?: string[]
   /** the push of this run's outputs to the import's storages; it never changes the task's state */ push?: PushStep
   /** this run is on the list of what is kept off this PC */ kept_off?: boolean
+  /** when Generated was raised for what this run wrote (docs/ADR-095) */ generated?: string
+  /** this run is held because the copy before it did not finish */ held_by_sync?: boolean
   started_at?: string; finished_at?: string; error?: string; /** for a failed task: the failure in structured words (stage, node, message, missing models, recovery, retryable, text) */ failure?: failures.Explained; detail?: string; held_reason?: string
 }
 /** What happens on one pod after its run finished, when the import asked for Generate Outputs (and Publish). Failures are here and in the History; they never fail the run. */
@@ -81,6 +86,10 @@ export interface ImportRec {
   sync_to_pc?: boolean
   /** the storage ids each finished run's outputs are pushed to; empty = none */
   push_to?: string[]
+  /** docs/ADR-095: this import's own folder paths and sync ticks, over the Default Configuration (which they never change) */
+  folders?: mounts.FolderOverride
+  /** Sync Before The Run: the volume the folders are copied to, and who said yes to the plates when they go */
+  sync_before?: { volume_id: string; plates_approved_by?: string }
   /** Generate Outputs: when a pod's workflows finish, render the review videos of the new DPX sequences on that pod, under `approved_by` */
   generate_outputs?: boolean
   /** Convert To Rec.709: the review and proxy videos this import generates are converted from the frames' stated colour (Gamma 2.6 P3-D65) to a Rec.709 view; off (the default) keeps the frames' signal and only states it. Needs generate_outputs. */
@@ -114,7 +123,10 @@ export interface Deps {
   volumePods: () => Promise<VolPod[]>
   podReady: (id: string) => Promise<{ ready: boolean; price: number | null }>
   resumePod: (id: string) => Promise<void>
-  createPod: (name: string, round: string, gpu?: string, gpuCount?: number, localSync?: boolean) => Promise<{ id: string; name: string }>
+  createPod: (name: string, round: string, gpu?: string, gpuCount?: number, localSync?: boolean, folders?: mounts.FolderOverride) => Promise<{ id: string; name: string }>
+  /** docs/ADR-095: the copy before a run (a push to the volume, no pod), and Generated for what a finished run wrote */
+  syncBefore: (req: syncrun.SyncRequest, send: (e: syncrun.SyncEvent) => void, signal: AbortSignal) => Promise<syncrun.SyncResult>
+  generated: (r: rungenerated.Ran) => Promise<void>
   /** Turn Auto sync on for a pod this import created (ADR-046); true when it was switched on */
   autoSync: (podId: string, approvedBy: string, a: { pull: boolean; push: boolean }) => boolean
   cardPrice: (gpu: string) => Promise<number | null>
@@ -179,7 +191,9 @@ const realDeps: Deps = {
   podReady: async (id) => { const p = await pods.get(id); const raw = await rp.getPod(id); return { ready: p.status === 'running' && !!p.web_ui_url && p.comfy_ready !== false, price: raw?.costPerHr ?? null } },
   resumePod: async (id) => { await pods.resume(id) },
   autoSync: (podId, by, a) => autosyncstore.applyFromConfig(podId, { enabled: true, pull: a.pull, push: a.push, approved_by: by }, 'import'),
-  createPod: async (name, round, gpu, gpuCount, localSync) => { const p = await pods.create({ name, gpu: gpu || poolGpu(), ...(gpuCount && gpuCount > 1 ? { gpu_count: gpuCount } : {}), apply_mounts: true, round, ...(localSync === false ? { local_sync: false } : {}) }); return { id: p.id, name: p.name } },
+  createPod: async (name, round, gpu, gpuCount, localSync, folders) => { const p = await pods.create({ name, gpu: gpu || poolGpu(), ...(gpuCount && gpuCount > 1 ? { gpu_count: gpuCount } : {}), apply_mounts: true, round, ...(localSync === false ? { local_sync: false } : {}), ...(folders ? { folders } : {}) }); return { id: p.id, name: p.name } },
+  syncBefore: (req, send, signal) => syncrun.run(req, send, signal),
+  generated: (r) => rungenerated.raise(r),
   assignShot: (podId, round, shot) => { if (podrounds.get(podId) !== round) podrounds.set(podId, round); podrounds.setShot(podId, shot) },
   ensureVolume: async (id) => {
     const want = (id || mounts.load().network_volume_id || '').trim()
@@ -260,7 +274,7 @@ const save = () => {
   for (const l of listeners) { try { l() } catch { /* never breaks a save */ } }
 }
 /** Forget the in-memory copy and give up the queue (tests use a fresh file per run). */
-export const forget = () => { cache = null; noCardSeen.clear(); pushing.clear(); queueowner.release(); yieldedUntil = 0; askedAt = 0 }
+export const forget = () => { cache = null; noCardSeen.clear(); pushing.clear(); for (const c of copying.values()) c.ac.abort(); copying.clear(); queueowner.release(); yieldedUntil = 0; askedAt = 0 }
 const listeners = new Set<() => void>()
 export function onChange(cb: () => void): () => void { listeners.add(cb); return () => { listeners.delete(cb) } }
 const overListeners = new Set<(imp: ImportRec, tasks: Task[]) => void>()
@@ -274,7 +288,7 @@ export interface QueueView { imports: (ImportRec & { counts: Record<string, numb
 export function list(): QueueView {
   const q = peek()
   const imports = q.imports.map((i) => ({ ...i, counts: q.tasks.filter((t) => t.import_id === i.id).reduce((c, t) => { c[t.state] = (c[t.state] || 0) + 1; return c }, {} as Record<string, number>) }))
-  return { imports, tasks: q.tasks.map((t) => (t.error && (t.state === 'failed' || t.state === 'interrupted' || t.state === 'held') ? { ...t, failure: failures.explain(t.error, { stage: t.kind === 'pull' ? 'transfer' : undefined, log_tail: t.events?.slice(-5).map((e) => e.text) }) } : t)), active: q.tasks.filter((t) => t.state === 'waiting' || t.state === 'running' || t.state === 'held').length }
+  return { imports, tasks: q.tasks.map((t) => (t.error && (t.state === 'failed' || t.state === 'interrupted' || t.state === 'held') ? { ...t, failure: failures.explain(t.error, { stage: t.kind !== 'run' ? 'transfer' : undefined, log_tail: t.events?.slice(-5).map((e) => e.text) }) } : t)), active: q.tasks.filter((t) => t.state === 'waiting' || t.state === 'running' || t.state === 'held').length }
 }
 
 // ----- planning and importing -----
@@ -294,7 +308,7 @@ export interface ImportPlan {
   /** What is left of the caps: the import's cap, and Binc's USD 100 rule (the History's spend against it). */
   remaining_usd?: number | null; assumption?: string; blocked?: string
 }
-export interface ImportOpts extends VideoChoice { /** folders approved to be written over (ADR-091) */ overwrite_ok?: string[]; /** GPUs per pod for every shot (1, 2 or 4; ADR-087) */ gpu_count?: number; /** shot -> GPUs, over gpu_count */ gpu_counts?: Record<string, number>; /** after an out-of-memory failure (ADR-087) */ on_oom?: OnOom; /** the most GPUs a retry may take (2 or 4; default 4) */ max_gpus?: number; /** true: every pod this import creates pulls its volume's changes to this PC (Auto sync, ADR-046); { pull, push } to choose. Needs approved_by (already required). */ auto_sync?: boolean | { pull?: boolean; push?: boolean }; /** the network volume the pods and the pull use; it becomes the default volume */ volume_id?: string; /** shot -> card (a GPU key); a shot without one takes the pool */ cards?: Record<string, string | string[]>; shots?: string[]; run_workflows?: boolean; /** after a pod's workflows finish, render the review videos of the new DPX sequences on that pod (needs run_workflows and approved_by) */ generate_outputs?: boolean; /** convert the generated review and proxy videos to Rec.709 (default off: the frames' signal is kept and stated); needs generate_outputs */ convert_rec709?: boolean; /** then publish them: true = S3 (+ Slack when the Default Configuration's render.publish.slack is on), or { s3, slack }; needs generate_outputs. A person's act: the MCP refuses it */ publish?: boolean | { s3?: boolean; slack?: boolean }; max_pods?: number; cost_cap_usd?: number; approved_by?: string
+export interface ImportOpts extends VideoChoice { /** docs/ADR-095: this import's own folder paths and sync ticks (the Default Configuration is not changed) */ folders?: mounts.FolderOverride; /** copy the ticked folders to the volume first; the runs wait for it */ sync_before?: boolean; /** who says yes to the plates leaving this PC (needed when they are ticked and sync_before is on) */ plates_approved_by?: string; /** folders approved to be written over (ADR-091) */ overwrite_ok?: string[]; /** GPUs per pod for every shot (1, 2 or 4; ADR-087) */ gpu_count?: number; /** shot -> GPUs, over gpu_count */ gpu_counts?: Record<string, number>; /** after an out-of-memory failure (ADR-087) */ on_oom?: OnOom; /** the most GPUs a retry may take (2 or 4; default 4) */ max_gpus?: number; /** true: every pod this import creates pulls its volume's changes to this PC (Auto sync, ADR-046); { pull, push } to choose. Needs approved_by (already required). */ auto_sync?: boolean | { pull?: boolean; push?: boolean }; /** the network volume the pods and the pull use; it becomes the default volume */ volume_id?: string; /** shot -> card (a GPU key); a shot without one takes the pool */ cards?: Record<string, string | string[]>; shots?: string[]; run_workflows?: boolean; /** after a pod's workflows finish, render the review videos of the new DPX sequences on that pod (needs run_workflows and approved_by) */ generate_outputs?: boolean; /** convert the generated review and proxy videos to Rec.709 (default off: the frames' signal is kept and stated); needs generate_outputs */ convert_rec709?: boolean; /** then publish them: true = S3 (+ Slack when the Default Configuration's render.publish.slack is on), or { s3, slack }; needs generate_outputs. A person's act: the MCP refuses it */ publish?: boolean | { s3?: boolean; slack?: boolean }; max_pods?: number; cost_cap_usd?: number; approved_by?: string
   /** docs/ADR-094: false (default) = the app copies nothing of this run to this PC; true = the saved sync settings apply. Left out with auto_sync pull asked: true. */ sync_to_pc?: boolean
   /** docs/ADR-094: the storage id(s) the finished outputs are pushed to; [] or 'none' = none. Left out: the default storage, else Wasabi, when ready. Never the BH bucket. */ push_to?: string | string[]
   /** `volume`: the round already sits on `volume_id` and is run in place (ADR-044). Default: a BH round, pulled first. */ source?: string
@@ -369,11 +383,33 @@ export function checkDest(o: Pick<ImportOpts, 'run_workflows' | 'sync_to_pc' | '
 }
 const destWords = (d: { sync_to_pc?: boolean; push_to?: string[] }) => (d.push_to === undefined ? '' : `; sync to this PC ${d.sync_to_pc ? 'on' : 'off'}; push to ${d.push_to.join(', ') || 'no storage'}`)
 
+/** docs/ADR-095: this import's folders and Sync Before The Run, checked before anything is queued. Plates go only with their own named yes. */
+export function checkSync(o: Pick<ImportOpts, 'folders' | 'sync_before' | 'plates_approved_by'>): { folders?: mounts.FolderOverride; before?: { plates_approved_by?: string } } {
+  if (o.sync_before !== undefined && typeof o.sync_before !== 'boolean') throw new CoreError(400, 'sync_before is true or false.')
+  const folders = mounts.normalizeFolderOverride(o.folders)
+  const cfg = mounts.withFolders(mounts.load(), folders)   // a bad path or an unknown folder is refused here
+  if (!o.sync_before) return { ...(folders ? { folders } : {}) }
+  const by = (o.plates_approved_by || '').trim(), plates = cfg.sync_folders?.plates === true
+  if (plates && !by) throw new CoreError(400, 'Plates leaving this PC need a named yes: give plates_approved_by, or untick the plates (shared/governance/policy/agent-permissions.md).')
+  return { ...(folders ? { folders } : {}), before: { ...(plates ? { plates_approved_by: by } : {}) } }
+}
+type SyncChoice = ReturnType<typeof checkSync>
+const syncRec = (s: SyncChoice, volumeId: string): Pick<ImportRec, 'folders' | 'sync_before'> => ({ ...(s.folders ? { folders: s.folders } : {}), ...(s.before ? { sync_before: { volume_id: volumeId, ...s.before } } : {}) })
+const syncWords = (s: SyncChoice): string => `${s.folders ? '; folders of its own for this import' : ''}${s.before ? `; sync before the run${s.before.plates_approved_by ? ` (plates: ${s.before.plates_approved_by})` : ''}` : ''}`
+/** The task that copies before the runs, queued with the import; the runs wait for it. */
+function addSyncTask(q: QueueFile, imp: ImportRec): string[] {
+  if (!imp.sync_before) return []
+  const task: Task = { id: newId('t'), import_id: imp.id, round: imp.round, shot: null, kind: 'sync', state: 'waiting', depends_on: [], pod_id: null, pod_name: null }
+  q.tasks.push(task)
+  return [task.id]
+}
+
 /** What importing the round would do and cost, before it does anything. */
 export async function planImport(round: string, o: ImportOpts = {}): Promise<ImportPlan> {
   const out = checkOutputs(o)
   checkGpus(o)
   const dest = checkDest(o)
+  checkSync({ folders: o.folders })
   const p = await planBase(round, o)
   // what each shot's graphs state about colour, so the window can point at the ones that say nothing (volume rounds; best effort)
   const colours = p.source === 'volume' ? await deps.graphColours(volumeIdOf(o), round).catch(() => ({})) : {}
@@ -493,6 +529,7 @@ async function importVolumeRound(round: string, o: ImportOpts): Promise<ImportRe
   if (o.run_workflows === false) throw new CoreError(400, 'A volume round is already where the pods mount it: importing it means running its shots, so there is nothing to do without run_workflows.')
   const out = await readyOutputs(o, by)
   const dest = checkDest(o)
+  const sync = checkSync(o)
   const volumeId = volumeIdOf(o)
   const plan = await planVolumeImport(round, o)
   if (plan.refused?.length) throw new CoreError(403, `Refused: ${plan.blocked}`)   // guard (b)
@@ -503,15 +540,16 @@ async function importVolumeRound(round: string, o: ImportOpts): Promise<ImportRe
   const q = state()
   if (q.imports.some((i) => i.round === round && i.state === 'active')) throw new CoreError(409, `${round} is already being imported: see the queue.`)
   const info = await deps.describeVolumeRound(volumeId, round)
-  const imp: ImportRec = { id: newId('imp'), round, approved_by: by, created_at: deps.now().toISOString(), state: 'active', ...(autoOf(o.auto_sync) ? { auto_sync: autoOf(o.auto_sync) } : {}), ...outputsRec(out), ...dest, max_pods: plan.max_pods, cost_cap_usd: plan.cost_cap_usd, cap_enabled: plan.cap_enabled, est_total_usd: plan.est_total_usd, spent_usd: 0, started_pods: [], shots: [...plan.shots], price_per_hour: plan.price_per_hour,
+  const imp: ImportRec = { id: newId('imp'), round, approved_by: by, created_at: deps.now().toISOString(), state: 'active', ...(autoOf(o.auto_sync) ? { auto_sync: autoOf(o.auto_sync) } : {}), ...outputsRec(out), ...dest, ...syncRec(sync, volumeId), max_pods: plan.max_pods, cost_cap_usd: plan.cost_cap_usd, cap_enabled: plan.cap_enabled, est_total_usd: plan.est_total_usd, spent_usd: 0, started_pods: [], shots: [...plan.shots], price_per_hour: plan.price_per_hour,
     source: 'volume', volume_id: volumeId, graphs: plan.graphs, seconds_per_graph: plan.seconds_per_graph, ...oomRec(o) }
   q.imports.push(imp)
+  const first = addSyncTask(q, imp)
   const prices = await cardPrices(plan.shots, o)
   for (const shot of plan.shots) {
     const graphs = (info.by_shot[shot] ?? []).filter((g) => !volumeround.isLockedPath(g) && !info.locked.includes(shot))   // paths relative to workflows/, as the pod's panel names them
-    q.tasks.push({ id: newId('t'), import_id: imp.id, round, shot, kind: 'run', state: 'waiting', depends_on: [], pod_id: null, pod_name: null, graphs, ...(cardList(o.cards?.[shot]).length ? { ...taskCards(o, shot), price: prices[shot] ?? null } : {}), ...(await taskGpus(o, shot, prices[shot], plan.price_per_hour)) })
+    q.tasks.push({ id: newId('t'), import_id: imp.id, round, shot, kind: 'run', state: 'waiting', depends_on: [...first], pod_id: null, pod_name: null, graphs, ...(cardList(o.cards?.[shot]).length ? { ...taskCards(o, shot), price: prices[shot] ?? null } : {}), ...(await taskGpus(o, shot, prices[shot], plan.price_per_hour)) })
   }
-  history.record({ kind: 'change', area: 'import', action: 'queued a volume round', what: `${round} on ${volumeId}`, detail: `${plan.shots.length} shot(s), ${plan.graphs} graph(s), est $${plan.est_total_usd}; run in place, nothing copied or written${outputsWords(out)}${destWords(dest)}`, approved_by: by } as never)
+  history.record({ kind: 'change', area: 'import', action: 'queued a volume round', what: `${round} on ${volumeId}`, detail: `${plan.shots.length} shot(s), ${plan.graphs} graph(s), est $${plan.est_total_usd}; run in place, ${sync.before ? 'its files untouched' : 'nothing copied or written'}${outputsWords(out)}${destWords(dest)}${syncWords(sync)}`, approved_by: by } as never)
   save(); start()
   return imp
 }
@@ -530,17 +568,19 @@ export async function importRound(round: string, o: ImportOpts = {}): Promise<Im
   if (!by) throw new CoreError(400, 'An import spends money on pods: say who approves it (approved_by).')
   const out = await readyOutputs(o, by)
   const dest = checkDest(o)
+  const sync = checkSync(o)
   await deps.ensureVolume(o.volume_id)   // before any pod is created: a missing volume fails here, loudly, not in each pull
   const plan = await planImport(round, o)
   if (!plan.shots.length) throw new CoreError(404, `No shots found in ${round}.`)
   const q = state()
   if (q.imports.some((i) => i.round === round && i.state === 'active')) throw new CoreError(409, `${round} is already being imported: see the queue.`)
-  const imp: ImportRec = { id: newId('imp'), round, approved_by: by, created_at: deps.now().toISOString(), state: 'active', ...(autoOf(o.auto_sync) ? { auto_sync: autoOf(o.auto_sync) } : {}), ...outputsRec(out), ...dest, max_pods: plan.max_pods, cost_cap_usd: plan.cost_cap_usd, cap_enabled: plan.cap_enabled, est_total_usd: plan.est_total_usd, spent_usd: 0, started_pods: [], shots: [...plan.shots], price_per_hour: plan.price_per_hour, ...oomRec(o) }
+  const imp: ImportRec = { id: newId('imp'), round, approved_by: by, created_at: deps.now().toISOString(), state: 'active', ...(autoOf(o.auto_sync) ? { auto_sync: autoOf(o.auto_sync) } : {}), ...outputsRec(out), ...dest, ...syncRec(sync, (o.volume_id || mounts.load().network_volume_id || '').trim()), max_pods: plan.max_pods, cost_cap_usd: plan.cost_cap_usd, cap_enabled: plan.cap_enabled, est_total_usd: plan.est_total_usd, spent_usd: 0, started_pods: [], shots: [...plan.shots], price_per_hour: plan.price_per_hour, ...oomRec(o) }
   const pull: Task = { id: newId('t'), import_id: imp.id, round, shot: null, kind: 'pull', state: 'waiting', depends_on: [], pod_id: null, pod_name: null }
   q.imports.push(imp); q.tasks.push(pull)
+  const first = addSyncTask(q, imp)
   const prices = await cardPrices(plan.shots, o)
-  if (o.run_workflows !== false) for (const shot of plan.shots) q.tasks.push({ id: newId('t'), import_id: imp.id, round, shot, kind: 'run', state: 'waiting', depends_on: [pull.id], pod_id: null, pod_name: null, ...(cardList(o.cards?.[shot]).length ? { ...taskCards(o, shot), price: prices[shot] ?? null } : {}), ...(await taskGpus(o, shot, prices[shot], plan.price_per_hour)) })
-  if (dest.push_to !== undefined) history.record({ kind: 'change', area: 'import', action: 'queued an import', what: round, detail: destWords(dest).slice(2), approved_by: by } as never)
+  if (o.run_workflows !== false) for (const shot of plan.shots) q.tasks.push({ id: newId('t'), import_id: imp.id, round, shot, kind: 'run', state: 'waiting', depends_on: [pull.id, ...first], pod_id: null, pod_name: null, ...(cardList(o.cards?.[shot]).length ? { ...taskCards(o, shot), price: prices[shot] ?? null } : {}), ...(await taskGpus(o, shot, prices[shot], plan.price_per_hour)) })
+  if (dest.push_to !== undefined || sync.folders || sync.before) history.record({ kind: 'change', area: 'import', action: 'queued an import', what: round, detail: `${destWords(dest)}${syncWords(sync)}`.slice(2), approved_by: by } as never)
   if (out.generate_outputs) history.record({ kind: 'change', area: 'import', action: 'queued an import with outputs', what: round, detail: `generate the outputs${out.convert_rec709 === false ? ' (tag only: the frames\' signal kept and stated)' : ' (converted to Rec.709)'}${out.publish ? ` and publish them to ${out.publish.slack ? 'S3 and Slack' : 'S3'}` : ''} after each pod's workflows`, approved_by: by } as never)
   save(); start()
   return imp
@@ -555,6 +595,7 @@ export async function importRounds(items: RoundItem[], o: Omit<ImportOpts, 'shot
   const names = items.map((i) => i.round)
   if (new Set(names).size !== names.length) throw new CoreError(400, 'A round is listed twice.')
   if (o.source === 'volume') refuseOverwrite(o)
+  checkSync(o)
   for (const i of items) await readyOutputs({ ...o, ...(i.generate_outputs !== undefined ? { generate_outputs: i.generate_outputs } : {}), ...(i.convert_rec709 !== undefined ? { convert_rec709: i.convert_rec709 } : {}), ...videoOf(i), ...(i.publish !== undefined ? { publish: i.publish } : {}) }, (o.approved_by || '').trim())   // fail fast: nothing is queued when one round's options are broken
   await deps.ensureVolume(o.source === 'volume' ? volumeIdOf(o) : o.volume_id)
   o = { ...o, ...(o.source === 'volume' ? { volume_id: volumeIdOf(o) } : { volume_id: undefined }) }   // done once for all the rounds (a volume round keeps its volume: it is where the round sits)
@@ -593,7 +634,7 @@ export const MAX_CARD_WAITS = 720   // one try a minute: 12 hours (the same give
 const NOT_STARTED = 'Not started: its pull did not finish'
 const ev = (t: Task, text: string) => { (t.events ||= []).push({ at: deps.now().toISOString(), text }); if (t.events.length > 60) t.events.splice(0, t.events.length - 60) }
 const logTask = (t: Task, imp: ImportRec) => history.record({ kind: 'job', job: 'queue', state: t.state === 'done' ? 'done' : t.state === 'cancelled' ? 'cancelled' : 'failed', started_at: t.started_at, what: `${t.round} ${t.kind}${t.shot ? ` ${t.shot}` : ''}`, pod_id: t.pod_id ?? undefined, pod_name: t.pod_name ?? undefined, ...(t.error ? { error: t.error } : {}), detail: `import ${imp.id}; approved by ${imp.approved_by}${t.detail ? `; ${t.detail}` : ''}` })
-const finish = (t: Task, imp: ImportRec, s: 'done' | 'failed' | 'cancelled', error?: string) => { if (t.pod_id && t.kind === 'run' && process.env.POD_LOGS_OFF !== '1') void import('./podlogs.js').then((m) => m.save(t.pod_id as string, { reason: `end of run task ${t.id} (${t.shot ?? ''}): ${s}` })).catch(() => undefined); ev(t, error ? `${s}: ${error}` : s); t.stage = undefined; t.state = s; t.finished_at = deps.now().toISOString(); if (error) t.error = error; if (s === 'failed' && error) { const ex = failures.explain(error, { stage: t.kind === 'pull' ? 'transfer' : undefined }); failures.record({ stage: ex.stage, message: error, job_id: t.id, round: imp.round ?? '', shot: t.shot ?? '', graph: t.kind === 'run' ? `${t.shot ?? ''} (import task)` : `pull ${imp.round ?? ''}`, pod_id: t.pod_id ?? '', pod_name: t.pod_name ?? '', node_id: ex.node_id, node_type: ex.node_type, quiet: true }) }; logTask(t, imp) }   // every failed import task is in the failures log too
+const finish = (t: Task, imp: ImportRec, s: 'done' | 'failed' | 'cancelled', error?: string) => { if (t.pod_id && t.kind === 'run' && process.env.POD_LOGS_OFF !== '1') void import('./podlogs.js').then((m) => m.save(t.pod_id as string, { reason: `end of run task ${t.id} (${t.shot ?? ''}): ${s}` })).catch(() => undefined); ev(t, error ? `${s}: ${error}` : s); t.stage = undefined; t.state = s; t.finished_at = deps.now().toISOString(); if (error) t.error = error; if (s === 'failed' && error) { const ex = failures.explain(error, { stage: t.kind !== 'run' ? 'transfer' : undefined }); failures.record({ stage: ex.stage, message: error, job_id: t.id, round: imp.round ?? '', shot: t.shot ?? '', graph: t.kind === 'run' ? `${t.shot ?? ''} (import task)` : `${t.kind === 'sync' ? 'copy before the run' : 'pull'} ${imp.round ?? ''}`, pod_id: t.pod_id ?? '', pod_name: t.pod_name ?? '', node_id: ex.node_id, node_type: ex.node_type, quiet: true }) }; logTask(t, imp) }   // every failed import task is in the failures log too
 
 let ticking = false
 const checkedOk = new Map<string, number>()
@@ -650,6 +691,13 @@ export async function tick(): Promise<void> {
       // 2. waiting tasks whose dependencies are done
       for (const t of tasks.filter((x) => x.state === 'waiting')) {
         const deps_ = t.depends_on.map((id) => q.tasks.find((x) => x.id === id))
+        // docs/ADR-095: a copy before the run that did not finish HOLDS the run (the others' failures fail it): the copy is retried, then the run goes on
+        const stopped = (d: Task | undefined): d is Task => !!d && (d.state === 'failed' || d.state === 'cancelled' || d.state === 'interrupted')
+        const copy = deps_.find((d) => stopped(d) && d.kind === 'sync'), other = deps_.find((d) => stopped(d) && d.kind !== 'sync')
+        if (copy && !other) {
+          const why = `held: the copy before the run ${copy.state === 'cancelled' ? 'was cancelled' : 'did not finish'}${copy.error ? `: ${copy.error}` : ''}. No pod is started; Retry the copy and this run goes on.`
+          t.state = 'held'; t.held_reason = why; t.held_by_sync = true; ev(t, why); dirty = true; continue
+        }
         if (deps_.some((d) => d && (d.state === 'failed' || d.state === 'cancelled' || d.state === 'interrupted'))) { const why = deps_.find((d) => d && (d.state === 'failed' || d.state === 'cancelled' || d.state === 'interrupted')); finish(t, imp, 'failed', `${NOT_STARTED}${why?.error ? `: ${why.error}` : ''}`); dirty = true; continue }
         if (!deps_.every((d) => !d || d.state === 'done')) continue
         const guard = inputGuard(tasks, t) || storageGuard(tasks, t)
@@ -675,6 +723,7 @@ export async function tick(): Promise<void> {
 }
 
 async function follow(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
+  if (t.kind === 'sync') return followSync(t, imp)
   if (t.kind === 'run' && t.phase === 'pod') {
     const r = await deps.podReady(t.pod_id!)
     if (!r.ready) { if (t.stage !== 'waiting for the pod to come up') { t.stage = 'waiting for the pod to come up'; return true } return false }
@@ -714,8 +763,59 @@ async function follow(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> 
   if (j.state !== 'cancelled' && t.oom && await escalateTask(t, imp, j)) return true   // out of memory: on to a bigger card, no person needed
   const firstErr = j.results.find((r) => r.error && !/is not a (UI )?graph/i.test(r.error))
   finish(t, imp, j.state === 'cancelled' ? 'cancelled' : failedN > 0 ? 'failed' : 'done', failedN > 0 ? `${firstErr?.path}: ${firstErr?.error}` : undefined)
+  if (t.state !== 'cancelled') raiseGenerated(t, imp, j)
   if (t.state === 'done' && imp.generate_outputs) await startOutputs(t, imp)   // the completion hook: Generate Outputs (then Publish) on this pod
   return true
+}
+
+// ----- the copy before a run, and Generated after it (docs/ADR-095) -----
+interface Copying { ac: AbortController; stage: string; end?: { state: 'done' | 'failed' | 'cancelled'; error?: string; detail?: string } }
+/** The copies this process is running, by task. */
+const copying = new Map<string, Copying>()
+function startSync(t: Task, imp: ImportRec): void {
+  const before = imp.sync_before!, c: Copying = { ac: new AbortController(), stage: 'comparing with the volume' }
+  copying.set(t.id, c)
+  let sent = 0, total = 0, problem = ''
+  const left: string[] = []
+  const req: syncrun.SyncRequest = {
+    pod_id: `${syncrun.VOLUME_ONLY}${before.volume_id}`, direction: 'push', existing: 'keep', delete_excluded: false, strict: true, ...(imp.folders ? { folders: imp.folders } : {}),
+    ...(before.plates_approved_by ? { plates: true, approved_by: before.plates_approved_by } : {}),
+  }
+  const seen = (e: syncrun.SyncEvent) => {
+    if (e.kind === 'totals') total = e.total_files ?? total
+    else if (e.kind === 'file') sent++
+    else if (e.kind === 'step') c.stage = `copying ${e.key}`
+    else if (e.kind === 'problem' || e.kind === 'error') problem = e.text ?? problem
+    else if (e.kind === 'warning' && e.text) left.push(e.text)
+    else if (e.kind === 'line' && e.text && /left as they are/.test(e.text)) left.push(e.text)
+    if (e.kind === 'file') c.stage = `copying${e.key ? ` ${e.key}` : ''}: ${sent}${total ? ` of ${total}` : ''} file(s)`
+  }
+  void Promise.resolve().then(() => deps.syncBefore(req, seen, c.ac.signal)).then((r) => {
+    if (r.cancelled) c.end = { state: 'cancelled' }
+    else if (r.failed || r.code) c.end = { state: 'failed', error: publish.redact(r.message ?? (problem || `${r.failed} of ${r.steps} folders failed`)) }
+    else c.end = { state: 'done', detail: [`${sent} file(s) copied to the volume`, ...left.slice(0, 3)].join('; ') }
+  }, (e) => { c.end = c.ac.signal.aborted ? { state: 'cancelled' } : { state: 'failed', error: publish.redact(String((e as Error)?.message ?? e)) } })
+}
+function followSync(t: Task, imp: ImportRec): boolean {
+  const c = copying.get(t.id)
+  if (!c) { finish(t, imp, 'failed', 'The copy is gone (the app restarted?).'); return true }
+  if (!c.end) { if (t.stage === c.stage) return false; t.stage = c.stage; return true }
+  copying.delete(t.id)
+  if (c.end.detail) { t.detail = publish.redact(c.end.detail); ev(t, t.detail) }
+  finish(t, imp, c.end.state, c.end.error)
+  return true
+}
+/** Once per run: what the graphs that finished wrote goes to whatever listens to Generated. It never holds or fails the run. */
+function raiseGenerated(t: Task, imp: ImportRec, j: runflows.RunJob): void {
+  const graphs = j.results.filter((r) => r.state === 'done').map((r) => r.path), volume = volumeOfImport(imp)
+  if (t.generated || !t.shot || !t.output_since || !graphs.length || !volume) return
+  t.generated = deps.now().toISOString()
+  const shared = imp.folders?.local?.['comfy-shared']
+  // a storage the push sends this run to is the push's: the push runs only for a run that ended well
+  const pushed = t.state === 'done' ? imp.push_to ?? [] : []
+  const r: rungenerated.Ran = { volume_id: volume, shot: t.shot, round: imp.round, graphs, since: Date.parse(t.output_since), what: `${imp.round} ${t.shot}`, task_id: t.id, ...(imp.sync_to_pc === false ? { to_pc: false } : {}), ...(pushed.length ? { pushed_to: pushed } : {}), ...(shared ? { shared } : {}) }
+  const key = `generated:${t.id}`
+  pushing.set(key, Promise.resolve().then(() => deps.generated(r)).catch(() => undefined).finally(() => pushing.delete(key)))
 }
 
 // ----- where a run's outputs go (docs/ADR-094) -----
@@ -725,7 +825,7 @@ async function noteOutputs(t: Task, imp: ImportRec): Promise<void> {
   if (!t.shot || !t.graphs?.length) return
   t.output_since ??= deps.now().toISOString()
   t.output_graphs = [...new Set([...(t.output_graphs ?? []), ...t.graphs])]
-  delete t.push; delete t.videos
+  delete t.push; delete t.videos; delete t.generated
   const volume = volumeOfImport(imp)
   if (!volume || imp.sync_to_pc === undefined) return
   try {
@@ -859,7 +959,7 @@ async function startOutputs(t: Task, imp: ImportRec): Promise<void> {
     const seqs = found.sequences
     if (!seqs.length) { post.state = 'skipped'; return outputNote(t, imp, `no new finished DPX or PNG sequences to generate${found.skipped.length ? ` (${found.skipped.map((x) => `${x.stem}: ${x.reason}`).slice(0, 3).join('; ')})` : ''}`) }
     // kind, codecs and colour come from the Default Configuration (renders.effectiveSettings), Convert To Rec.709 from this import (its `convert_rec709`, else the configuration's); the render stays on this pod, nothing is pulled
-    const r = await deps.startRender({ sequences: seqs, where: 'pod', pod_id: t.pod_id, pull: false, approved_by: imp.approved_by, skip_existing: true, ...(imp.convert_rec709 !== undefined ? { rec709: imp.convert_rec709 } : {}), ...((imp.colour_ins?.[t.shot] ?? imp.colour_in) ? { colour_in: (imp.colour_ins?.[t.shot] ?? imp.colour_in) as renders.StartRequest['colour_in'] } : {}), ...(imp.codecs ? { codecs: imp.codecs } : {}) })
+    const r = await deps.startRender({ ...(imp.push_to?.length ? { skip_storages: imp.push_to } : {}), sequences: seqs, where: 'pod', pod_id: t.pod_id, pull: false, approved_by: imp.approved_by, skip_existing: true, ...(imp.convert_rec709 !== undefined ? { rec709: imp.convert_rec709 } : {}), ...((imp.colour_ins?.[t.shot] ?? imp.colour_in) ? { colour_in: (imp.colour_ins?.[t.shot] ?? imp.colour_in) as renders.StartRequest['colour_in'] } : {}), ...(imp.codecs ? { codecs: imp.codecs } : {}) })
     post.render_job_id = r.job_id
     ev(t, `Generate Outputs started on ${t.pod_name ?? t.pod_id}: ${seqs.length} sequence(s), render ${r.job_id}, named yes: ${imp.approved_by}`)
     history.record({ kind: 'change', area: 'queue', action: 'import generates outputs', what: `${imp.round} ${t.shot}`, detail: `${seqs.length} sequence(s) on ${t.pod_name ?? t.pod_id}; render ${r.job_id}`, approved_by: imp.approved_by } as never)
@@ -925,6 +1025,12 @@ export const nextPodName = (round: string, taken: string[]) => {
 }
 
 async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
+  if (t.kind === 'sync') {
+    if (!imp.sync_before?.volume_id) { finish(t, imp, 'failed', 'No network volume to copy to: set the default volume, then Retry.'); return true }
+    t.state = 'running'; t.started_at = deps.now().toISOString(); t.phase = 'job'; ev(t, `copying the ticked folders from this PC to the volume ${imp.sync_before.volume_id} (nothing there is overwritten or deleted)`)
+    startSync(t, imp)
+    return true
+  }
   if (t.kind === 'pull') {
     try { t.job_id = (await deps.pull(t.round, imp.shots)).id; t.state = 'running'; t.started_at = deps.now().toISOString(); t.phase = 'job'; ev(t, `pull of ${t.round} started (a short-lived pod of the cheapest free card, or a pod of yours)`) } catch (e) { finish(t, imp, 'failed', (e as Error).message) }
     return true
@@ -967,7 +1073,9 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
   try {
     const busy = new Set(q().tasks.filter((x) => x.state === 'running' && x.pod_id).map((x) => x.pod_id))
     const onVolume = await deps.volumePods()
-    const pool = onVolume.filter((p) => !busy.has(p.id) && (p.gpu_count ?? 1) >= need)   // a run that asks several GPUs never takes a smaller pod
+    // folders at other places on the pod (docs/ADR-095): only a pod this import made has them
+    const mine_ = new Set(tasks.map((x) => x.own_pod).filter(Boolean)), moved = Object.keys(imp.folders?.container ?? {}).length > 0
+    const pool = onVolume.filter((p) => !busy.has(p.id) && (p.gpu_count ?? 1) >= need && (!moved || mine_.has(p.id)))   // a run that asks several GPUs never takes a smaller pod
     let pick = (t.gpus?.length || t.gpu) ? undefined : pool.find((p) => p.state === 'running') ?? pool.find((p) => p.state === 'starting') ?? pool.find((p) => p.state === 'off')
     if (!pick && (t.gpus?.length || t.gpu) && !t.reuse_pod) {   // an idle RUNNING pod this round made, with one of the chosen cards and enough GPUs, is billing already: use it before asking for another
       const mine = pool.filter((p) => p.state === 'running' && p.gpu && p.name.startsWith(podPrefix(imp.round)))
@@ -992,7 +1100,7 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
       const asked = `${imp.round}|${order.join(',')}|${need}`, none = noCardSeen.get(asked)
       if (none && deps.now().getTime() - none.at < NO_CARD_MEMORY_MS) throw none.error   // the whole list had nothing a moment ago: this run waits without asking again
       for (const g of order) {
-        try { c = await deps.createPod(nextPodName(imp.round, [...onVolume.map((p) => p.name), ...q().tasks.map((x) => x.pod_name ?? '')]), imp.round, g, t.gpu_count, imp.sync_to_pc); got = g || poolGpu(); break } catch (e) {
+        try { c = await deps.createPod(nextPodName(imp.round, [...onVolume.map((p) => p.name), ...q().tasks.map((x) => x.pod_name ?? '')]), imp.round, g, t.gpu_count, imp.sync_to_pc, imp.folders); got = g || poolGpu(); break } catch (e) {
           if ((e as { code?: string })?.code === 'no_card' && order.length === 1) noCardSeen.set(asked, { at: deps.now().getTime(), error: e })
           if ((e as { code?: string })?.code !== 'no_card' || order.length === 1) throw e
           noCard = e; ev(t, `no ${g} free: trying the next card`)
@@ -1024,7 +1132,8 @@ export function cancelTask(id: string): Task {
   const t = state().tasks.find((x) => x.id === id); if (!t) throw new CoreError(404, `No such task: ${id}`)
   const imp = state().imports.find((i) => i.id === t.import_id)!
   if (!live(t)) return t
-  if (t.state === 'running' && t.job_id) { if (t.kind === 'pull') deps.cancelPull(t.job_id); else deps.cancelRun(t.job_id) }
+  if (t.kind === 'sync') { copying.get(t.id)?.ac.abort(); copying.delete(t.id) }
+  else if (t.state === 'running' && t.job_id) { if (t.kind === 'pull') deps.cancelPull(t.job_id); else deps.cancelRun(t.job_id) }
   finish(t, imp, 'cancelled'); save(); return t
 }
 export function cancelImport(id: string): ImportRec {
@@ -1090,6 +1199,9 @@ export function retryTask(id: string): Task {
   const before = t.kind === 'run' && t.pod_id ? t.pod_id : undefined   // the retry asks for this pod first (begin), so a retry does not leave a second pod billing next to the first
   askAgain(t)
   Object.assign(t, { skip_input_guard: t.state === 'held' && /input is not on the volume|could not write to the volume/.test(t.held_reason ?? '') ? true : undefined, state: 'waiting', error: undefined, detail: undefined, held_reason: undefined, job_id: undefined, phase: undefined, pod_id: null, pod_name: null, finished_at: undefined, reuse_pod: before, oom: undefined })
+  delete t.held_by_sync
+  // retrying the copy before the run releases the runs it held
+  if (t.kind === 'sync') for (const r of state().tasks) if (r.import_id === t.import_id && r.state === 'held' && r.held_by_sync) { Object.assign(r, { state: 'waiting', held_reason: undefined, held_by_sync: undefined }); ev(r, 'the copy before the run was retried: waiting for it again') }
   // retrying a pull also puts back the runs that failed only because it did not finish
   if (t.kind === 'pull') for (const r of state().tasks) if (r.import_id === t.import_id && r.kind === 'run' && r.state === 'failed' && (!!r.error?.startsWith(NOT_STARTED) || r.error === 'Its pull did not finish.')) Object.assign(r, { state: 'waiting', error: undefined, finished_at: undefined, events: [...(r.events ?? []), { at: deps.now().toISOString(), text: 'its pull was retried: waiting for it again' }] })
   const imp = state().imports.find((i) => i.id === t.import_id)!; imp.state = 'active'

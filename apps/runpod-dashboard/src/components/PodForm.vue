@@ -81,6 +81,25 @@
         </BFormGroup>
       </BCol>
       </BRow>
+      <!-- ADR-095: this pod's own folders and sync ticks, filled from its configuration; the saved folders are not changed -->
+      <div v-if="form.applyMounts" class="pb-2" data-testid="pod-folders">
+        <div class="d-flex align-items-center gap-2">
+          <BButton variant="outline-light" size="sm" :aria-expanded="foldersOpen" data-testid="pod-folders-toggle" @click="foldersOpen = !foldersOpen"><i class="fa-solid me-1" :class="foldersOpen ? 'fa-chevron-down' : 'fa-chevron-right'"></i>{{ $t('folders.title') }}</BButton>
+          <span v-if="isOverridden(form.folders)" class="small text-warning" data-testid="pod-folders-changed">{{ $t('folders.changed') }}</span>
+          <span v-if="form.syncBefore" class="small text-info" data-testid="pod-sync-before-on">{{ $t('folders.before') }}</span>
+        </div>
+        <div v-if="foldersOpen" class="mt-2">
+          <FolderSyncList v-model="form.folders" :folders="folderRows" :config="effectiveConfig" />
+          <div class="small mt-2" data-testid="pod-sync-before-block">
+            <label class="d-flex align-items-center gap-2"><input v-model="form.syncBefore" type="checkbox" class="form-check-input mt-0" :disabled="!!syncBlocked" data-testid="pod-sync-before" /><i class="fa-solid fa-cloud-arrow-up"></i>{{ $t('folders.before') }}</label>
+            <div class="text-body-secondary ps-4" data-testid="pod-sync-before-hint">{{ syncBlocked || $t('folders.beforeHint') }}</div>
+            <div v-if="needsPlatesYes" class="d-flex align-items-center gap-2 flex-wrap ps-4 mt-1">
+              <label class="mb-0 text-warning" for="pod-plates-by"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('folders.platesYes') }}</label>
+              <BFormInput id="pod-plates-by" v-model="form.platesBy" size="sm" style="width: 16rem" :placeholder="$t('folders.platesYesPlaceholder')" data-testid="pod-plates-by" />
+            </div>
+          </div>
+        </div>
+      </div>
     </fieldset>
     <fieldset class="cfg-section" data-testid="form-group-image">
       <legend>{{ $t('form.groupImage') }}</legend>
@@ -359,6 +378,12 @@
       </div>
     </BAlert>
 
+    <div v-if="copying" class="alert alert-info small py-2 mt-3 mb-0 d-flex align-items-center gap-2" role="status" data-testid="pod-sync-progress">
+      <BSpinner small />
+      <span class="flex-grow-1 text-break">{{ $t('folders.copying') }}<template v-if="copying.stage"> · {{ copying.stage }}</template></span>
+      <BButton size="sm" variant="outline-light" data-testid="pod-sync-cancel" @click="cancelCopy">{{ $t('folders.cancelCopy') }}</BButton>
+    </div>
+
     <div class="d-flex gap-2 mt-4">
       <BButton type="submit" variant="primary" :disabled="submitting" data-testid="pod-submit">
         <BSpinner v-if="submitting" small class="me-1" />
@@ -416,6 +441,10 @@ import DatacenterTable from './DatacenterTable.vue'
 import DockerfileModal from './DockerfileModal.vue'
 import { t } from '../i18n'
 import ConfigModal from './ConfigModal.vue'
+import FolderSyncList from './FolderSyncList.vue'
+import { syncAPI } from '../api/sync'
+import { isOverridden, rowsFor, tickOf } from '../utils/folderoverride'
+import { runSyncBefore, syncBeforeRequest } from '../utils/syncbefore'
 
 const MAX_VISIBLE_FOLDERS = 500
 
@@ -508,6 +537,9 @@ const defaults = () => ({
   diskGb: 20,
   applyMounts: true,
   config: null,
+  folders: {},   // ADR-095: this pod's own paths and ticks
+  syncBefore: false,
+  platesBy: '',
   image: 'configured',
   idleStopMinutes: null,
   customImageUri: '',
@@ -549,6 +581,26 @@ loadDatacenters()
 const dcTimer = setInterval(() => { loadDatacenters(true); loadGpus() }, 120_000)   // the core shares one answer for two minutes anyway (ADR-042 section 18)
 onUnmounted(() => clearInterval(dcTimer))
 const effectiveConfig = computed(() => form.config || mounts.config)
+// ADR-095: the folder list, and the copy before the pod is made
+const foldersOpen = ref(false)
+const copying = ref(null)   // { id, stage } while the copy runs
+const folderRows = computed(() => rowsFor(mounts.folders, effectiveConfig.value, !!form.config))
+const syncBlocked = computed(() => (!syncAPI.available ? t('folders.beforeAppOnly') : !effectiveConfig.value?.network_volume_id ? t('folders.beforeNoVolume') : ''))
+watch(() => !form.applyMounts || (!!mounts.payload && !!syncBlocked.value), (off) => { if (off) form.syncBefore = false })
+const needsPlatesYes = computed(() => form.syncBefore && tickOf(effectiveConfig.value, form.folders, 'plates'))
+const cancelCopy = () => { if (copying.value) syncAPI.cancel(copying.value.id) }
+/** True when the pod may be made: no copy asked for, or the copy finished. Otherwise the reason is shown and no pod is made. */
+async function copyFirst(payload) {
+  if (!payload.syncBefore) return true
+  const own = payload.config ? JSON.parse(JSON.stringify(payload.config)) : undefined
+  const req = syncBeforeRequest({ volumeId: effectiveConfig.value.network_volume_id, folders: payload.folders, platesBy: payload.platesBy, config: own })
+  copying.value = { id: req.pod_id, stage: '' }
+  const r = await runSyncBefore(syncAPI, req, (stage) => { if (copying.value) copying.value.stage = stage }, t('folders.copyBusy'))
+  copying.value = null
+  if (r.ok) return true
+  error.value = r.cancelled ? t('folders.copyCancelled') : t('folders.copyFailed', { reason: r.error })
+  return false
+}
 const volumeDc = computed(() => (effectiveConfig.value?.network_volume_id ? (effectiveConfig.value.data_center_id || '') : null))
 watch(volumeDc, (v) => { if (v !== null) form.dataCenterId = v; loadGpus() }, { immediate: true })
 /** A datacenter other than the volume's: the volume cannot go there, so the pod is made without it (and without the rest of the mount configuration) unless a volume is made in that region first. */
@@ -836,6 +888,8 @@ function reset() {
 
 const payloadOf = () => ({
     ...form,
+    folders: form.applyMounts && isOverridden(form.folders) ? JSON.parse(JSON.stringify(form.folders)) : undefined,
+    platesBy: needsPlatesYes.value ? form.platesBy.trim() : '',
     image: form.image === 'custom' ? form.customImageUri : form.image,
     idleStopMinutes: form.idleStopMinutes === '' ? null : form.idleStopMinutes,
     envVars: rowsObject('env'),
@@ -844,10 +898,12 @@ const payloadOf = () => ({
     customNodes: parseCustomNodes(form.customNodes),
   })
 async function submit() {
-  submitting.value = true
   error.value = null
   noCard.value = false
+  if (needsPlatesYes.value && !form.platesBy.trim()) { foldersOpen.value = true; error.value = t('folders.platesYesNeeded'); return }
+  submitting.value = true
   lastPayload = payloadOf()
+  if (!(await copyFirst(lastPayload))) { submitting.value = false; return }
   const created = await pods.create(lastPayload)
   submitting.value = false
   if (!created.ok) { error.value = created.text; noCard.value = !!created.noCard; return }

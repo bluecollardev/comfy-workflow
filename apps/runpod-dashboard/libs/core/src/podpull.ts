@@ -1275,6 +1275,8 @@ export async function volumeS3(volumeId: string, opts: Opts = {}): Promise<{ ok:
   return { ok: false, volume: vol, reason: a.why === 'keys' ? 'RUNPOD_S3_ACCESS_KEY and RUNPOD_S3_SECRET_KEY are not set (Default Configuration): without them only a pod could list this volume, and that costs money, so nothing was started.' : `${vol?.datacenter || "This volume's datacenter"} has no S3 API: only a pod could list it, and that costs money, so nothing was started.` }
 }
 
+/** `aws s3 ls` on a prefix with nothing under it answers 1 and says nothing: that is an empty folder, not a failure (docs/ADR-095). */
+const emptyLs = (r: { code: number | null; stdout: string; stderr: string; transient?: boolean }): boolean => r.code === 1 && !r.transient && !r.stdout.trim() && !r.stderr.trim()
 /** A listing of a volume's keys under `prefix` over RunPod's S3 API (read-only: only `aws s3 ls`). List by prefix, never the whole volume (it pages 1,000 objects per call and takes minutes). `recursive: false` gives one level: folders have bytes 0 and a trailing slash. null when the S3 API cannot be used. */
 export async function listVolumeKeys(volumeId: string, prefix: string, o: { recursive?: boolean } = {}, opts: Opts = {}): Promise<{ key: string; bytes: number; modified?: string }[] | null> {
   volLabel(volumeId)
@@ -1286,7 +1288,7 @@ export async function listVolumeKeys(volumeId: string, prefix: string, o: { recu
   const a = s3Access(vol); if (!a.ok) return null
   const recursive = o.recursive !== false
   const r = await (opts.aws ?? defaultAws)(['s3', 'ls', `s3://${a.bucket}/${dir}`, ...(recursive ? ['--recursive'] : []), '--endpoint-url', a.endpoint, '--region', a.region], { AWS_ACCESS_KEY_ID: a.id, AWS_SECRET_ACCESS_KEY: a.secret }, { stallMs: opts.s3StallMs ?? S3_STALL_MS })
-  if (r.code !== 0) throw s3Error(r)
+  if (r.code !== 0 && !emptyLs(r)) throw s3Error(r)
   const out: { key: string; bytes: number; modified?: string }[] = []
   for (const line of r.stdout.split('\n')) {
     const f = /^(\d{4}-\d\d-\d\d)\s+(\d\d:\d\d:\d\d)\s+(\d+)\s+(.+)$/.exec(line)
@@ -1490,7 +1492,7 @@ export async function listVolumeKeysChunked(volumeId: string, prefix: string, o:
   const a = s3Access(vol); if (!a.ok) return null
   const r = await (opts.aws ?? defaultAws)(['s3', 'ls', `s3://${a.bucket}/${dir}`, '--recursive', '--endpoint-url', a.endpoint, '--region', a.region], { AWS_ACCESS_KEY_ID: a.id, AWS_SECRET_ACCESS_KEY: a.secret }, { stallMs: opts.s3StallMs ?? S3_STALL_MS, ...(o.signal ? { signal: o.signal } : {}), ...(o.onSeen ? { onLines: o.onSeen } : {}) })
   if (o.signal?.aborted) throw new CoreError(499, 'The listing was cancelled')
-  if (r.code !== 0) throw s3Error(r)
+  if (r.code !== 0 && !emptyLs(r)) throw s3Error(r)
   const keys: { key: string; bytes: number; modified?: string }[] = [], dirs = new Map<string, number>()
   const lines = r.stdout.split('\n'); let counted = 0, limited = false
   const touch = (rel: string, file: boolean) => { const segs = rel.split('/'); if (!file) segs.pop(); let at = ''; for (let i = 0; i < segs.length - (file ? 1 : 0); i++) { at = at ? `${at}/${segs[i]}` : segs[i]; if (!segs[i]) continue; if (dirs.size < 20_000 || dirs.has(at)) dirs.set(at, (dirs.get(at) ?? 0) + (file ? 1 : 0)) } }

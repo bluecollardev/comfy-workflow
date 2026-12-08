@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures.js'
 
-// Import Round, step 3: Choose Card takes several cards of ONE datacenter, ranked in click order (the first free one is used), and Number of Pods says what it does (docs/ADR-038, amendment 2026-11-18).
+// Import Round, step 4: Choose Card takes several cards of ONE datacenter, ranked in click order (the first free one is used), and Number of Pods says what it does (docs/ADR-038, amendment 2026-11-18).
 const chip = (page, card, dc) => page.getByTestId('choose-card-modal').locator(`[data-testid="dc-card-row"][data-card="${card}"] [data-testid="dc-chip"][data-dc="${dc}"]`)
 const ranks = (page) => page.getByTestId('choose-card-modal').getByTestId('dc-chip-rank')
 const done = (page) => page.getByTestId('choose-card-modal').getByRole('button', { name: 'Use these cards' }).click()
@@ -12,6 +12,7 @@ async function toStep3(page, api, n = 1) {
   await page.getByTestId('open-import-round').click()
   const dlg = page.getByTestId('import-round-modal')
   for (let i = 0; i < n; i++) await dlg.getByTestId('import-round-option').nth(i).locator('input').check()
+  await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-run').check()   // Run Workflows is off until ticked: the cards are for the runs
@@ -108,7 +109,7 @@ test('Number of Pods: the label, the note, the typed value reaches max_pods and 
   await expect(pods).toHaveAttribute('min', '1'); await expect(pods).toHaveAttribute('max', '20')
   await pods.fill('4')
   await dlg.locator('[data-testid="import-round-step"][data-step="2"]').click()   // change the ticked shots after editing
-  await dlg.locator('[data-testid="import-round-step"][data-step="3"]').click()
+  await dlg.locator('[data-testid="import-round-step"][data-step="4"]').click()
   await expect(pods).toHaveValue('4')   // typed: never overwritten
   await dlg.getByTestId('import-round-volume').selectOption('vol1')
   await dlg.getByTestId('import-round-approved-by').fill('Lucas')

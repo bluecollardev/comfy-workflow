@@ -1072,7 +1072,7 @@ export function status(jobId?: string): { jobs: JobView[] } {
   return { jobs: (jobId ? all.filter((v) => v.job_id === jobId) : all).map(copy).map((v) => { const { request, ...rest } = v; return { ...rest, retryable: !!request } as JobView }).map((v) => explainJob(v)).map((v) => { const ids = v.publish?.job_ids?.length ? v.publish.job_ids : v.publish?.job_id ? [v.publish.job_id] : [], pjs = ids.map((i) => publish.status(i).jobs[0]).filter(Boolean), pj = pjs.length ? (pjs.find((x) => x.state === 'failed' || x.state === 'cancelled') ?? pjs.find((x) => !['done', 'done_with_warning'].includes(x.state)) ?? pjs[0]) : undefined; return pj && v.publish ? { ...v, publish: { ...v.publish, state: pj.state, ...(pj.error ? { error: pj.error } : {}) } } : v }) }
 }
 
-export interface StartRequest extends PlanRequest { /** what started it: a person ('manual', the default) or Auto-publish's generation */ trigger?: 'manual' | 'auto-publish'; pull?: boolean; approved_by?: string; /** ADR-050: publish the finished files once they are on this PC. Per run only, never a stored default; needs approved_by (also for a proxy). */ publish?: { targets: publish.Target[]; message?: string; /** the BKK return: the round, and sequence stem -> clip name */ round?: string; clip_names?: Record<string, string>; /** a sequence stem -> true: deliver it although its frame count differs from the EDL cut */ edl_override?: Record<string, boolean> } }
+export interface StartRequest extends PlanRequest { /** storages that something else already sends these videos to (an import's Push To Storage, docs/ADR-095): the Generated rules leave them out */ skip_storages?: string[]; /** what started it: a person ('manual', the default) or Auto-publish's generation */ trigger?: 'manual' | 'auto-publish'; pull?: boolean; approved_by?: string; /** ADR-050: publish the finished files once they are on this PC. Per run only, never a stored default; needs approved_by (also for a proxy). */ publish?: { targets: publish.Target[]; message?: string; /** the BKK return: the round, and sequence stem -> clip name */ round?: string; clip_names?: Record<string, string>; /** a sequence stem -> true: deliver it although its frame count differs from the EDL cut */ edl_override?: Record<string, boolean> } }
 export async function start(o: StartRequest): Promise<{ job_id: string }> {
   await edl.ensure()
   const ov = overrides(o.edl_override)
@@ -1286,7 +1286,10 @@ async function storageEvent(job: Job, seqs: SeqView[], ev: 'generated'): Promise
     const volId = (() => { try { return deps.volumeId(job.view.pod_id) } catch { return null } })()   // the volume this render belongs to: a storage can be limited to some volumes (docs/ADR-068)
     // docs/ADR-072: what a pod rendered also comes down when the rule names this PC (apart from any storage)
     void localcopy.onEvent(ev, volId, seqs.filter((sv) => sv.where === 'pod' && ['rendered', 'pulled', 'done'].includes(sv.state)).map((sv) => `comfy-shared/${dirname(sv.out)}`))
-    if (!storage.forEvent(ev, volId).length) { if (ev === 'generated') history.record({ kind: 'change', area: 'configuration', action: 'storage upload on generated', what: job.view.job_id, detail: 'no storage listens to Generated' }); return }
+    const listening = storage.forEvent(ev, volId)
+    if (!listening.length) { if (ev === 'generated') history.record({ kind: 'change', area: 'configuration', action: 'storage upload on generated', what: job.view.job_id, detail: 'no storage listens to Generated' }); return }
+    // docs/ADR-095: what the pod holds is not sent to a storage the import's push sends it to
+    const skip = new Set((job.view.request as StartRequest | undefined)?.skip_storages ?? []), forPod = skip.size ? listening.map((m) => m.id).filter((id) => !skip.has(id)) : null
     const root = publish.localOutputRoot(), v = job.view
     const strip = (rel: string) => rel.replace(/^output\//, ''), local: { abs: string; key: string }[] = [], remote: storage.PodFile[] = []
     let pod: publish.PodRef | null = null, podReason = ''
@@ -1306,7 +1309,7 @@ async function storageEvent(job: Job, seqs: SeqView[], ev: 'generated'): Promise
     history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev}`, what: job.view.job_id, detail: `${remote.length} file(s) on the pod and ${local.length} on this PC to send${podReason ? `; pod: ${podReason}` : ''}` })
     const warns: string[] = []
     if (podReason) warns.push(`the pod was not reachable (${podReason})`)
-    if (remote.length && pod) warns.push(...await storage.uploadFromPod(ev, pod, remote, job.abort.signal, volId))
+    if (remote.length && pod && (!forPod || forPod.length)) warns.push(...await storage.uploadFromPod(ev, pod, remote, job.abort.signal, volId, forPod ? { storages: forPod } : {}))
     if (local.length) warns.push(...await storage.uploadOn(ev, local, job.abort.signal, volId))
     if (warns.length) history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev}`, what: 'warnings', detail: warns.slice(0, 5).join('; ') })
   } catch (e) { try { history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev} failed`, what: job.view.job_id, detail: publish.redact((e as Error).message) }) } catch { /* the record is a courtesy */ } }   // a storage copy never fails a render, and never fails silently
