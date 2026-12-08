@@ -51,6 +51,25 @@ listed, that copy sends nothing. Nothing is ever pulled into `projects/desktop/`
 cancelled run or a dry run. A changed pod path takes letters, numbers and `. _ - + @ ,` (no spaces). A Sync Before The Run, or a sync with its own `folders`,
 is refused when the plates folder and a folder it would copy are inside one another and plates have no yes.
 
+## Where outputs land on this PC
+
+`ComfyUI-Shared/output`, unless an **Output Folder** is set (`output_folder`; Default Configuration, Folders, or for one pod or import). Sub-folders are
+kept: `comfy-shared/output/a/b` on the volume lands in `<Output Folder>/a/b`.
+
+| Route to this PC | Which Output Folder |
+|---|---|
+| Sync of `output`, window or MCP `sync` | the run's `folders.output`, else the pod's, else the saved one |
+| CLI `pull` | the saved one |
+| Auto sync | the pod's, else the saved one |
+| Generated rules after a run, from the volume or back from a storage | the run's, else the pod's, else the saved one |
+| Render pulls | the job's, else the pod's, else the saved one |
+| Approved and Published events, Download To This PC | the saved one (a destination typed by hand wins) |
+| Save in the Outputs window | the pod's, else the saved one |
+| Save in Explore and in a volume's files | the saved one |
+
+A set folder that is not there (drive unplugged) gets nothing, is not made again and is not replaced by the default. Changing the setting moves nothing;
+the app keeps reading the folders used before. A push still reads `ComfyUI-Shared/output`. Pods write where they always did.
+
 Detail: [ADR-046](ADR-046-auto-sync-and-the-volume-change-feed.md), [ADR-067](ADR-067-sync-source-and-targets.md),
 [ADR-069](ADR-069-sync-rules-per-event-destinations.md),
 [ADR-072](ADR-072-this-pc-as-an-event-destination.md).

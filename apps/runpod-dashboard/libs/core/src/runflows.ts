@@ -572,8 +572,8 @@ export async function afterRun(j: RunJob): Promise<void> {
   const volume = podvolume.recall(j.pod_id), graphs = j.results.filter((r) => r.state === 'done').map((r) => r.path)
   if (j.state === 'cancelled' || !volume || !graphs.length || mounts.dryRun(mounts.load())) return
   const { raise } = await import('./rungenerated.js')
-  const own = podconfigs.get(j.pod_id)?.folders['comfy-shared']
-  await raise({ volume_id: volume, shot: '', round: '', graphs, since: Date.parse(j.started_at), what: `run on ${j.pod_name}`, ...(own ? { shared: own } : {}) })
+  const cfg = podconfigs.get(j.pod_id), own = cfg?.folders['comfy-shared'], output = cfg?.output_folder
+  await raise({ volume_id: volume, shot: '', round: '', graphs, since: Date.parse(j.started_at), what: `run on ${j.pod_name}`, ...(own ? { shared: own } : {}), ...(output ? { output } : {}) })
 }
 export async function guardOverwrite(volumeId: string, base: string, paths: string[], o: Pick<RunOpts, 'overwriteOk' | 'preflight'>, fetchFn: typeof fetch): Promise<void> {
   const graphs = await Promise.all(paths.map(async (path) => ({ path, text: await fetchFn(`${base}/api/userdata/${encodeURIComponent(`workflows/${path}`)}`, { signal: AbortSignal.timeout(20_000) }).then((r) => (r.ok ? r.text() : null)).catch(() => null) })))

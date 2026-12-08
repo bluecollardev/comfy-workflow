@@ -5,7 +5,7 @@
       <label class="mb-0 text-nowrap" for="dl-dest">{{ $t('volumes.dlTo') }}</label>
       <BFormInput id="dl-dest" v-model.trim="dest" size="sm" :disabled="state === 'running'" data-testid="bucket-download-dest" @change="plan" />
     </div>
-    <div v-else class="text-body-secondary mb-1">{{ $t('volumes.dlToShared') }}</div>
+    <div v-else class="text-body-secondary mb-1">{{ $t('volumes.dlToShared', { dir: items[0]?.root || 'ComfyUI-Shared/output' }) }}</div>
     <div v-if="state === 'planning'" data-testid="bucket-download-planning"><BSpinner small class="me-2" />{{ $t('volumes.dlListing', { n: seen }) }}</div>
     <div v-else-if="state === 'ready'" data-testid="bucket-download-plan">
       {{ $t('volumes.dlPlan', { n: sum.files, size: fmt(sum.bytes), there: sum.there }) }}
@@ -26,7 +26,7 @@
 <script setup>
 /**
  * DownloadPanel: copy folders or files from a storage or a network volume to this PC (core sourcesync: planned first, nothing local is overwritten, weights never come).
- * `items` are { source, prefix, files?, dest }; several are one confirmation and one progress line. Give it a new :key for a new request. Closing it leaves a running download in the Queue.
+ * `items` are { source, prefix, files?, dest, root? }; several are one confirmation and one progress line. Give it a new :key for a new request. Closing it leaves a running download in the Queue.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { sourcesyncAPI } from '../api/sourcesync'

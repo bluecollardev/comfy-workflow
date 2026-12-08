@@ -79,6 +79,8 @@ export interface Deps {
   tail(volumeId: string): Promise<string>
   files(volumeId: string, entries: Entry[]): Promise<Remote[]>
   localRoot(podId: string): string | null
+  /** where this pod's outputs come down (docs/ADR-095) */
+  localOutput(podId: string): { dir: string | null; custom: boolean; problem: string }
   /** The mapped folders other than ComfyUI-Shared that exist on this PC (ADR-074): key and local path */
   mappedFolders(podId: string): { key: string; local: string }[]
   stat(abs: string): Promise<{ size: number; mtimeMs: number } | null>
@@ -109,12 +111,12 @@ async function remoteFiles(volumeId: string, entries: Entry[]): Promise<Remote[]
   return [...out.values()]
 }
 /** Straight from a running pod on the volume when there is one; files over one PUT, or with no pod, are read from the volume through this PC. */
-export async function sendToStorages(volumeId: string, storages: string[], files: storage.PodFile[], again: Set<string>, there?: storage.SendOpts['there']): Promise<string[]> {
+export async function sendToStorages(volumeId: string, storages: string[], files: storage.PodFile[], again: Set<string>, there?: storage.SendOpts['there'], pullTo?: storage.SendOpts['pullTo']): Promise<string[]> {
   const pod = (await publish.runningPodsOn(volumeId).catch(() => []))[0]
   const direct = pod ? files.filter((f) => f.bytes <= publish.PUT_MAX_BYTES) : [], relayed = files.filter((f) => !direct.includes(f))
   const out: string[] = []
-  if (pod && direct.length) out.push(...await storage.uploadFromPod('change', pod, direct, undefined, volumeId, { storages, again, ...(there ? { there } : {}) }))
-  if (relayed.length) out.push(...await storage.uploadFromVolume('change', volumeId, relayed, undefined, { storages, again, ...(there ? { there } : {}) }))
+  if (pod && direct.length) out.push(...await storage.uploadFromPod('change', pod, direct, undefined, volumeId, { storages, again, ...(there ? { there } : {}), ...(pullTo ? { pullTo } : {}) }))
+  if (relayed.length) out.push(...await storage.uploadFromVolume('change', volumeId, relayed, undefined, { storages, again, ...(there ? { there } : {}), ...(pullTo ? { pullTo } : {}) }))
   return out
 }
 const realDeps = (): Deps => ({
@@ -126,6 +128,12 @@ const realDeps = (): Deps => ({
   tail: (vol) => journal.tail(vol),
   files: remoteFiles,
   localRoot: (id) => mounts.folderRows(cfgOf(id)).find((r) => r.key === 'comfy-shared')?.local || mounts.folderRows(mounts.load()).find((r) => r.key === 'comfy-shared')?.local || null,   // a pod's own configuration saved without the folder follows the Default's
+  localOutput: (id) => {
+    const cfg = cfgOf(id)
+    if (cfg.output_folder || mounts.load().output_folder) return mounts.outputDest(cfg)
+    const r = deps.localRoot(id)
+    return { dir: r ? join(r, 'output') : null, custom: false, problem: '' }
+  },
   mappedFolders: (id) => mounts.folderRows(cfgOf(id)).filter((r) => r.local && r.exists && r.key !== 'comfy-shared' && r.key !== 'workflows' && cfgOf(id).sync_folders?.[r.key] !== false).map((r) => ({ key: r.key, local: r.local })),   // the Local PC card's switch: off = not pushed
   stat: async (abs) => { try { const s = await fsStat(abs); return s.isFile() ? { size: s.size, mtimeMs: s.mtimeMs } : null } catch { return null } },
   run: (req, send, signal) => syncrun.run(req, send, signal),
@@ -268,13 +276,14 @@ async function cycle(podId: string, mode: Mode): Promise<void> {
     rt.item.volume_id = vol; rt.item.pod_name = deps.podName(podId)
     // a pod following its volume brings files here only when This PC is one of the volume's Push destinations (a person's Sync Now still does)
     if (mode !== 'now' && store.via(podId) === 'volume' && !deps.sendsTo(vol).local) { Object.assign(rt.item, { state: 'idle', error: '', summary: "This PC is not ticked in the volume's Push" }); return }
-    const root = deps.localRoot(podId)
-    if (!root) { fail(rt, 'Map ComfyUI-Shared first: set the ComfyUI-Shared folder in Configuration, Folders (Default Configuration or this pod\'s own), so Auto sync knows where to put the files.'); return }
+    const root = deps.localRoot(podId) ?? '', to = deps.localOutput(podId), dirs = deps.pullDirs(podId)
+    // docs/ADR-095: an Output Folder that cannot take files stops the pull with the reason; nothing falls back to another place
+    if (to.custom && to.problem && dirs.includes('output')) { fail(rt, `Auto sync cannot pull: ${to.problem}`); return }
+    if (!root && (!to.custom || dirs.some((d) => d !== 'output'))) { fail(rt, 'Map ComfyUI-Shared first: set the ComfyUI-Shared folder in Configuration, Folders (Default Configuration or this pod\'s own), so Auto sync knows where to put the files.'); return }
     const key = `${vol}:${podId}`   // a cursor per pod on the volume: pods that pull different folders must not eat each other's events
     const existing = mode === 'enable'
     let cursor = store.loadState().cursors[key]
     if (!cursor && !existing) { cursor = await withDeadline(deps.tail(vol), PLAN_TIMEOUT_MS, 'The change journal'); store.updateState((x) => { x.cursors[key] = cursor! }) }
-    const dirs = deps.pullDirs(podId)
     // the feed after the cursor
     let next = cursor
     const events: journal.JournalEvent[] = []
@@ -318,7 +327,7 @@ async function cycle(podId: string, mode: Mode): Promise<void> {
     for (let i = 0; i < remote.length; i += CHUNK) {
       await Promise.all(remote.slice(i, i + CHUNK).map(async (f) => {
         try { journal.sharedPath(f.path) } catch { return }
-        const loc = await deps.stat(join(root, f.path))
+        const loc = await deps.stat(hereOf(podId, root, f.path))
         if (!loc) { toPull.push(f); return }
         if (loc.size === f.bytes) { synced[f.path] = { size: loc.size, mtime: loc.mtimeMs, remote_size: f.bytes, remote_modified: f.modified }; return }   // already here
         const m = manifest[f.path]
@@ -354,6 +363,12 @@ async function cycle(podId: string, mode: Mode): Promise<void> {
   } catch (e) {
     if (!transientFail(rt, podId, e)) fail(rt, (e as Error).message)
   } finally { if (!detached) rt.busy = false }
+}
+
+/** Where a file of the volume (relative to comfy-shared/) is on this PC: output/ in the Output Folder, the rest in ComfyUI-Shared (docs/ADR-095). */
+function hereOf(podId: string, root: string, rel: string): string {
+  const to = deps.localOutput(podId)
+  return to.dir && rel.startsWith('output/') ? join(to.dir, rel.slice('output/'.length)) : join(root, rel)
 }
 
 /** Nothing to pull: the cursor moves on, the files already here are noted in the manifest, and a "waiting" item goes back to idle. */
@@ -396,7 +411,7 @@ async function execute(rt: Rt, podId: string, cursorKey: string, held: Held): Pr
   let got = 0
   for (let i = 0; i < files.length; i += CHUNK) {
     await Promise.all(files.slice(i, i + CHUNK).map(async (f) => {
-      const loc = root ? await deps.stat(join(root, f.path)) : null
+      const loc = root || deps.localOutput(podId).custom ? await deps.stat(hereOf(podId, root, f.path)) : null
       if (loc) { landed[f.path] = { size: loc.size, mtime: loc.mtimeMs, remote_size: f.bytes, remote_modified: f.modified }; got += loc.size } else missing.push(f.path)
     }))
     await yieldLoop()

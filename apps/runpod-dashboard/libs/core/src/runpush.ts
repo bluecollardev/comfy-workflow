@@ -67,9 +67,9 @@ export async function runOutputs(volumeId: string, o: { shot: string; round: str
 
 export interface Sent { /** files not confirmed on every storage */ missing: PodFile[]; warnings: string[] }
 /** Send with Auto sync's uploader (a running pod on the volume sends its own files; else they are read from the volume) and say which did not arrive. The run wrote them just now, so a same-size file already there is written again. */
-export async function send(volumeId: string, storages: string[], files: PodFile[]): Promise<Sent> {
+export async function send(volumeId: string, storages: string[], files: PodFile[], pullTo?: { shared?: string; output?: string }): Promise<Sent> {
   const { sendToStorages } = await import('./autosync.js')
   const there = new Set<string>()
-  const warnings = await sendToStorages(volumeId, storages, files, new Set(files.map((f) => f.key)), (id, key) => { there.add(`${id}\n${key}`) })
+  const warnings = await sendToStorages(volumeId, storages, files, new Set(files.map((f) => f.key)), (id, key) => { there.add(`${id}\n${key}`) }, pullTo)
   return { missing: files.filter((f) => storages.some((id) => !there.has(`${id}\n${f.key}`))), warnings }
 }

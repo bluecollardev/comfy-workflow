@@ -14,6 +14,7 @@ import * as history from './history.js'
 import * as autosyncstore from './autosyncstore.js'
 import * as autogenerate from './autogenerate.js'
 import * as mounts from './mounts.js'
+import * as outputseen from './outputseen.js'
 import { queueFile } from './paths.js'
 import * as queueowner from './queueowner.js'
 import * as panama from './panama.js'
@@ -234,7 +235,7 @@ const realDeps: Deps = {
   pushTargets: () => storage.pushTargets(),
   outputRoots: (volumeId, graphs) => runpush.outputRoots(volumeId, graphs),
   runOutputs: (volumeId, o) => runpush.runOutputs(volumeId, o),
-  sendOutputs: (volumeId, storages, files) => runpush.send(volumeId, storages, files),
+  sendOutputs: (volumeId, storages, files, pullTo) => runpush.send(volumeId, storages, files, pullTo),
 }
 let deps: Deps = realDeps
 /** Tests replace the outside world; `reset()` puts the real one back. */
@@ -394,7 +395,7 @@ export function checkSync(o: Pick<ImportOpts, 'folders' | 'sync_before' | 'plate
   return { ...(folders ? { folders } : {}), before: { ...(plates ? { plates_approved_by: by } : {}) } }
 }
 type SyncChoice = ReturnType<typeof checkSync>
-const syncRec = (s: SyncChoice, volumeId: string): Pick<ImportRec, 'folders' | 'sync_before'> => ({ ...(s.folders ? { folders: s.folders } : {}), ...(s.before ? { sync_before: { volume_id: volumeId, ...s.before } } : {}) })
+const syncRec = (s: SyncChoice, volumeId: string): Pick<ImportRec, 'folders' | 'sync_before'> => (outputseen.remember(s.folders?.output), { ...(s.folders ? { folders: s.folders } : {}), ...(s.before ? { sync_before: { volume_id: volumeId, ...s.before } } : {}) })
 const syncWords = (s: SyncChoice): string => `${s.folders ? '; folders of its own for this import' : ''}${s.before ? `; sync before the run${s.before.plates_approved_by ? ` (plates: ${s.before.plates_approved_by})` : ''}` : ''}`
 /** The task that copies before the runs, queued with the import; the runs wait for it. */
 function addSyncTask(q: QueueFile, imp: ImportRec): string[] {
@@ -810,15 +811,20 @@ function raiseGenerated(t: Task, imp: ImportRec, j: runflows.RunJob): void {
   const graphs = j.results.filter((r) => r.state === 'done').map((r) => r.path), volume = volumeOfImport(imp)
   if (t.generated || !t.shot || !t.output_since || !graphs.length || !volume) return
   t.generated = deps.now().toISOString()
-  const shared = imp.folders?.local?.['comfy-shared']
+  const to = pullToOf(imp)
   // a storage the push sends this run to is the push's: the push runs only for a run that ended well
   const pushed = t.state === 'done' ? imp.push_to ?? [] : []
-  const r: rungenerated.Ran = { volume_id: volume, shot: t.shot, round: imp.round, graphs, since: Date.parse(t.output_since), what: `${imp.round} ${t.shot}`, task_id: t.id, ...(imp.sync_to_pc === false ? { to_pc: false } : {}), ...(pushed.length ? { pushed_to: pushed } : {}), ...(shared ? { shared } : {}) }
+  const r: rungenerated.Ran = { volume_id: volume, shot: t.shot, round: imp.round, graphs, since: Date.parse(t.output_since), what: `${imp.round} ${t.shot}`, task_id: t.id, ...(imp.sync_to_pc === false ? { to_pc: false } : {}), ...(pushed.length ? { pushed_to: pushed } : {}), ...(to ?? {}) }
   const key = `generated:${t.id}`
   pushing.set(key, Promise.resolve().then(() => deps.generated(r)).catch(() => undefined).finally(() => pushing.delete(key)))
 }
 
 // ----- where a run's outputs go (docs/ADR-094) -----
+/** The folders on this PC this import chose for itself (docs/ADR-095): its ComfyUI-Shared and its Output Folder; undefined when it chose neither. */
+function pullToOf(imp: ImportRec): { shared?: string; output?: string } | undefined {
+  const shared = imp.folders?.local?.['comfy-shared'], output = imp.folders?.output
+  return shared || output ? { ...(shared ? { shared } : {}), ...(output ? { output } : {}) } : undefined
+}
 const volumeOfImport = (imp: ImportRec): string => (imp.volume_id || mounts.load().network_volume_id || '').trim()
 /** Before the graphs are sent: when this run began and what it was asked to make; with Sync To This PC off, its outputs go on the list the automatic copies leave out. Never fails a run. */
 async function noteOutputs(t: Task, imp: ImportRec): Promise<void> {
@@ -859,8 +865,8 @@ async function runPush(t: Task, imp: ImportRec, push: PushStep, before?: storage
     if (!files.length) return problems.length ? end('failed', `The outputs could not be listed: ${problems[0]}`) : end('skipped', 'No new output files were found for this run: nothing was pushed.')
     if (t.kept_off) autosyncstore.keepOffPc({ task_id: t.id, volume_id: volume, shot: t.shot!, since: Date.parse(t.output_since!), folders: [...new Set(files.map((f) => `output/${f.key.slice(0, Math.max(0, f.key.lastIndexOf('/')))}`.replace(/\/$/, '')).filter((d) => d.split('/').length > 2))] }, deps.now().getTime())
     push.files = files.length; push.bytes = files.reduce((a, f) => a + f.bytes, 0)
-    let r = await deps.sendOutputs(volume, push.storages, files)
-    if (r.missing.length) r = await deps.sendOutputs(volume, push.storages, r.missing)   // once more: a pod that stopped mid-way is replaced by another, or by a read from the volume
+    let r = await deps.sendOutputs(volume, push.storages, files, pullToOf(imp))
+    if (r.missing.length) r = await deps.sendOutputs(volume, push.storages, r.missing, pullToOf(imp))   // once more: a pod that stopped mid-way is replaced by another, or by a read from the volume
     if (r.missing.length || problems.length) {
       push.missing = r.missing.length && r.missing.length <= 5000 && !problems.length ? r.missing : undefined
       const why = r.warnings[0] ?? problems[0] ?? 'the upload was cancelled, or the storage is switched off or not complete'
@@ -959,7 +965,7 @@ async function startOutputs(t: Task, imp: ImportRec): Promise<void> {
     const seqs = found.sequences
     if (!seqs.length) { post.state = 'skipped'; return outputNote(t, imp, `no new finished DPX or PNG sequences to generate${found.skipped.length ? ` (${found.skipped.map((x) => `${x.stem}: ${x.reason}`).slice(0, 3).join('; ')})` : ''}`) }
     // kind, codecs and colour come from the Default Configuration (renders.effectiveSettings), Convert To Rec.709 from this import (its `convert_rec709`, else the configuration's); the render stays on this pod, nothing is pulled
-    const r = await deps.startRender({ ...(imp.push_to?.length ? { skip_storages: imp.push_to } : {}), sequences: seqs, where: 'pod', pod_id: t.pod_id, pull: false, approved_by: imp.approved_by, skip_existing: true, ...(imp.convert_rec709 !== undefined ? { rec709: imp.convert_rec709 } : {}), ...((imp.colour_ins?.[t.shot] ?? imp.colour_in) ? { colour_in: (imp.colour_ins?.[t.shot] ?? imp.colour_in) as renders.StartRequest['colour_in'] } : {}), ...(imp.codecs ? { codecs: imp.codecs } : {}) })
+    const r = await deps.startRender({ ...(imp.push_to?.length ? { skip_storages: imp.push_to } : {}), ...(pullToOf(imp) ? { pull_to: pullToOf(imp)! } : {}), sequences: seqs, where: 'pod', pod_id: t.pod_id, pull: false, approved_by: imp.approved_by, skip_existing: true, ...(imp.convert_rec709 !== undefined ? { rec709: imp.convert_rec709 } : {}), ...((imp.colour_ins?.[t.shot] ?? imp.colour_in) ? { colour_in: (imp.colour_ins?.[t.shot] ?? imp.colour_in) as renders.StartRequest['colour_in'] } : {}), ...(imp.codecs ? { codecs: imp.codecs } : {}) })
     post.render_job_id = r.job_id
     ev(t, `Generate Outputs started on ${t.pod_name ?? t.pod_id}: ${seqs.length} sequence(s), render ${r.job_id}, named yes: ${imp.approved_by}`)
     history.record({ kind: 'change', area: 'queue', action: 'import generates outputs', what: `${imp.round} ${t.shot}`, detail: `${seqs.length} sequence(s) on ${t.pod_name ?? t.pod_id}; render ${r.job_id}`, approved_by: imp.approved_by } as never)

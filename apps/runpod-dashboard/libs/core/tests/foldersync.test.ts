@@ -485,6 +485,53 @@ describe('Generated from the queue', () => {
   })
 })
 
+describe('an import\'s own Output Folder (docs/ADR-095)', () => {
+  const own = () => { const d = join(dir, 'its renders'); mkdirSync(d, { recursive: true }); return d }
+  it('goes with its pod, its Generated, its videos and its push, and is not saved', async () => {
+    const output = own(), before = saved(), videos: { pull_to?: unknown }[] = [], pushes: unknown[] = []
+    const w = world({ runOutputs: async () => ({ files: FOUND, problems: [] }), sendOutputs: (async (...a: unknown[]) => { pushes.push(a[3]); return { missing: [], warnings: [] } }) as never,
+      newSequences: async () => ({ sequences: [{ dir: 'd', stem: 'a', first: 1, last: 2 } as never], skipped: [] }), startRender: (async (req: { pull_to?: unknown }) => { videos.push(req); return { job_id: 'rn1' } }) as never, renderJob: () => undefined })
+    await queue.importRound(ROUND, { ...OPTS, push_to: ['wasabi'], generate_outputs: true, sync_to_pc: true, folders: { output } })
+    w.pull = 'done'; await ticks(); await finishRun(w); await ticks()
+    expect(w.created).toEqual([{ output }])
+    expect(w.raised).toEqual([expect.objectContaining({ output })])
+    expect(videos).toEqual([expect.objectContaining({ pull_to: { output } })])
+    expect(saved()).toBe(before)
+  })
+  it('the next import has none of it', async () => {
+    const w = world()
+    await queue.importRound(ROUND, { ...OPTS, push_to: [], folders: { output: own() } })
+    w.pull = 'done'; await ticks(); await finishRun(w)
+    queue.reset(); queue.forget(); process.env.QUEUE_FILE = join(dir, 'q3')
+    const x = world()
+    await queue.importRound(ROUND, { ...OPTS, push_to: [] })
+    x.pull = 'done'; await ticks(); await finishRun(x)
+    expect(x.created).toEqual([undefined])
+    expect(x.raised[0].output).toBeUndefined()
+  })
+  it('one that cannot be used refuses the import before anything is queued', async () => {
+    world()
+    await expect(queue.importRound(ROUND, { ...OPTS, folders: { output: join(mirrorDir(), 'out') } })).rejects.toThrow(/mirror/)
+    expect(queue.list().tasks).toEqual([])
+  })
+  it('Generated hands it to this PC and to what a storage sends back', async () => {
+    wasabi(); syncrules.set(VOL, 'generated', [{ type: 'local' }, { type: 'storage', id: 'wasabi' }])
+    const got: unknown[] = []
+    listening()
+    rungenerated.setDeps({ runOutputs: async () => ({ files: FOUND, problems: [] }), runningPods: async () => [], toPc: (async (...a: unknown[]) => { got.push(a[3]) }) as never, fromVolume: (async (...a: unknown[]) => { got.push((a[4] as { pullTo?: unknown }).pullTo); return [] }) as never })
+    await rungenerated.raise({ ...ran, output: '/Volumes/R/out' })
+    expect(got).toEqual([expect.objectContaining({ output: '/Volumes/R/out' }), { output: '/Volumes/R/out' }])
+  })
+  it('a run by hand takes its pod\'s', async () => {
+    wasabi(); syncrules.set(VOL, 'generated', [{ type: 'local' }])
+    const output = own(), got: unknown[] = []
+    podconfigs.set('pod-by-hand', mounts.withFolders(mounts.load(), { output })); podvolume.remember('pod-by-hand', VOL)
+    rungenerated.setDeps({ runOutputs: async () => ({ files: FOUND, problems: [] }), toPc: (async (...a: unknown[]) => { got.push(a[3]) }) as never })
+    await runflows.afterRun({ id: 'run-1', pod_id: 'pod-by-hand', pod_name: 'mine', state: 'done', started_at: new Date(0).toISOString(), results: [{ path: 'a.json', state: 'done' }] } as never)
+    expect(got).toEqual([expect.objectContaining({ output })])
+  })
+})
+
 // ----- edge cases -----
 const odd = 'Mes Plans é ü 日本 (v2) & co'
 const push = (folders?: mounts.FolderOverride, more: Partial<syncrun.SyncRequest> = {}) => syncrun.planFor({ pod_id: `volume:${VOL}`, direction: 'push', ...(folders ? { folders } : {}), ...more })

@@ -12,8 +12,11 @@
  * Same file formats and the same derivations as the Python module it replaces (docs/ADR-005).
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { statfs } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { bad, CoreError } from './errors.js'
+import * as outputseen from './outputseen.js'
 import { mirrorDir, mountsFile } from './paths.js'
 import * as wanted from './wanted.js'
 import * as gpus from './gpus.js'
@@ -259,6 +262,8 @@ export interface MountsConfig {
   /** The VAE and diffusion model a pod's workflows use unless the pod has its own choice (ADR-042); '' = the graph's own */
   models: { vae: string; diffusion_model: string }
   pull_shared: string[]      // which ComfyUI-Shared subfolders a pull brings back down (default: output)
+  /** docs/ADR-095: where outputs come down on this PC; '' or absent: ComfyUI-Shared/output */
+  output_folder?: string
   /** Per mapped folder (project, plates, custom names): an explicit on or off for Sync and Auto Sync, set on the Local PC card. A folder not listed keeps its usual default (the project and ComfyUI-Shared on; plates only with a named yes; custom folders only when asked). */
   sync_folders: Record<string, boolean>
   sync_shared: string[]      // which ComfyUI-Shared subfolders a push carries: input, models, output, workflows (a pod's own configuration can differ from the default)
@@ -407,6 +412,7 @@ export function normalize(data: Partial<MountsConfig>): MountsConfig {
     ...data,
     folders: { ...d.folders, ...(data.folders || {}) },
     ...(data.containers !== undefined ? { containers: normalizeContainers(data.containers) } : {}),
+    ...(data.output_folder !== undefined ? { output_folder: String(data.output_folder ?? '').trim().replace(/(.)\/+$/, '$1') } : {}),
     custom: (data.custom || []).map(normalizeCustom),
     links: (data.links || []).map(normalizeLink),
     env: { ...(data.env || {}) },
@@ -468,6 +474,7 @@ export function save(cfg: MountsConfig): void {
   const file = mountsFile()
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n')
+  outputseen.remember(cfg.output_folder)
 }
 
 export function reset(): MountsConfig {
@@ -534,6 +541,54 @@ export function within(inner: string, outer: string): boolean {
 export function inMirror(local: string): boolean {
   if (!local) return false
   try { return within(local, mirrorDir()) } catch { return false }
+}
+
+// ----- the Output Folder on this PC (docs/ADR-095) -----
+/** The subfolders of ComfyUI-Shared that are inputs of a push or the app's own: outputs never go into one. */
+const NOT_FOR_OUTPUTS = ['input', 'models', 'node-packs', 'custom_nodes', 'workflows', 'temp']
+/** Why a folder cannot be the Output Folder of `cfg`; '' when it can. Whether it is there is not checked here (a drive may be unplugged when it is saved). */
+export function outputFolderProblem(dir: string, cfg: MountsConfig): string {
+  if (!isAbsolute(dir) || dir.split('/').includes('..') || /[\u0000-\u001f]/.test(dir)) return 'the Output Folder is a full folder path on this PC (no "..")'
+  if (resolve(dir) === '/' || resolve(dir) === resolve(homedir())) return 'the Output Folder cannot be the whole disk or the home folder: pick a folder in it'
+  try { if (statSync(dir) && !isDir(dir)) return `the Output Folder ${dir} is a file, not a folder` } catch { /* not there */ }
+  if (inMirror(dir) || within(mirrorDir(), dir)) return "the Output Folder cannot be, hold or be inside Binc's read-only mirror (projects/desktop/)"
+  const plates = cfg.folders.plates || '', project = cfg.folders.project || '', shared = cfg.folders['comfy-shared'] || ''
+  if (plates && (within(dir, plates) || within(plates, dir))) return 'the Output Folder and the plates folder cannot be inside one another'
+  if (project && within(project, dir)) return 'the Output Folder cannot be the project folder or hold it'
+  if (shared && within(shared, dir)) return 'the Output Folder cannot be ComfyUI-Shared or hold it'
+  const taken = shared ? NOT_FOR_OUTPUTS.find((d) => within(dir, join(shared, d))) : undefined
+  return taken ? `the Output Folder cannot be inside ComfyUI-Shared/${taken}` : ''
+}
+export interface OutputDest { /** where outputs come down; null when nothing says */ dir: string | null; /** an Output Folder is set */ custom: boolean; /** why nothing may be written there; '' when it may */ problem: string }
+/** Where outputs come down on this PC for `cfg` (a pod's or a run's, else the Default Configuration): its Output Folder, else the Default's, else ComfyUI-Shared/output. A set folder that is not there is a problem, never a silent fall back (an unplugged drive must not fill this disk). */
+export function outputDest(cfg: MountsConfig = load()): OutputDest {
+  return destOf(cfg, (cfg.output_folder || load().output_folder || '').trim())
+}
+/** The destination when `set` is the Output Folder ('' is none: ComfyUI-Shared/output). */
+function destOf(cfg: MountsConfig, set: string): OutputDest {
+  if (set) return { dir: set, custom: true, problem: outputFolderProblem(set, cfg) || (isDir(set) ? '' : `the Output Folder ${set} is not there (is its drive connected?)`) }
+  const shared = (cfg.folders['comfy-shared'] || '').trim()
+  if (!shared) return { dir: null, custom: false, problem: 'ComfyUI-Shared is not mapped on this PC' }
+  const dir = join(shared, 'output')
+  return { dir, custom: false, problem: inMirror(dir) ? "it is inside Binc's read-only mirror (projects/desktop/)" : '' }
+}
+/** Why nothing may be made at `dir` because it is in an Output Folder that is not there: making it again would fill this disk instead of the drive. '' when it may. */
+export function outputGone(dir: string): string {
+  const gone = [load().output_folder || '', ...outputseen.list()].find((f) => f && !isDir(f) && within(dir, f))
+  return gone ? `the Output Folder ${gone} is not there (is its drive connected?)` : ''
+}
+export interface OutputInfo extends OutputDest { free_bytes: number | null; default_dir: string | null }
+/** For the screens: the folder outputs would come down to (`typed` before it is saved; '' is ComfyUI-Shared/output), whether it can be used, and the free space of its drive. */
+export async function outputInfo(typed?: string): Promise<OutputInfo> {
+  const cfg = load(), d = destOf(cfg, String(typed ?? cfg.output_folder ?? '').trim().replace(/(.)\/+$/, '$1'))
+  const shared = (cfg.folders['comfy-shared'] || '').trim()
+  let free_bytes: number | null = null
+  if (d.dir) {
+    // the default folder is made on the first download: until then its parent says what is free; a set folder that is not there says nothing
+    const ask = isDir(d.dir) ? d.dir : !d.custom && shared && isDir(shared) ? shared : ''
+    if (ask) try { const s = await Promise.race([statfs(ask), new Promise<never>((_r, rej) => setTimeout(() => rej(new Error('slow')), 2000).unref())]); free_bytes = s.bavail * s.bsize } catch { /* a drive that does not answer: no figure */ }
+  }
+  return { ...d, free_bytes, default_dir: shared ? join(shared, 'output') : null }
 }
 
 /** The path the tree calls itself: the job files' `root:` line, else the structure master's `Root:`. */
@@ -642,14 +697,14 @@ export function volumeKeyOf(cfg: MountsConfig, name: string): string {
 
 // ----- one run's, or one pod's, folders (docs/ADR-095) -----
 /** What a new pod or one import changes of the Folders: nothing here is ever saved into the Default Configuration. Keys are folder keys (project, plates, comfy-shared, or a folder of your own). */
-export interface FolderOverride { local?: Record<string, string>; container?: Record<string, string>; sync?: Record<string, boolean>; sync_shared?: string[]; pull_shared?: string[] }
+export interface FolderOverride { local?: Record<string, string>; container?: Record<string, string>; sync?: Record<string, boolean>; sync_shared?: string[]; pull_shared?: string[]; /** this run's or pod's Output Folder on this PC; empty or absent: the saved one */ output?: string }
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 /** The override checked for shape; undefined when it changes nothing. */
 export function normalizeFolderOverride(raw: unknown): FolderOverride | undefined {
   if (raw === undefined || raw === null) return undefined
-  if (!isMap(raw)) throw bad('folders is { local, container, sync, sync_shared, pull_shared }')
-  const unknown = Object.keys(raw).filter((k) => !['local', 'container', 'sync', 'sync_shared', 'pull_shared'].includes(k))
-  if (unknown.length) throw bad(`folders: unknown field ${unknown.join(', ')} (local, container, sync, sync_shared, pull_shared)`)
+  if (!isMap(raw)) throw bad('folders is { local, container, sync, sync_shared, pull_shared, output }')
+  const unknown = Object.keys(raw).filter((k) => !['local', 'container', 'sync', 'sync_shared', 'pull_shared', 'output'].includes(k))
+  if (unknown.length) throw bad(`folders: unknown field ${unknown.join(', ')} (local, container, sync, sync_shared, pull_shared, output)`)
   const out: FolderOverride = {}
   for (const k of ['local', 'container'] as const) {
     const v = raw[k]
@@ -666,6 +721,10 @@ export function normalizeFolderOverride(raw: unknown): FolderOverride | undefine
     if (v === undefined) continue
     if (!Array.isArray(v) || v.some((x) => !(SYNC_SHARED as readonly string[]).includes(x as string))) throw bad(`folders.${k} is a list of ${SYNC_SHARED.join(', ')}`)
     out[k] = SYNC_SHARED.filter((x) => (v as string[]).includes(x))
+  }
+  if (raw.output !== undefined) {
+    if (typeof raw.output !== 'string') throw bad('folders.output is a folder path on this PC')
+    if (raw.output.trim()) out.output = raw.output.trim().replace(/(.)\/+$/, '$1')
   }
   return Object.keys(out).length ? out : undefined
 }
@@ -698,6 +757,7 @@ export function withFolders(cfg: MountsConfig, raw?: FolderOverride): MountsConf
   if (o.sync) next.sync_folders = { ...(next.sync_folders ?? {}), ...o.sync }
   if (o.sync_shared) next.sync_shared = o.sync_shared
   if (o.pull_shared) next.pull_shared = o.pull_shared
+  if (o.output) next.output_folder = o.output
   return validate(normalize(next))
 }
 
@@ -818,6 +878,7 @@ export function validate(cfg: MountsConfig): MountsConfig {
     if (c.container && !c.container.startsWith('/')) throw bad(`${c.name}: the pod path is absolute, not ${JSON.stringify(c.container)}`)
   }
   validateContainers(cfg)
+  if (cfg.output_folder) { const no = outputFolderProblem(cfg.output_folder, cfg); if (no) throw bad(no) }
   linksEnv(allLinks(cfg))
   if (cfg.default_gpu !== gpus.AUTO && !(cfg.default_gpu in gpus.GPUS)) throw bad(`default_gpu is auto or one of ${Object.keys(gpus.GPUS).join(', ')}, not ${JSON.stringify(cfg.default_gpu)}`)
   { const unknown = cfg.auto_cards.filter((k) => !(k in gpus.GPUS)); if (unknown.length) throw bad(`auto_cards are keys of the card table (${Object.keys(gpus.GPUS).join(', ')}), not ${unknown.map((k) => JSON.stringify(k)).join(', ')}`) }

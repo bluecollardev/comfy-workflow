@@ -13,6 +13,7 @@ const ipc = core && {
   preview: (config) => core.invoke('mounts', 'preview', [config]),
   dirs: (path = '', hidden = false, filter = '') => core.invoke('mounts', 'dirs', [path, hidden, filter]),
   volumes: () => core.invoke('mounts', 'volumes', []),
+  outputInfo: (folder = '') => core.invoke('mounts', 'outputInfo', [folder]),
 }
 
 const http = {
@@ -35,6 +36,10 @@ const http = {
   // Folder picker: subfolders of a folder on this PC; empty path = home.
   async dirs(path = '', hidden = false, filter = '') {
     const { data } = await axios.get(`${API_BASE}/fs/dirs`, { params: { path, hidden, ...(filter ? { filter } : {}) } })
+    return data
+  },
+  async outputInfo(folder = '') {
+    const { data } = await axios.get(`${API_BASE}/fs/output-info`, { params: { folder } })
     return data
   },
   // The mounted volumes (v1.5.1): name, path, link, target, size_bytes, free_bytes, readable, reason

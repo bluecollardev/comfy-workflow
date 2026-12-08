@@ -37,7 +37,7 @@ export const SECTIONS: Record<SectionKey, SectionDef> = {
   mcp_connections: { label: 'MCP connections (the console this app uses)', fields: [] },
   repositories: { label: 'Repositories and accounts', fields: [] },
   wanted_models: { label: 'Wanted models (names, to load onto a Shared volume)', fields: ['wanted_models'] },
-  folders: { label: 'Folders', fields: ['folders', 'custom'], machine: true },
+  folders: { label: 'Folders', fields: ['folders', 'custom', 'output_folder'], machine: true },
   panama: { label: 'Panama bucket, region and profile', fields: [] },
   publish: { label: 'Publishing (S3 destination and Slack settings, no keys, no webhook)', fields: [] },
   governance: { label: 'Agent rules (system-wide)', fields: [] },
@@ -47,7 +47,7 @@ export const SECTIONS: Record<SectionKey, SectionDef> = {
   secrets: { label: 'Keys and tokens', fields: [] },
 }
 export const SECTION_KEYS = Object.keys(SECTIONS) as SectionKey[]
-const CONFIG_KEYS = new Set<string>(['auto_publish', 'outputs', 'edl', 'delivery_prepare', 'folders', 'custom', 'network_volume_id', 'shared_volume_id', 'volume_order', 'mount_path', 'data_center_id', 'links', 'env', 'apply_by_default', 'pull_any_card', 'default_gpu', 'auto_cards', 'import_max_pods', 'import_cost_cap_usd', 'import_cap_enabled', 'required', 'image', 'registry_auth_id', 'idle_stop_minutes', 'models', 'wanted_models', 'pull_shared', 'sync_shared', 'sync_folders', 'containers', 'sync_parallel', 's3_single_part', 'auto_sync', 'render', 'sync_exclude', 'sync_exclude_delete', 'folder_excludes', 'dry_run', 'mcp_http'])
+const CONFIG_KEYS = new Set<string>(['auto_publish', 'outputs', 'edl', 'delivery_prepare', 'folders', 'custom', 'network_volume_id', 'shared_volume_id', 'volume_order', 'mount_path', 'data_center_id', 'links', 'env', 'apply_by_default', 'pull_any_card', 'default_gpu', 'auto_cards', 'import_max_pods', 'import_cost_cap_usd', 'import_cap_enabled', 'required', 'image', 'registry_auth_id', 'idle_stop_minutes', 'models', 'wanted_models', 'pull_shared', 'sync_shared', 'sync_folders', 'containers', 'output_folder', 'sync_parallel', 's3_single_part', 'auto_sync', 'render', 'sync_exclude', 'sync_exclude_delete', 'folder_excludes', 'dry_run', 'mcp_http'])
 const TOP_KEYS = new Set(['format', 'version', 'exported_at', 'app_version', 'config', 'panama', 'publish', 'needs', 'governance', 'mcp_connections', 'repositories', 'storages', 'sync_rules', 'auto_sync_volumes', 'secrets_included', 'secrets', 'secrets_set', 'env_omitted', 'not_exported'])
 /** Listed in every export, so a reader knows what to set up again by hand. */
 export const NOT_EXPORTED = ['the no-spend switch (dry_run)', 'per-pod configurations', 'per-pod model choices (a pod id means nothing on another machine; the defaults travel)', 'adapter code you wrote (*.mjs; storage adapters travel as the storages section)', 'which pod a repository is cloned onto (pod ids are not portable; the repository list itself travels)']
@@ -175,6 +175,7 @@ const checkType = (key: string, v: unknown): string | null => {
     case 'sync_exclude': return strArr(v) ? null : 'sync_exclude must be a list of patterns (text)'
     case 'sync_shared': case 'pull_shared': return strArr(v) ? null : `${key} must be a list of folder names`
     case 'folders': return isObj(v) && Object.values(v).every(str) ? null : 'folders must map names to paths (text)'
+    case 'output_folder': return str(v) ? null : 'output_folder is a folder path on this PC (text)'
     case 'containers': return isObj(v) && Object.values(v).every(str) ? null : 'containers must map folder names to pod paths (text)'
     case 'sync_folders': return isObj(v) && Object.values(v).every((x) => typeof x === 'boolean') ? null : 'sync_folders must map folder names to true or false'
     case 'required': return isObj(v) && Object.values(v).every((x) => typeof x === 'boolean') ? null : 'required must map folder names to true or false'
@@ -414,7 +415,7 @@ function buildPlan(file: unknown): { plan: ImportPlan; secrets: ParsedSecrets | 
       ;(incoming as Record<string, unknown>).env = { ...keep, ...(incoming.env as object) }
     }
     const changed = !same(cur, incoming)
-    const mirror = key === 'folders' ? [...Object.values(normalized.folders), ...normalized.custom.map((c) => c.local)].some((p) => p && mounts.inMirror(p)) : false
+    const mirror = key === 'folders' ? [...Object.values(normalized.folders), ...normalized.custom.map((c) => c.local), normalized.output_folder ?? ''].some((p) => p && mounts.inMirror(p)) : false
     plan.sections.push({
       key, label: def.label, changed, current: cur, incoming, machine_specific: !!def.machine, account_specific: !!def.account, default_checked: changed && !def.machine && !err, error: err,
       note: [(mirror ? 'A folder in this file points into Binc\'s read-only mirror: a run will not write there (it falls back to ~/ComfyUI-Shared in dev mode, and is refused in prod).' : def.machine ? 'Paths from another machine.' : def.account ? 'Ids that belong to the exporting RunPod account; they may not exist in yours.' : null), key === 'pod_defaults' && apWasOn ? 'Auto-publish will be imported turned OFF (a standing approval never travels: a person turns it on again in the window).' : null, key === 'pod_defaults' && genWasOn ? 'Auto-generate will be imported turned OFF and on this PC: an import never switches on spend.' : null].filter(Boolean).join(' ') || null,

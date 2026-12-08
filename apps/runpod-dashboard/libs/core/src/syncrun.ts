@@ -172,6 +172,10 @@ export function planFor(request: SyncRequest, warn: (msg: string) => void = () =
   const only = new Set(req.only || [])
   // docs/ADR-095: Binc's mirror is never a place a pull writes
   const outside = (steps: sync.Step[]) => steps.filter((s) => { const no = mounts.inMirror(s.local); if (no) warn(`skip ${s.key}: ${s.local} is inside Binc's read-only mirror (projects/desktop/)`); return !no })
+  if (req.direction === 'pull') {
+    const to = mounts.outputDest(cfg), asked = req.paths ? req.paths.some((p) => p.startsWith('output/')) : !only.size || only.has('output')
+    if (to.custom && to.problem && asked && (cfg.pull_shared ?? mounts.PULL_SHARED_DEFAULT).includes('output')) throw bad(`Not pulled: ${to.problem}`)
+  }
   if (req.paths) {   // a files filter touches ComfyUI-Shared only: never the project tree, the plates or the repo's workflows
     if (req.direction === 'pull') return outside(sync.pullPlan(cfg, [], new Set()).filter((s) => stepPaths(req, s).length))
     return sync.plan(cfg, new Set(['comfy-shared']), false).filter((s) => s.key === 'comfy-shared')

@@ -25,13 +25,16 @@
         </div>
       </div>
     </template>
+    <OutputFolderField class="border-top pt-2 mt-1" :model-value="modelValue?.output || ''" :fallback="config?.output_folder || savedOutput" :shared="sharedLocal" :hint="$t('outputFolder.hintHere')" @update:model-value="emit('update:modelValue', withOutput(modelValue, $event))" />
   </div>
 </template>
 
 <script setup>
 /** The folder list of the new-pod form and Import Rounds (docs/ADR-095): filled from the Default Configuration; what is changed here is for this pod or this run only. */
 import { computed, useId } from 'vue'
-import { SHARED, isOverridden, savedTick, sharedOf, tickOf, withShared, withValue } from '../utils/folderoverride'
+import { SHARED, isOverridden, savedTick, sharedOf, tickOf, withOutput, withShared, withValue } from '../utils/folderoverride'
+import OutputFolderField from './OutputFolderField.vue'
+import { useMountsStore } from '../stores/mounts'
 import { t } from '../i18n'
 
 const props = defineProps({
@@ -43,6 +46,10 @@ const emit = defineEmits(['update:modelValue'])
 const uid = useId()
 const SHARED_ROWS = [{ field: 'sync_shared', id: 'up', label: 'up' }, { field: 'pull_shared', id: 'down', label: 'down' }]
 const rows = computed(() => props.folders.filter((r) => r.key !== 'workflows'))
+const mounts = useMountsStore()
+// a pod's own configuration without an Output Folder uses the Default Configuration's
+const savedOutput = computed(() => mounts.config?.output_folder || '')
+const sharedLocal = computed(() => props.modelValue?.local?.['comfy-shared'] ?? props.folders.find((r) => r.key === 'comfy-shared')?.local ?? '')
 const label = (r) => (r.key === 'comfy-shared' ? 'ComfyUI-Shared' : r.key === 'project' ? t('volumes.folderProject') : r.key === 'plates' ? t('volumes.folderPlates') : r.key === 'custom-nodes' ? t('config.folder.custom-nodes') : r.key)
 const set = (map, key, value, saved) => emit('update:modelValue', withValue(props.modelValue, map, key, value, saved))
 </script>

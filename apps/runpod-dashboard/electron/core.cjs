@@ -77,6 +77,7 @@ const TABLE = {
     get: (c) => c.mounts.payload(c.mounts.load()),
     put: (c, cfg) => c.mounts.put(cfg),
     preview: (c, cfg) => c.mounts.preview(cfg),
+    outputInfo: (c, typed) => c.mounts.outputInfo(typed === undefined || typed === null ? undefined : String(typed)),   // docs/ADR-095: a read: the folder, why not, free space
     reset: (c) => c.mounts.payload(c.mounts.reset()),
     env: (c) => c.mounts.envLines(c.mounts.load()),
     dirs: (c, p, hidden, filter) => c.listDirs(p || '', !!hidden, String(filter || '')),   // async with a 15 s timeout and a 2,000-folder cap; `filter` narrows a huge folder before the cap

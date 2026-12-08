@@ -56,7 +56,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import LazyMedia from './LazyMedia.vue'
 import OutputViewerModal from './OutputViewerModal.vue'
 import DownloadPanel from './DownloadPanel.vue'
-import { sharedDir } from '../utils/shareddir'
+import { outputPlace } from '../utils/shareddir'
 import { kindOf, viewUrl } from '../utils/outputs'
 import { panamaAPI } from '../api/panama'
 import { storageAPI } from '../api/storage'
@@ -108,8 +108,8 @@ const dl = ref(null)
 let asked = 0
 async function ask(folder, file) {
   dl.value = null
-  const shared = await sharedDir()
-  dl.value = { key: ++asked, label: file ? `${folder}${file}` : folder || props.bucket, items: [{ source: { type: 'storage', storage_id: props.storageId || 'panama-s3' }, prefix: folder, ...(file ? { files: [file] } : {}), dest: shared ? `${shared}/output/${folder}`.replace(/\/$/, '') : '' }] }
+  const { dir } = await outputPlace()
+  dl.value = { key: ++asked, label: file ? `${folder}${file}` : folder || props.bucket, items: [{ source: { type: 'storage', storage_id: props.storageId || 'panama-s3' }, prefix: folder, ...(file ? { files: [file] } : {}), dest: dir ? `${dir}/${folder}`.replace(/\/$/, '') : '' }] }
 }
 watch(() => props.open, (o) => { if (!o) { dl.value = null; viewing.value = null } })
 </script>

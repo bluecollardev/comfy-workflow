@@ -100,11 +100,15 @@ function normSource(raw: unknown): Source {
 function unitsOf(source: Source, prefix: string, destDir: string | undefined, cfg: mounts.MountsConfig): Unit[] {
   // docs/ADR-095: Binc's mirror is never a place a pull writes, however it is mapped
   const mapped = (n: string) => (cfg.folders[n] || '').trim(), local = (n: string) => (mounts.inMirror(mapped(n)) ? '' : mapped(n)), why = (n: string) => (mounts.inMirror(mapped(n)) ? MIRROR : NOT_MAPPED)
-  if (source.type === 'storage') return [{ listPrefix: prefix, relStrip: prefix, subStrip: prefix, root: destDir ?? (local('comfy-shared') ? join(local('comfy-shared'), 'output') : null), ...(destDir || local('comfy-shared') ? {} : { reason: why('comfy-shared') }) }]
+  // docs/ADR-095: what is an output goes into the Output Folder when one is set
+  const to = mounts.outputDest(cfg), outRoot = to.custom ? (to.problem ? null : to.dir) : local('comfy-shared') ? join(local('comfy-shared'), 'output') : null
+  if (source.type === 'storage') return [{ listPrefix: prefix, relStrip: prefix, subStrip: prefix, root: destDir ?? outRoot, ...(destDir || outRoot ? {} : { reason: to.custom ? to.problem : why('comfy-shared') }) }]
   if (destDir) return [{ listPrefix: prefix, relStrip: prefix, subStrip: prefix, root: destDir }]
   // where each mapped folder is on the volume: its pod path (docs/ADR-095), `<name>/` unless it was changed
   const at = new Map(MAPPED.map((n) => [n as string, mounts.volumeKeyOf(cfg, n)]))
   if (!prefix) return MAPPED.map((n) => ({ listPrefix: at.get(n)!, relStrip: '', subStrip: at.get(n)!, root: local(n) || null, ...(local(n) ? {} : { reason: why(n) }) }))
+  // one folder inside output/: it goes into the Output Folder whole
+  if (to.custom && prefix.startsWith(`${at.get('comfy-shared')!}output/`)) return [{ listPrefix: prefix, relStrip: prefix, subStrip: `${at.get('comfy-shared')!}output/`, root: outRoot, ...(outRoot ? {} : { reason: to.problem }) }]
   const top = [...at].find(([, key]) => prefix.startsWith(key))?.[0], ok = !!top && !!local(top)
   return [{ listPrefix: prefix, relStrip: prefix, subStrip: top ? at.get(top)! : `${prefix.split('/')[0]}/`, root: ok ? local(top!) : null, ...(ok ? {} : { reason: top ? why(top) : NOT_MAPPED }) }]
 }
@@ -136,11 +140,13 @@ export async function plan(req: Req): Promise<{ plan_id: string }> {
     dest_dir = String(r.dest_dir).replace(/(.)\/+$/, '$1')
     if (!absDir(dest_dir)) throw bad('dest_dir must be a full folder path on this PC (no "..")')
     if (mounts.inMirror(dest_dir)) throw bad(`dest_dir is ${MIRROR}`)
+    const gone = mounts.outputGone(dest_dir)
+    if (gone) throw bad(`Not downloaded: ${gone}`)
     if (source.type === 'volume' && !prefix) throw bad('dest_dir with a volume needs a prefix naming one folder (the mapped folders are used otherwise)')
   }
   if (r.files !== undefined && (!Array.isArray(r.files) || !r.files.length || r.files.some((x) => typeof x !== 'string' || !x || x.includes('/')))) throw bad('files is a list of file names in the prefix folder')
   sourceOf(source)   // refuses early: a storage that is not ready, or not of this kind
-  if (source.type === 'storage' && !dest_dir && !(mounts.load().folders['comfy-shared'] || '').trim()) throw bad('No local folder is mapped for a storage download: map ComfyUI-Shared in Default Configuration, or give dest_dir.')
+  if (source.type === 'storage' && !dest_dir && !(mounts.load().folders['comfy-shared'] || '').trim() && !mounts.load().output_folder) throw bad('No local folder is mapped for a storage download: map ComfyUI-Shared in Default Configuration, or give dest_dir.')
   const id = `ss-plan-${deps.now().toString(36)}-${(++seq).toString(36)}`
   for (const [k, p] of plans) if (deps.now() - p.at > PLAN_KEEP_MS) plans.delete(k)
   const rec: PlanRec = { id, req: { source, prefix, skip: (r.skip_folders ?? []).map(String), ...(r.files ? { only: r.files.map(String) } : {}), ...(dest_dir ? { dest_dir } : {}) }, ac: new AbortController(), state: 'listing', seen: 0, todo: [], done: new Set(), at: deps.now() }
@@ -173,7 +179,11 @@ async function listUnit(rec: PlanRec, u: Unit, sig: AbortSignal, base: number): 
 
 async function doPlan(rec: PlanRec): Promise<void> {
   const { source, prefix, dest_dir } = rec.req, sig = rec.ac.signal, skipSet = rec.req.skip
-  const units = unitsOf(source, prefix, dest_dir, mounts.load())
+  const cfg = mounts.load(), units = unitsOf(source, prefix, dest_dir, cfg)
+  // docs/ADR-095: from a volume, comfy-shared/output/... lands in the Output Folder, not in ComfyUI-Shared
+  const to = mounts.outputDest(cfg), outputKey = `${mounts.volumeKeyOf(cfg, 'comfy-shared')}output/`
+  const redirect = source.type === 'volume' && !dest_dir && to.custom && !units.some((u) => u.subStrip === outputKey)
+  let redirected = false
   const skipped = (rel: string): boolean => { const s0 = rel.split('/')[0]; return skipSet.some((s) => { const t = s.replace(/\/+$/, ''); return t === s0 || (t.includes('/') && (rel === t || rel.startsWith(`${t}/`))) }) }
   const folders = new Map<string, Folder>(), todo: Item[] = [], conflictNames: string[] = [], unsafeNames: string[] = []
   let files = 0, bytes = 0, weights = 0, thereF = 0, thereB = 0, copyB = 0, conflictN = 0, unsafeN = 0, listed = 0
@@ -191,13 +201,15 @@ async function doPlan(rec: PlanRec): Promise<void> {
       if (publish.isWeight(rel)) { weights++; continue }
       const f = folders.get(top) ?? { name: top, files: 0, bytes: 0, skipped: false }
       f.files++; f.bytes += k.bytes; folders.set(top, f)
-      if (!u.root) { f.skipped = true; f.reason = u.reason ?? NOT_MAPPED; continue }
+      const isOutput = redirect && k.key.startsWith(outputKey), root = isOutput ? (to.problem ? null : to.dir) : u.root
+      if (!root) { f.skipped = true; f.reason = isOutput ? to.problem : u.reason ?? NOT_MAPPED; continue }
       if (top !== TOP_NAME && skipSet.some((x) => x.replace(/\/+$/, '') === top)) { f.skipped = true; continue }
       if (skipped(rel)) continue
-      const sub = k.key.slice(u.subStrip.length)
+      const sub = k.key.slice(isOutput ? outputKey.length : u.subStrip.length)
       if (!safeSub(sub)) { unsafeN++; if (unsafeNames.length < MAX_NAMES) unsafeNames.push(rel.slice(0, 120)); continue }
       files++; bytes += k.bytes
-      checks.push({ it: { key: k.key, root: u.root, sub, bytes: k.bytes }, rel })
+      if (isOutput) redirected = true
+      checks.push({ it: { key: k.key, root, sub, bytes: k.bytes }, rel })
     }
     if (u.root && !needs.has(u.root)) needs.set(u.root, 0)
     for (let i = 0; i < checks.length; i += 64) {
@@ -211,12 +223,12 @@ async function doPlan(rec: PlanRec): Promise<void> {
     }
   }
   if (sig.aborted) throw new CoreError(499, 'The plan was cancelled')
-  const roots = [...new Set(units.filter((u) => u.root).map((u) => u.root as string))]
+  const roots = [...new Set([...units.filter((u) => u.root).map((u) => u.root as string), ...(redirected ? [to.dir!] : [])])]
   const sp = await space([...needs].map(([root, b]) => ({ root, bytes: b })))
   const single = roots.length === 1 ? roots[0] : ''
-  const named = units.filter((u) => u.root && source.type === 'volume' && !dest_dir).map((u) => ({ name: u.subStrip.replace(/\/+$/, ''), dir: u.root as string }))
+  const named = [...units.filter((u) => u.root && source.type === 'volume' && !dest_dir).map((u) => ({ name: u.subStrip.replace(/\/+$/, ''), dir: u.root as string })), ...(redirected ? [{ name: outputKey.replace(/\/+$/, ''), dir: to.dir! }] : [])]
   const p: Plan = {
-    plan_id: rec.id, source: sourceOf(source), prefix, dest: { dir: single, ...(roots.length > 1 ? { note: 'Each top-level folder goes to its mapped folder on this PC', dirs: named } : roots.length === 0 ? { note: units[0]?.reason ?? NOT_MAPPED } : source.type === 'storage' && !dest_dir ? { note: 'The mapped ComfyUI-Shared output folder' } : source.type === 'volume' && !dest_dir && named.length === 1 ? { note: `The folder mapped for ${named[0].name}`, dirs: named } : {}) },
+    plan_id: rec.id, source: sourceOf(source), prefix, dest: { dir: single, ...(roots.length > 1 ? { note: 'Each top-level folder goes to its mapped folder on this PC', dirs: named } : roots.length === 0 ? { note: units[0]?.reason ?? NOT_MAPPED } : source.type === 'storage' && !dest_dir ? { note: to.custom ? 'The Output Folder' : 'The mapped ComfyUI-Shared output folder' } : source.type === 'volume' && !dest_dir && named.length === 1 ? { note: `The folder mapped for ${named[0].name}`, dirs: named } : {}) },
     files, bytes, to_copy: { files: todo.length, bytes: copyB }, already_there: { files: thereF, bytes: thereB }, conflicts: { files: conflictN, names: conflictNames }, unsafe: { files: unsafeN, names: unsafeNames },
     excluded_weights: weights, folders: [...folders.values()].map((f) => ({ ...f, ...(dirOf(f, units) ? { dir: dirOf(f, units) } : {}) })).sort((a, b) => a.name.localeCompare(b.name)), free_bytes: sp.free, can_start: false,
   }
@@ -284,6 +296,8 @@ async function fetchOne(it: Item, src: { bucket: string; env: Record<string, str
   let tmp = ''
   try {
     if (!safeSub(it.sub) || !absDir(it.root)) return { ok: false, error: 'refused: an unsafe path' }
+    const gone = mounts.outputGone(it.root)
+    if (gone) return { ok: false, error: gone }
     await mkdir(it.root, { recursive: true })
     const real = await realpath(it.root), parts = it.sub.split('/')
     let cur = real

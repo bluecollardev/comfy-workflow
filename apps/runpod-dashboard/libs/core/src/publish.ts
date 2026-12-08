@@ -13,6 +13,7 @@ import * as history from './history.js'
 import * as jobsregistry from './jobsregistry.js'
 import * as failures from './failures.js'
 import * as mounts from './mounts.js'
+import * as outputroots from './outputroots.js'
 import * as panama from './panama.js'
 import * as podpull from './podpull.js'
 import * as podram from './podram.js'
@@ -70,6 +71,8 @@ export interface Deps {
   fetch: typeof fetch
   /** the local ComfyUI-Shared output/ folder, or null when none is mapped */
   outputRoot(): string | null
+  /** every folder local outputs are read from, the current one first (docs/ADR-095) */
+  outputRoots(): string[]
   parallel(): number
   /** the volume the backfill scans (the Shared volume, else the network volume) */
   volumeId(): string
@@ -119,7 +122,8 @@ const defaults = (): Deps => ({
   now: () => Date.now(),
   aws: (a, e, o) => podpull.defaultAws(a, e, o),
   fetch: (u, i) => fetch(u, i),
-  outputRoot: () => { const r = mounts.folderRows(mounts.load()).find((x) => x.key === 'comfy-shared')?.local; return r ? join(r, 'output') : null },
+  outputRoot: () => mounts.outputDest().dir,
+  outputRoots: () => outputroots.roots(deps.outputRoot()),
   parallel: () => syncrun.parallelFor(''),
   volumeId: () => { const c = mounts.load(); return (c.shared_volume_id || c.network_volume_id || '').trim() },
   volumeKeys: (v, prefix, o) => o ? podpull.listVolumeKeysChunked(v, prefix, { ...o, keep: 5_000_000, hardLimit: 5_000_000 }).then((r) => (r ? r.keys : null)) : podpull.listVolumeKeys(v, prefix, { recursive: true }),
@@ -506,7 +510,7 @@ const cleanRel = (p: unknown): string | null => {
   if (t.includes('\0') || t.startsWith('/') || /^[A-Za-z]:/.test(t) || t.split('/').some((x) => x === '..' || x === '')) return t === '' ? '' : null
   return t
 }
-const root = (): string => { const r = deps.outputRoot(); if (!r) throw bad('The ComfyUI-Shared folder is not mapped on this PC (Default Configuration): there is no local output/ to publish from'); return r }
+const readRoots = (): string[] => { const r = deps.outputRoots(); if (!r.length) throw bad('The ComfyUI-Shared folder is not mapped on this PC (Default Configuration): there is no local output/ to publish from'); return r }
 /** Refuses a path whose folders (not just the last part) are links: a link could lead outside output/. */
 async function assertNoLinks(base: string, rel: string): Promise<void> {
   let cur = base
@@ -515,15 +519,18 @@ async function assertNoLinks(base: string, rel: string): Promise<void> {
 export async function local(o: { dir?: string } = {}): Promise<{ dir: string; parent: string; entries: LocalEntry[]; truncated?: number }> {
   const dir = cleanRel(o?.dir ?? '')
   if (dir === null) throw bad('dir is a folder inside output/ (no .. and no leading slash)')
-  const base = root()
-  try { await assertNoLinks(base, dir) } catch (e) { if (e instanceof CoreError) throw e; throw new CoreError(404, `${dir || 'output'} is not on this PC`) }
-  let names: import('node:fs').Dirent[]
-  try { names = await readdir(join(base, dir), { withFileTypes: true }) } catch { throw new CoreError(404, `${dir || 'output'} is not on this PC`) }
-  const visible = names.filter((d) => !d.isSymbolicLink()).sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
+  // the folder in each place local outputs are in, the current Output Folder first (docs/ADR-095)
+  const holding: string[] = []
+  let linked: CoreError | null = null
+  for (const base of readRoots()) { try { await assertNoLinks(base, dir); holding.push(base) } catch (e) { if (e instanceof CoreError) linked ??= e } }
+  const found = await outputroots.readdirAll(dir, holding)
+  if (!found) throw linked ?? new CoreError(404, `${dir || 'output'} is not on this PC`)
+  const from = new Map(found.map((x) => [x.entry.name, x.root]))
+  const visible = found.map((x) => x.entry).filter((d) => !d.isSymbolicLink()).sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
   const cut = visible.slice(0, LIST_CAP), entries: LocalEntry[] = []
   for (let i = 0; i < cut.length; i += 100) {
     entries.push(...await Promise.all(cut.slice(i, i + 100).map(async (d) => {
-      const s = await lstat(join(base, dir, d.name)).catch(() => null)
+      const s = await lstat(join(from.get(d.name)!, dir, d.name)).catch(() => null)
       return { name: d.name, path: dir ? `${dir}/${d.name}` : d.name, dir: d.isDirectory(), bytes: d.isDirectory() ? 0 : s?.size ?? 0, modified: s ? s.mtime.toISOString() : '', weight: !d.isDirectory() && isWeight(d.name) }
     })))
     await yieldLoop()
@@ -545,14 +552,14 @@ const tcMap = (v: unknown): Record<string, string> => {
 /** Each DPX sequence of the return judged on its own: its start timecode (field, DPX header, EDL), its frame count against the EDL cut, whether the EDL has it at all. A held-back sequence's files (and its movie) are marked `blocked`; the others go on. */
 /** A round named `_TEST_...` (case-sensitive) is a test: the frame count is not checked against the EDL (a warning, a manifest note); everything else stays a block. A real round has no override like it. */
 export const isTestRound = (round: string | null | undefined): boolean => typeof round === 'string' && round.startsWith('_TEST_')
-async function judgeSequences(items: PlanItem[], kiOf: Map<PlanItem, layout.KeyInfo>, base: string, req: { edl_override?: unknown; start_timecodes?: unknown }, round: string | null): Promise<PubSeq[]> {
+async function judgeSequences(items: PlanItem[], kiOf: Map<PlanItem, layout.KeyInfo>, at: string[], req: { edl_override?: unknown; start_timecodes?: unknown }, round: string | null): Promise<PubSeq[]> {
   await edl.ensure()
   const ov = overrideMap(req.edl_override), tcs = tcMap(req.start_timecodes), groups = new Map<string, { ki: layout.KeyInfo; n: number; first: PlanItem }>()
   for (const it of items) { const ki = kiOf.get(it); if (!ki || ki.role !== 'dpx' || it.skip === 'missing' || it.skip === 'weights') continue; const g = groups.get(ki.stem); if (g) g.n++; else groups.set(ki.stem, { ki, n: 1, first: it }) }
   const R = groups.size ? await import('./renders.js') : null, out: PubSeq[] = [], held = new Map<string, string>()
   for (const [stem, g] of groups) {
     let headerTc: string | null = null
-    if (g.first.source !== 'volume' && base) { const hb = await readHeadBytes(join(base, g.first.path)); headerTc = (hb && R ? R.parseDpxInfo(hb) : null)?.timecode ?? null }
+    if (g.first.source !== 'volume' && at.length) { const hb = await readHeadBytes(outputroots.find(g.first.path, at)); headerTc = (hb && R ? R.parseDpxInfo(hb) : null)?.timecode ?? null }
     const a = tunnelj.assess({ name: stem, ...(g.ki.clip !== stem ? { clip_name: g.ki.clip } : {}), frames: g.n, ...(tcs[stem] ? { start_timecode: tcs[stem] } : {}), header_tc: headerTc, override: !!ov[stem] || !!ov[g.ki.clip], waiveFrames: isTestRound(round), strict: true })
     const reason = a.blocked ? tunnelj.blockReasons(a) : undefined, notes = [...a.notes, ...(a.start_timecode ? [`start timecode ${a.start_timecode} (${a.timecode_source})`] : [])]
     out.push({ stem, clip: g.ki.clip, shot: g.ki.shot, frames: g.n, expected_frames: a.expected_frames, edl_element: a.edl_element, start_timecode: a.start_timecode, timecode_source: a.timecode_source, flags: a.flags, blocked: a.blocked, files: g.n, ...(a.overridden ? { override: a.overridden } : {}), notes, ...(reason ? { reason } : {}) })
@@ -714,15 +721,16 @@ export async function plan(req: PlanRequest): Promise<Plan> {
   if (targets.includes('slack') && lp) blockers.push(`Slack is not configured: ${lp}`)
   const rawItems = req.items as unknown[], dedup = new Map<string, unknown>(); for (const x of rawItems) dedup.set(typeof x === 'string' ? `l:${x}` : `v:${(x as { path?: string })?.path}`, x)
   const localItems = [...dedup.values()].filter((x) => typeof x === 'string'), volItems = [...dedup.values()].filter((x) => typeof x !== 'string')
-  const base = localItems.length ? root() : '', prefix = e.s3.prefix
+  const at = localItems.length ? readRoots() : [], prefix = e.s3.prefix, absLocal = (rel: string) => (at.length ? outputroots.find(rel, at) : rel)
   const roots: { prefix: string; recursive: boolean }[] = []
   let capped = false
   const add = (rel: string, bytes: number, skip: PlanItem['skip'] = null) => items.push({ path: rel, bytes, s3_key: `${prefix}${rel}`, skip })
   const walk = async (rel: string): Promise<void> => {
-    let ents: import('node:fs').Dirent[]
-    try { ents = await readdir(join(base, rel), { withFileTypes: true }) } catch { return }
-    ents.sort((a, b) => a.name.localeCompare(b.name))
-    for (const d of ents) {
+    // a folder whose files are partly here and partly where they were before is one folder
+    const all = await outputroots.readdirAll(rel, at)
+    if (!all) return
+    all.sort((a, b) => a.entry.name.localeCompare(b.entry.name))
+    for (const { entry: d, root: base } of all) {
       if (capped) return
       const p = `${rel}/${d.name}`
       if (d.isSymbolicLink()) { refused.push({ path: p, reason: 'A link is never followed' }); continue }
@@ -737,6 +745,7 @@ export async function plan(req: PlanRequest): Promise<Plan> {
     const rel = cleanRel(raw)
     if (rel === null || rel === '') { refused.push({ path: String(raw).slice(0, 200), reason: 'Not a path inside output/ (no .., no leading slash)' }); continue }
     let s: import('node:fs').Stats | null = null
+    const base = outputroots.rootOf(rel, at)!
     try { await assertNoLinks(base, dirname(rel) === '.' ? '' : dirname(rel)); s = await lstat(join(base, rel)) } catch (err) { if (err instanceof CoreError) { refused.push({ path: rel, reason: 'A link in that path is not followed' }); continue } }
     if (!s) { add(rel, 0, 'missing'); continue }
     if (s.isSymbolicLink()) { refused.push({ path: rel, reason: 'A link is never followed' }); continue }
@@ -783,7 +792,7 @@ export async function plan(req: PlanRequest): Promise<Plan> {
   if (e.s3.layout === 'bkk-return' && targets.includes('s3') && !sp) {
     roundName = layout.validateRound(req.round); clipNames = layout.validateClipNames(req.clip_names)
     for (const it of items) { const ki = layout.layoutKey({ prefix, round: roundName, path: it.path, clipNames, shotOf, deliverShot }); it.s3_key = ki.key; it.shot = ki.shot; kiOf.set(it, ki); if (ki.renamed_from) it.renamed_from = ki.renamed_from }
-    pubSeqs = await judgeSequences(items, kiOf, base, req, roundName)
+    pubSeqs = await judgeSequences(items, kiOf, at, req, roundName)
     roots.length = 0; roots.push({ prefix: `${prefix}${roundName}/`, recursive: true })
     if (pubSeqs?.some((x) => x.blocked) && !items.some((i) => i.skip !== 'missing' && i.skip !== 'weights' && i.skip !== 'blocked')) blockers.push(`Every sequence is held back: ${pubSeqs.filter((x) => x.blocked).slice(0, 3).map((x) => `${x.clip}: ${x.reason}`).join(' | ')}`)
   }
@@ -810,9 +819,9 @@ export async function plan(req: PlanRequest): Promise<Plan> {
   const to = `${e.slack.workspace_name || 'Slack'}: ${e.slack.channel || "(the webhook's own channel)"}`
   const template = req.message?.trim() ? req.message : e.defaults.message
   void sendable
-  const localReal = real.filter((i) => i.source !== 'volume'), absOf = (i: PlanItem) => (base ? join(base, i.path) : i.path)
+  const localReal = real.filter((i) => i.source !== 'volume'), absOf = (i: PlanItem) => absLocal(i.path)
   const pf = typeof req.preview_frame === 'boolean' ? req.preview_frame : e.slack.preview_frame
-  const folders = e.slack.volume_source && targets.includes('slack') ? await sourceFolders(real.map((i) => ({ path: i.path, ...(i.source ? { source: i.source } : {}), ...(i.source_key ? { source_key: i.source_key } : {}), ...(i.source !== 'volume' && base ? { abs: join(base, i.path) } : {}) }))) : []
+  const folders = e.slack.volume_source && targets.includes('slack') ? await sourceFolders(real.map((i) => ({ path: i.path, ...(i.source ? { source: i.source } : {}), ...(i.source_key ? { source_key: i.source_key } : {}), ...(i.source !== 'volume' && at.length ? { abs: absLocal(i.path) } : {}) }))) : []
   const sp2 = await slackPlan({ targets, pf, vs: e.slack.volume_source, local: localReal.map((i) => ({ path: i.path, abs: absOf(i), bytes: i.bytes })), hasVolume: real.some((i) => i.source === 'volume'), folders })
   const lkp = linkPlanOf(real.map((i) => ({ path: i.path, s3_key: i.s3_key, bytes: i.bytes })), prefix, e.slack)
   const linkInfo = { folder: lkp.folder_link && !e.s3.endpoint && lkp.folders.length > 0, files: lkp.file_links ? Math.min(lkp.count, lkp.files.length) : 0, expires_at: lkp.file_links && lkp.files.length ? new Date(deps.now() + e.s3.presign_hours * 3600_000).toISOString() : null }
@@ -945,7 +954,7 @@ const itemShot = (it: PlanItem): string => it.shot ?? deliverShot(it.path) ?? sh
 /** One child per shot (the files of a run grouped by the shot they belong to), each with its own progress and, for a per-shot Slack, its own links, previews and source. */
 async function makeGroups(job: Job, real: PlanItem[], send: PlanItem[], e: Awaited<ReturnType<typeof effective>>, req: RunRequest): Promise<void> {
   const by = new Map<string, PlanItem[]>(); for (const it of real) { const k = itemShot(it); (by.get(k) ?? by.set(k, []).get(k)!).push(it) }
-  const sendSet = new Set(send), v = job.view, base = deps.outputRoot() ?? '', pf = typeof req.preview_frame === 'boolean' ? req.preview_frame : e.slack.preview_frame
+  const sendSet = new Set(send), v = job.view, at = deps.outputRoots(), pf = typeof req.preview_frame === 'boolean' ? req.preview_frame : e.slack.preview_frame
   const clipNames = layout.validateClipNames(req.clip_names)
   let n = 0
   for (const [shot, items] of by) {
@@ -955,8 +964,8 @@ async function makeGroups(job: Job, real: PlanItem[], send: PlanItem[], e: Await
     const g: Group = { child, items, send: gsend, ac: new AbortController(), info: { first: items.slice(0, SLACK_FILES).map((i) => ({ path: i.path, bytes: i.bytes, key: i.s3_key })), count: items.length, bytes: items.reduce((x, i) => x + i.bytes, 0), dest: job.info.dest }, partial: new Map(), doneBytes: 0, t0: deps.now() }
     if (job.perShot) {
       g.lp = linkPlanOf(items.map((i) => ({ path: i.path, s3_key: i.s3_key, bytes: i.bytes })), e.s3.prefix, e.slack)
-      if (pf) { g.psrc = previewSources(items.filter((i) => i.source !== 'volume').map((i) => ({ path: i.path, abs: join(base, i.path), bytes: i.bytes }))) }
-      if (e.slack.volume_source) g.folders = await sourceFolders(items.map((i) => ({ path: i.path, ...(i.source ? { source: i.source } : {}), ...(i.source_key ? { source_key: i.source_key } : {}), ...(i.source !== 'volume' && base ? { abs: join(base, i.path) } : {}) })))
+      if (pf) { g.psrc = previewSources(items.filter((i) => i.source !== 'volume').map((i) => ({ path: i.path, abs: outputroots.find(i.path, at), bytes: i.bytes }))) }
+      if (e.slack.volume_source) g.folders = await sourceFolders(items.map((i) => ({ path: i.path, ...(i.source ? { source: i.source } : {}), ...(i.source_key ? { source_key: i.source_key } : {}), ...(i.source !== 'volume' && at.length ? { abs: outputroots.find(i.path, at) } : {}) })))
     }
     job.groups.push(g); v.children.push(child)
   }
@@ -981,9 +990,9 @@ export async function run(req: RunRequest): Promise<{ job_id: string }> {
   job.streams = Math.max(1, Math.min(Math.floor(Number(req.streams) || 1), deps.parallel())); view.streams = job.streams; job.perShot = targets.includes('slack') && e.slack.per_shot
   if (p.round && targets.includes('s3')) job.ret = { seq: new Map((p.sequences ?? []).flatMap((x) => [[x.stem, x.notes], [x.clip, x.notes]] as [string, string[]][])), round: p.round, prefix: e.s3.prefix, items: p.items.filter((i) => i.skip !== 'missing' && i.skip !== 'weights' && i.skip !== 'blocked'), clipNames: layout.validateClipNames(req.clip_names) }
   if (targets.includes('slack')) {   // what the post adds to its text (decided now, from the plan: nothing is read again at post time)
-    const base = deps.outputRoot() ?? '', local = real.filter((i) => i.source !== 'volume')
-    if (typeof req.preview_frame === 'boolean' ? req.preview_frame : e.slack.preview_frame) { job.psrc = previewSources(local.map((i) => ({ path: i.path, abs: join(base, i.path), bytes: i.bytes }))); job.volOnly = !job.psrc.length && real.some((i) => i.source === 'volume') }
-    if (e.slack.volume_source) job.folders = await sourceFolders(real.map((i) => ({ path: i.path, ...(i.source ? { source: i.source } : {}), ...(i.source_key ? { source_key: i.source_key } : {}), ...(i.source !== 'volume' && base ? { abs: join(base, i.path) } : {}) })))
+    const at = deps.outputRoots(), local = real.filter((i) => i.source !== 'volume')
+    if (typeof req.preview_frame === 'boolean' ? req.preview_frame : e.slack.preview_frame) { job.psrc = previewSources(local.map((i) => ({ path: i.path, abs: outputroots.find(i.path, at), bytes: i.bytes }))); job.volOnly = !job.psrc.length && real.some((i) => i.source === 'volume') }
+    if (e.slack.volume_source) job.folders = await sourceFolders(real.map((i) => ({ path: i.path, ...(i.source ? { source: i.source } : {}), ...(i.source_key ? { source_key: i.source_key } : {}), ...(i.source !== 'volume' && at.length ? { abs: outputroots.find(i.path, at) } : {}) })))
   }
   job.lp = linkPlanOf(real.map((i) => ({ path: i.path, s3_key: i.s3_key, bytes: i.bytes })), e.s3.prefix, e.slack)
   await makeGroups(job, real, send, e, req)
@@ -1038,15 +1047,16 @@ async function uploadGroup(job: Job, g: Group, a: Awaited<ReturnType<typeof s3Ac
     while (!failure && !ac.signal.aborted) {
       const it = pcList[next++]; if (!it) return
       c.current = basename(it.path)
-      const hp = job.ret ? layout.hashFile(join(root(), it.path), ac.signal).catch(() => 'n/a') : null   // the hash is made while the file is read for the upload (a second reader, chunked)
-      const r = await deps.aws(['s3', 'cp', join(root(), it.path), `s3://${a.bucket}/${it.s3_key}`, ...a.common], a.env, {
+      const abs = outputroots.find(it.path, readRoots())
+      const hp = job.ret ? layout.hashFile(abs, ac.signal).catch(() => 'n/a') : null   // the hash is made while the file is read for the upload (a second reader, chunked)
+      const r = await deps.aws(['s3', 'cp', abs, `s3://${a.bucket}/${it.s3_key}`, ...a.common], a.env, {
         signal: ac.signal, stallMs: STALL_MS,   // silence for this long means stalled: per progress line, never a total time
         onData: (d) => { const n = parseProgress(d); if (n !== null) { g.partial.set(it.path, Math.min(n, it.bytes)); refresh() } },
       })
       g.partial.delete(it.path); const sha = hp ? await hp : null
       if (r.code === 0) {
         if (sha) { job.hashes.set(it.s3_key, sha); c.sha256++ } g.doneBytes += it.bytes; c.files_done++; refresh()
-        sentLocal.push({ abs: join(root(), it.path), key: it.s3_key })
+        sentLocal.push({ abs, key: it.s3_key })
       }
       else if (!ac.signal.aborted) failure = `${basename(it.path)}: ${awsText(r)}`
     }
@@ -1191,16 +1201,16 @@ export async function roundIo(round: string): Promise<RoundIo> {
 }
 /** After one shot's files are up: sha256 for each, its items merged into the round's RETURN-MANIFEST.json, and the round's inventory rewritten. A manifest already there that cannot be read is a 409. */
 async function finishReturn(job: Job, g: Group, a: Awaited<ReturnType<typeof s3Access>>, signal: AbortSignal): Promise<void> {
-  const ret = job.ret!, v = job.view, base = deps.outputRoot(), R = await import('./renders.js'), root = `${ret.prefix}${ret.round}/`, items = g.items
+  const ret = job.ret!, v = job.view, at = deps.outputRoots(), R = await import('./renders.js'), root = `${ret.prefix}${ret.round}/`, items = g.items
   g.child.current = layout.MANIFEST
   const kis = items.map((it) => layout.layoutKey({ prefix: ret.prefix, round: ret.round, path: it.path, clipNames: ret.clipNames, shotOf, deliverShot }))
   const count = new Map<string, number>(); for (const ki of kis) if (ki.role === 'dpx') count.set(ki.clip, (count.get(ki.clip) ?? 0) + 1)
   const headers = new Map<string, Awaited<ReturnType<typeof readHeadBytes>>>(), files: layout.ManifestFile[] = []
   for (const [i, it] of items.entries()) {
     const ki = kis[i]; let sha = job.hashes.get(it.s3_key)
-    if (!sha) sha = it.source !== 'volume' && base ? await layout.hashFile(join(base, it.path), signal).catch(() => 'n/a') : 'n/a'   // already there with the same size: hashed here when the file is on this PC
+    if (!sha) sha = it.source !== 'volume' && at.length ? await layout.hashFile(outputroots.find(it.path, at), signal).catch(() => 'n/a') : 'n/a'   // already there with the same size: hashed here when the file is on this PC
     if (sha !== 'n/a') g.child.sha256 = Math.max(g.child.sha256, 0) + (job.hashes.has(it.s3_key) ? 0 : 1)
-    const media = await mediaOf(it, ki, base, count, headers, R)
+    const media = await mediaOf(it, ki, at.length ? outputroots.rootOf(it.path, at) : null, count, headers, R)
     const seqNotes = ret.seq.get(ki.stem) ?? ret.seq.get(ki.clip)
     files.push({ ...(seqNotes?.length && ki.role === 'dpx' ? { notes: seqNotes } : {}), key: it.s3_key, shot: ki.shot, clip: ki.clip, stem: ki.stem, role: ki.role, sha256: sha, bytes: it.bytes, ...(media ? { media } : {}), ...(ki.renamed_from ? { renamed_from: ki.renamed_from } : {}) })
     if (i % 100 === 99) await yieldLoop()
@@ -1363,15 +1373,15 @@ function finishRow(r: ScanRow): void {
   r.id = rowId(r.source, r.path, r.bytes)
 }
 
-async function walkLocal(base: string, rel: string, out: { rel: string; bytes: number; modified: string; where: 'pc' }[], cap: number): Promise<void> {
-  let ents: import('node:fs').Dirent[]
-  try { ents = await readdir(join(base, rel), { withFileTypes: true }) } catch { return }
-  ents.sort((a, b) => a.name.localeCompare(b.name))
-  for (const d of ents) {
+async function walkLocal(at: string[], rel: string, out: { rel: string; bytes: number; modified: string; where: 'pc' }[], cap: number): Promise<void> {
+  const ents = await outputroots.readdirAll(rel, at)
+  if (!ents) return
+  ents.sort((a, b) => a.entry.name.localeCompare(b.entry.name))
+  for (const { entry: d, root: base } of ents) {
     if (out.length >= cap) return
     const p = rel ? `${rel}/${d.name}` : d.name
     if (d.isSymbolicLink()) continue
-    if (d.isDirectory()) { await walkLocal(base, p, out, cap); continue }
+    if (d.isDirectory()) { await walkLocal(at, p, out, cap); continue }
     const s = await lstat(join(base, p)).catch(() => null); if (!s) continue
     out.push({ rel: p, bytes: s.size, modified: s.mtime.toISOString(), where: 'pc' })
     if (out.length % 500 === 0) await yieldLoop()
@@ -1403,7 +1413,7 @@ async function doScan(rec: { view: ScanView; rows: ScanRow[]; unreadable: { sour
   const all: { source: Source; files: { rel: string; bytes: number; modified: string; where: 'pc' | 'volume'; key?: string }[] }[] = []
   if (sources.includes('local-output')) {
     const files: { rel: string; bytes: number; modified: string; where: 'pc' }[] = []
-    try { await walkLocal(root(), '', files, SCAN_CAP); all.push({ source: 'local-output', files }); if (files.length >= SCAN_CAP) rec.unreadable.push({ source: 'local-output', reason: `Stopped at ${SCAN_CAP.toLocaleString('en-US')} files` }) } catch (e) { rec.unreadable.push({ source: 'local-output', reason: redact((e as Error).message) }) }
+    try { await walkLocal(readRoots(), '', files, SCAN_CAP); all.push({ source: 'local-output', files }); if (files.length >= SCAN_CAP) rec.unreadable.push({ source: 'local-output', reason: `Stopped at ${SCAN_CAP.toLocaleString('en-US')} files` }) } catch (e) { rec.unreadable.push({ source: 'local-output', reason: redact((e as Error).message) }) }
   }
   const vol = deps.volumeId()
   for (const src of sources.filter((x) => x !== 'local-output') as Exclude<Source, 'local-output'>[]) {
@@ -1513,7 +1523,7 @@ export async function backfillPlan(req: BackfillRequest): Promise<BackfillPlan> 
     if (r.weight) { refused.push({ path: r.path, reason: WEIGHTS_REASON }); continue }
     for (const f of r.files) {
       const ref = (f.local ?? f.volume)!, from: 'pc' | 'volume' = f.local ? 'pc' : 'volume'
-      items.push({ path: ref.path, bytes: ref.bytes, s3_key: `${prefix}${keyFor(r, f.name, taken)}`, skip: null, row: r.id, shot: r.shot, from, ...(f.local ? { local_path: join(deps.outputRoot() ?? '', f.local.path) } : {}), ...(!f.local && f.volume?.key ? { source_key: f.volume.key } : {}) })
+      items.push({ path: ref.path, bytes: ref.bytes, s3_key: `${prefix}${keyFor(r, f.name, taken)}`, skip: null, row: r.id, shot: r.shot, from, ...(f.local ? { local_path: outputroots.find(f.local.path, deps.outputRoots()) } : {}), ...(!f.local && f.volume?.key ? { source_key: f.volume.key } : {}) })
     }
   }
   if (!items.length) blockers.push('Nothing to publish: no files in those rows')
@@ -1892,6 +1902,8 @@ export const resetBackfill = (): void => { scans.clear(); scanSeq = 0 }
 
 /** The local ComfyUI-Shared output/ folder (or null), for modules that read what is to be published. */
 export const localOutputRoot = (): string | null => deps.outputRoot()
+/** Every folder local outputs are read from (docs/ADR-095), the current one first. */
+export const localOutputRoots = (): string[] => deps.outputRoots()
 /** Post one line to the connected Slack channel (the same webhook, timeout and redaction as a publish). Never throws. */
 export async function notifySlack(text: string): Promise<{ ok: boolean; error?: string }> {
   const r = await postSlack(text); return r.ok ? { ok: true } : { ok: false, error: r.error }
