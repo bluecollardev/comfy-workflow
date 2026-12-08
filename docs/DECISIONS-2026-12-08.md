@@ -36,3 +36,5 @@
   It is not a decision to keep keys on working pods. Waiting for RunPod to accept requests.
 - Models store: a separate bucket, set up (ADR-097). The 50 GB RunPod test volume is therefore not
   needed unless a speed comparison is wanted, and the test needs no S3 key on the pod.
+- Later still, replacing the bucket choice above: models go on a RunPod volume in the same datacenter
+  as the pods (ADR-097). Open: its size.

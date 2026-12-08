@@ -65,3 +65,14 @@ Creating a volume spends money each month and waits for a yes with a size and a 
 Owner: whoever's account holds the keys can do this. So the models store is not tied to our account or
 to a bucket name: the app should set it up and use it with whatever storage keys the person has saved.
 Today's bucket was made by hand with a one-off script; that setup is not in the app yet.
+
+## Decided, 2026-12-08: a RunPod volume in the pods' datacenter
+
+Owner: "i care about models on runpod s3 bucket in same datacenter". This replaces option 4: the models
+store is its own RunPod network volume in EU-RO-1, read over RunPod's S3 API (option 1), so a pod holds
+the S3 key while it fetches. The Wasabi bucket stays empty and unused.
+
+- Size: the real model files on the working volume total about 400 GB. Proposed 600 GB, about USD 42
+  a month. Not created: the size needs a yes, and RunPod is refusing requests.
+- Copying to the new volume does not remove anything from the working volume. Removing weights there
+  needs its own explicit instruction.
