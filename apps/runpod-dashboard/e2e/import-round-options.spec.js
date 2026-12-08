@@ -1,6 +1,6 @@
 import { test, expect, queueTab } from './fixtures'
 
-// Import Round, step 3: Run Workflows > (Auto Sync To This PC, Generate Outputs > Publish). A child is HIDDEN (not disabled) unless its parent is ticked, and unticking a parent clears the children.
+// Import Round's last step: Run Workflows > Generate Outputs > Publish (Sync To This PC and Auto sync are on Folders And Sync, the step before). A child is HIDDEN (not disabled) unless its parent is ticked, and unticking a parent clears the children.
 // The fake core (e2e/fixtures.js) records each import request in state.importManyBodies; nothing reaches a pod, S3 or Slack.
 async function toStepThree(page, api, { by = '' } = {}) {
   await page.goto('/')
@@ -9,12 +9,16 @@ async function toStepThree(page, api, { by = '' } = {}) {
   await dlg.getByTestId('import-round-option').first().locator('input').check()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
+  await dlg.getByTestId('import-round-next').click()
   await expect(dlg.getByTestId('import-round-run')).toBeVisible()
   if (by) await dlg.getByTestId('import-round-approved-by').fill(by)
   return dlg
 }
 const ids = { sync: 'import-round-autosync', gen: 'import-round-generate', pub: 'import-round-publish' }
-const syncPc = async (dlg) => { await dlg.getByTestId('import-round-sync-pc').check(); await dlg.getByTestId(ids.sync).check() }   // Auto sync sits under Sync To This PC (docs/ADR-094)
+// Sync To This PC and Auto sync sit on Folders And Sync, the step before (docs/ADR-095): go back, and on again
+const back = (dlg) => dlg.getByTestId('import-round-back').click()
+const on = (dlg) => dlg.getByTestId('import-round-next').click()
+const syncPc = async (dlg) => { await back(dlg); await dlg.getByTestId('import-round-sync-pc').check(); await dlg.getByTestId(ids.sync).check(); await on(dlg) }
 const lastBody = (api) => api.state.importManyBodies.at(-1)
 async function start(dlg, api, n) {
   await dlg.getByTestId('import-round-volume').selectOption('vol1')
@@ -33,28 +37,33 @@ test('defaults: all four off, only Run Workflows is shown', async ({ page, api }
 test('ticking Run Workflows shows Auto Sync and Generate Outputs; ticking Generate Outputs shows Publish', async ({ page, api }) => {
   const dlg = await toStepThree(page, api, { by: 'Lucas' })
   await dlg.getByTestId('import-round-run').check()
-  await expect(dlg.getByTestId('import-round-sync-pc')).not.toBeChecked(); await expect(dlg.getByTestId(ids.gen)).not.toBeChecked()
-  await expect(dlg.getByTestId(ids.sync)).toHaveCount(0)
+  await expect(dlg.getByTestId(ids.gen)).not.toBeChecked()
   await expect(dlg.getByTestId(ids.pub)).toHaveCount(0)
+  await back(dlg)
+  await expect(dlg.getByTestId('import-round-sync-pc')).not.toBeChecked()
+  await expect(dlg.getByTestId(ids.sync)).toHaveCount(0)
   await expect(dlg.getByTestId('import-round-autosync-block')).toContainText('Sync To This PC')
+  await expect(dlg.getByTestId('import-round-dest-note')).toHaveCount(0)   // Run Workflows is on: nothing to warn about
   await dlg.getByTestId('import-round-sync-pc').check()
   await expect(dlg.getByTestId(ids.sync)).not.toBeChecked()
   await expect(dlg.getByTestId('import-round-autosync-hint')).toContainText('copy new outputs to this PC by themselves (never deleted). Uses the name in Approved by.')
+  await on(dlg)
   await dlg.getByTestId(ids.gen).check()
   await expect(dlg.getByTestId(ids.gen)).toBeChecked()
   await expect(dlg.getByTestId(ids.pub)).toBeVisible(); await expect(dlg.getByTestId(ids.pub)).toBeEnabled(); await expect(dlg.getByTestId(ids.pub)).not.toBeChecked()
-  await expect(dlg.getByTestId('import-round-autosync-block')).toContainText('Generate Outputs')
-  await expect(dlg.getByTestId('import-round-autosync-block')).toContainText('Publish')
+  await expect(dlg.getByTestId('import-round-outputs-block')).toContainText('Generate Outputs')
+  await expect(dlg.getByTestId('import-round-outputs-block')).toContainText('Publish')
 })
 
-test('the four options are one group in order, Run Workflows first (labelled Run Workflows), then Sync To This PC, Generate Outputs, Publish', async ({ page, api }) => {
+test('the options of the deployment step are one group in order: Run Workflows first (labelled Run Workflows), then Generate Outputs, Publish; Sync To This PC is on the step before', async ({ page, api }) => {
   const dlg = await toStepThree(page, api, { by: 'Lucas' })
   await expect(dlg.getByTestId('import-round-run').locator('xpath=ancestor::label')).toContainText('Run Workflows')
   await dlg.getByTestId('import-round-run').check(); await dlg.getByTestId('import-round-generate').check()
   const y = async (id) => (await dlg.getByTestId(id).boundingBox()).y
-  const ys = [await y('import-round-run'), await y('import-round-sync-pc'), await y('import-round-generate'), await y('import-round-publish')]
-  expect(ys).toEqual([...ys].sort((p, q) => p - q))   // top to bottom: Run Workflows, Sync To This PC, Generate Outputs, Publish
-  expect(new Set(ys).size).toBe(4)
+  const ys = [await y('import-round-run'), await y('import-round-generate'), await y('import-round-publish')]
+  expect(ys).toEqual([...ys].sort((p, q) => p - q))   // top to bottom: Run Workflows, Generate Outputs, Publish
+  expect(new Set(ys).size).toBe(3)
+  await expect(dlg.getByTestId('import-round-sync-pc')).toHaveCount(0)
 })
 test('Publish is disabled with the reason when publishing is not configured', async ({ page, api }) => {
   api.state.publish = { panamaKeys: false }   // S3 has no keys: not ready
@@ -71,7 +80,10 @@ test('unticking Run Workflows hides and clears the three; the request carries no
   await dlg.getByTestId('import-round-run').uncheck()
   for (const id of Object.values(ids)) await expect(dlg.getByTestId(id)).toHaveCount(0)
   await dlg.getByTestId('import-round-run').check()   // back on: they come back unticked
-  await expect(dlg.getByTestId('import-round-sync-pc')).not.toBeChecked(); await expect(dlg.getByTestId(ids.sync)).toHaveCount(0); await expect(dlg.getByTestId(ids.gen)).not.toBeChecked()
+  await expect(dlg.getByTestId(ids.gen)).not.toBeChecked()
+  await back(dlg)
+  await expect(dlg.getByTestId('import-round-sync-pc')).not.toBeChecked(); await expect(dlg.getByTestId(ids.sync)).toHaveCount(0)
+  await on(dlg)
   await expect(dlg.getByTestId(ids.pub)).toHaveCount(0)
   await dlg.getByTestId('import-round-run').uncheck()
   const body = await start(dlg, api, 1)
@@ -162,8 +174,10 @@ test('a volume source: Run Workflows is shown ticked and locked (rounds run in p
   await dlg.locator('[data-testid="import-round-option"][data-round="proxy_v005"] input').check()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
+  await expect(dlg.getByTestId('import-round-sync-pc')).toBeVisible(); await expect(dlg.getByTestId('import-round-dest-note')).toHaveCount(0)
+  await dlg.getByTestId('import-round-next').click()
   await expect(dlg.getByTestId('import-round-run')).toBeVisible(); await expect(dlg.getByTestId('import-round-run')).toBeChecked(); await expect(dlg.getByTestId('import-round-run')).toBeDisabled()
-  await expect(dlg.getByTestId('import-round-sync-pc')).toBeVisible(); await expect(dlg.getByTestId(ids.gen)).toBeVisible()
+  await expect(dlg.getByTestId(ids.gen)).toBeVisible()
   await expect(dlg.getByTestId(ids.pub)).toHaveCount(0)
   await dlg.getByTestId('import-round-approved-by').fill('Lucas')
   await dlg.getByTestId(ids.gen).check(); await expect(dlg.getByTestId(ids.pub)).toBeVisible()

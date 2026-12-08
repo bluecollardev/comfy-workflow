@@ -162,6 +162,7 @@ export function probeCommand(args: string[], env: NodeJS.ProcessEnv = process.en
       child = spawn(exe, args, { env, stdio: ['pipe', 'pipe', 'pipe'] })
     } catch (e) { return fail((e as Error).message) }
     child.on('error', (e) => fail(e.message))
+    child.stdin!.on('error', () => { /* the server closed its input first (EPIPE): its exit says why */ })
     child.on('exit', (code, signal) => { if (!settled) fail(`The server exited (${signal || `code ${code}`}) before answering`) })
     createInterface({ input: child.stderr! }).on('line', (l) => stderr.push(l))
     createInterface({ input: child.stdout! }).on('line', (line) => {

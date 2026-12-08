@@ -163,6 +163,7 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
           idle_stop_minutes: { type: 'integer', description: 'Stop the pod after this many quiet minutes; 0 = never. Omitted: the configuration\'s value' },
           retry_until_free: { type: 'boolean', description: 'When RunPod has no free GPU for this create, do not fail: keep trying the same create (a watch, seen with pod_watch) every every_minutes until it works, for up to give_up_hours. Nothing is deleted or made twice' }, every_minutes: { type: 'number', description: 'With retry_until_free: minutes between tries (default 2, at least 1)' }, give_up_hours: { type: 'number', description: 'With retry_until_free: give up after this create many hours (default 12, at most 72)' },
           apply_mounts: { type: 'boolean', description: 'Apply the mount configuration (volume, env, links). Omitted: the configuration\'s apply_by_default' },
+          folders: { type: 'object', description: "This pod's own folders (docs/ADR-095), over the configuration's; nothing is saved to the Default Configuration. { local: {key: path on this PC}, container: {project|plates|<your folder>: pod path under the mount path}, sync: {key: true|false}, sync_shared: [ComfyUI-Shared folders to the volume], pull_shared: [and back to this PC], output: Output Folder on this PC where outputs come down (empty = the saved one) }; keys: project, plates, comfy-shared, custom-nodes, or a folder of your own" },
           config: { type: 'object', description: "This pod's own configuration (the Default Configuration's shape, as get_configuration shows it), kept for recreate_pod" },
           auto_sync: { anyOf: [{ type: 'boolean' }, { type: 'object', properties: { pull: { type: 'boolean' }, push: { type: 'boolean' } } }], description: 'Auto sync (docs/ADR-046) for the pods this CREATES (pods reused from the pool are not changed): true = pull the volume\'s changes to this PC, or { pull, push }. Turned on with approved_by as the named yes. See auto_sync' },
           round: { type: 'string', maxLength: 120, description: 'Put the new pod in this delivery round (a map on our side; see set_pod_round). Omitted: no round' },
@@ -213,7 +214,8 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
           skip_renders: { type: 'boolean', description: "Push: leave the shots' 05_TEMPS, 06_REVIEW and 07_DELIVER behind" },
           skip_tests: { type: 'boolean', description: "Push: leave Binc's 80_TEST-BUCKET behind" },
           exclude: { type: 'array', items: { type: 'string' }, description: "Push: folders or files to leave out of THIS run (rsync patterns relative to each step's local root: `/CANALV2/` the top-level folder, `CANALV2/` folders of that name anywhere, `X` anything named X; at most 100, no `..`). Added to the configuration's sync_exclude (the pod's own, else the Default's). They only remove things from the push: nothing on the volume is deleted. See sync_folders for the folders to choose from" },
-          existing: { type: 'string', enum: ['update', 'size', 'checksum', 'replace'], description: 'A file already on the pod (SSH only): update = send what changed (default), size = skip the same name and size, checksum = skip identical content, replace = send everything again' },
+          existing: { type: 'string', enum: ['update', 'size', 'checksum', 'replace', 'keep'], description: 'A file already on the pod: update = send what changed (default), size = skip the same name and size, checksum = skip identical content, replace = send everything again (those four: SSH only). keep = push only: send only names that are not there, never overwrite or delete (SSH and S3; what the copy before a run does)' },
+          folders: { type: 'object', description: "This run's own folders (docs/ADR-095), over the configuration's; nothing is saved to the Default Configuration. { local: {key: path on this PC}, container: {project|plates|<your folder>: pod path under the mount path}, sync: {key: true|false}, sync_shared: [ComfyUI-Shared folders to the volume], pull_shared: [and back to this PC], output: Output Folder on this PC where outputs come down (empty = the saved one) }; keys: project, plates, comfy-shared, custom-nodes, or a folder of your own" },
           shared: { type: 'array', items: { type: 'string', enum: ['input', 'models', 'output', 'workflows'] }, description: 'Push: which ComfyUI-Shared folders to send. Default: the pod\'s own configuration, else the Default Configuration (input, models, workflows: output is what pods write and stays home)' },
           plates: { type: 'boolean', description: 'Push the served plates too (client material leaving this PC: approved_by (only when the named-yes setting is on))', default: false },
           delete_excluded: { type: 'boolean', description: "Push with `exclude`: ALSO remove, before copying, what the patterns match on the volume (a targeted, guarded removal: only matched top folders, strictly inside each step's root, one `rm -rf --one-file-system` per folder; never rsync --delete-excluded, so renders and outputs made on the pod stay). Default: the configuration's sync_exclude_delete. Needs approved_by when anything would be removed. Not for a pull. Preview with the app's count (would_delete)" },
@@ -312,17 +314,17 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
         let noCard = null
         for (const card of cards) {
           const likeReq = await pods.requestLike(pid, card, undefined, cards.length > 1 ? 'alt' : undefined)
-          try { const p = await pods.create(likeReq); const auto = applyAuto(p.id); console.error(`create_pod ${p.id} (${p.name}, ${p.gpu}) like ${pid} approved by ${String(args.approved_by).trim()}`); return json({ ...p, ...(auto ? { auto_sync: auto } : {}), like: pid, old_pod_untouched: true, config: pods.config(p.id), approved_by: String(args.approved_by).trim() }) }
+          try { const p = await pods.create(likeReq); const auto = applyAuto(p.id); console.error(`create_pod ${p.id} (${p.name}, ${p.gpu}) like ${pid} approved by ${String(args.approved_by).trim()}`); return json({ ...p, ...(auto ? { auto_sync: auto } : {}), like: pid, old_pod_untouched: true, config: pods.config(p.id), approved_by: String(args.approved_by || '').trim() || undefined }) }
           catch (e) { if (e?.code !== 'no_card') throw e; noCard = e }   // nothing was made: the next card
         }
         if (!args.retry_until_free) throw new Error(`${noCard.message}\n\nretry_until_free: true keeps trying until ${cards.length > 1 ? `one of ${cards.join(', ')} is` : `a ${cards[0]} is`} free in that datacenter (the old pod ${pid} is not touched; see pod_watch).`)
         const w = await pods.createLikeWhenFree(pid, cards, watchOpts(args))
         console.error(`create_pod like ${pid}: no card, waiting (${w.id}) approved by ${String(args.approved_by).trim()}`)
-        return json({ waiting: true, message: `No card is free right now. Waiting: a new pod like ${pid} on ${cards.length > 1 ? `the first free of ${cards.join(', ')} (in that order; one pod is made)` : cards[0]} is tried every ${Math.round(w.every_s / 60)} min until a card is free (up to ${Math.round((Date.parse(w.give_up_at) - Date.parse(w.created_at)) / 3600000)} h). The old pod is not stopped or deleted. Cancel with pod_watch.`, watch: w, approved_by: String(args.approved_by).trim() })
+        return json({ waiting: true, message: `No card is free right now. Waiting: a new pod like ${pid} on ${cards.length > 1 ? `the first free of ${cards.join(', ')} (in that order; one pod is made)` : cards[0]} is tried every ${Math.round(w.every_s / 60)} min until a card is free (up to ${Math.round((Date.parse(w.give_up_at) - Date.parse(w.created_at)) / 3600000)} h). The old pod is not stopped or deleted. Cancel with pod_watch.`, watch: w, approved_by: String(args.approved_by || '').trim() || undefined })
       }
       const req = {
         name: args.name, gpu: args.gpu || mounts.load().default_gpu || gpus.DEFAULT_GPU, image: args.image || pool.imageChoice(mounts.load()), data_center_id: args.datacenter || null,
-        idle_stop_minutes: args.idle_stop_minutes ?? null, apply_mounts: args.apply_mounts ?? null, config: args.config || null, ...(args.round ? { round: String(args.round) } : {}),
+        idle_stop_minutes: args.idle_stop_minutes ?? null, apply_mounts: args.apply_mounts ?? null, config: args.config || null, ...(args.folders ? { folders: args.folders } : {}), ...(args.round ? { round: String(args.round) } : {}),
         ...(args.gpu_type_id ? { gpu_type_id: args.gpu_type_id } : {}), ...(args.gpu_count ? { gpu_count: Number(args.gpu_count) } : {}), ...(args.instance_type ? { instance_type: args.instance_type } : {}),
         ...(args.disk_gb != null ? { disk_gb: Number(args.disk_gb) } : {}), ...(args.volume_gb != null ? { volume_gb: Number(args.volume_gb) } : {}), ...(args.start_ssh != null ? { start_ssh: !!args.start_ssh } : {}), ...(args.start_jupyter ? { start_jupyter: true } : {}),
         ...(args.env_vars ? { env_vars: args.env_vars } : {}), ...(args.pip_requirements ? { pip_requirements: args.pip_requirements } : {}), ...(Array.isArray(args.custom_nodes) && args.custom_nodes.length ? { custom_nodes: args.custom_nodes } : {}),
@@ -335,11 +337,11 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
         if (!args.retry_until_free) throw new Error(`${e.message}\n\nretry_until_free: true keeps trying the same create every few minutes until a card is free (one pod is made, never two; see pod_watch), or ask again with another gpu or datacenter.`)
         const w = pods.createWhenFree(req, watchOpts(args))
         console.error(`create_pod ${req.name}: no card, waiting (${w.id}) approved by ${String(args.approved_by).trim()}`)
-        return json({ waiting: true, message: `No card is free right now. Waiting: the same create is tried every ${Math.round(w.every_s / 60)} min until a card is free (up to ${Math.round((Date.parse(w.give_up_at) - Date.parse(w.created_at)) / 3600000)} h). Cancel with pod_watch.`, watch: w, approved_by: String(args.approved_by).trim() })
+        return json({ waiting: true, message: `No card is free right now. Waiting: the same create is tried every ${Math.round(w.every_s / 60)} min until a card is free (up to ${Math.round((Date.parse(w.give_up_at) - Date.parse(w.created_at)) / 3600000)} h). Cancel with pod_watch.`, watch: w, approved_by: String(args.approved_by || '').trim() || undefined })
       }
       const auto = applyAuto(p.id)
       console.error(`create_pod ${p.id} (${p.name}, ${p.gpu}) approved by ${String(args.approved_by).trim()}`)
-      return json({ ...p, ...(auto ? { auto_sync: auto } : {}), config: pods.config(p.id), approved_by: String(args.approved_by).trim() })
+      return json({ ...p, ...(auto ? { auto_sync: auto } : {}), config: pods.config(p.id), approved_by: String(args.approved_by || '').trim() || undefined })
     },
     stop_pod: async ({ pod_id }) => { const r = await pods.stop(pod_id); return text(`✓ Pod stopped: ${pod_id}\n${r.message}`) },
     resume_pod: async ({ pod_id, retry_until_free, every_minutes, give_up_hours }) => {
@@ -409,7 +411,7 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
       if (refusal) return text(refusal, true)
       const v = await volumes.create({ name: args.name, size_gb: Number(args.size_gb), datacenter: args.datacenter })
       console.error(`create_volume ${v.id} (${v.name}, ${v.size_gb} GB in ${v.datacenter}, USD ${v.cost_per_month}/month) approved by ${String(args.approved_by).trim()}`)
-      return json({ ...v, approved_by: String(args.approved_by).trim() })
+      return json({ ...v, approved_by: String(args.approved_by || '').trim() || undefined })
     },
     delete_volume: async ({ volume_id }) => { const r = await volumes.remove(volume_id); return text(`✓ Volume deleted: ${r.removed}${r.was_default ? '\nIt was the Default Configuration\'s volume: the configuration now has none (set_default_volume picks another).' : ''}`) },
     set_default_volume: async ({ volume_id }) => {
@@ -422,9 +424,11 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
       const p = mounts.payload(cfg)
       return json({
         mode: p.mode, dry_run: p.dry_run, required: p.require, required_from: p.require_source, stored: p.stored, file: p.store,
-        folders: p.folders.map((r) => ({ key: r.key, what: r.what, local: r.local || null, exists: r.exists, required: r.required, on_pod: r.container, mode: r.mode, custom: !!r.custom, in_mirror: r.mirror, declared: r.declared?.path ?? null })),
+        folders: p.folders.map((r) => ({ key: r.key, what: r.what, local: r.local || null, exists: r.exists, required: r.required, on_pod: r.container, on_pod_editable: r.container_editable, mode: r.mode, custom: !!r.custom, in_mirror: r.mirror, declared: r.declared?.path ?? null })),
         volume: cfg.network_volume_id || null, datacenter: cfg.data_center_id || null, mount_path: cfg.mount_path, image: cfg.image, registry_auth: !!cfg.registry_auth_id,
         idle_stop_minutes: cfg.idle_stop_minutes, apply_by_default: cfg.apply_by_default,
+        containers: cfg.containers ?? {}, sync_folders: cfg.sync_folders ?? {}, sync_shared: cfg.sync_shared, pull_shared: cfg.pull_shared,
+        output_folder: cfg.output_folder ?? '', output: await mounts.outputInfo(),   // docs/ADR-095: where outputs come down on this PC
         links: p.links.map((l) => `${l.path} -> ${l.target}`), env: cfg.env, pod_env: p.preview.env,
       })
     },
@@ -433,7 +437,7 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
       if (!pod_id) return text('sync needs pod_id', true)
       const running = syncHost.get(pod_id)
       if (running && !running.done) return text(`A sync is already running for ${pod_id} (${running.req.direction}, started ${running.started}): sync_status follows it`, true)
-      const req = { pod_id, direction: args.direction === 'pull' ? 'pull' : 'push', only: Array.isArray(args.only) && args.only.length ? args.only.map(String) : undefined, plates: !!args.plates, approved_by: args.approved_by, ...(Array.isArray(args.shared) ? { shared: args.shared.map(String) } : {}), ...(args.skip_renders !== undefined ? { skip_renders: !!args.skip_renders } : {}), ...(args.skip_tests !== undefined ? { skip_tests: !!args.skip_tests } : {}), ...(Array.isArray(args.exclude) ? { exclude: args.exclude.map(String) } : {}), ...(args.delete_excluded !== undefined ? { delete_excluded: !!args.delete_excluded } : {}), ...(['update', 'size', 'checksum', 'replace'].includes(args.existing) ? { existing: args.existing } : {}) }
+      const req = { pod_id, direction: args.direction === 'pull' ? 'pull' : 'push', only: Array.isArray(args.only) && args.only.length ? args.only.map(String) : undefined, plates: !!args.plates, approved_by: args.approved_by, ...(Array.isArray(args.shared) ? { shared: args.shared.map(String) } : {}), ...(args.skip_renders !== undefined ? { skip_renders: !!args.skip_renders } : {}), ...(args.skip_tests !== undefined ? { skip_tests: !!args.skip_tests } : {}), ...(Array.isArray(args.exclude) ? { exclude: args.exclude.map(String) } : {}), ...(args.delete_excluded !== undefined ? { delete_excluded: !!args.delete_excluded } : {}), ...(['update', 'size', 'checksum', 'replace', 'keep'].includes(args.existing) ? { existing: args.existing } : {}), ...(args.folders ? { folders: args.folders } : {}) }
       await pods.get(pod_id)   // a clear 404; in no-spend mode the simulated copy would otherwise run for any id
       const steps = syncrun.planFor(req)   // refuses plates without the named yes, in the policy's words
       const transport = await syncrun.transportFor(pod_id)
@@ -493,9 +497,15 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
       instructions: governance.instructions() + (docs.root() ? '\n\n---\nThe README and our documentation (the ADRs, setup, MCP, workflows) are readable here: call the docs tool (no arguments lists the pages, page reads one, search finds text), or read the docs:// resources.\nAnything the app window can do has a tool here (docs/ADR-028); list_pods, list_datacenters and get_configuration are the quick look.' : '\n\n---\nAnything the app window can do has a tool here (docs/ADR-028).'),   // applied to every client at initialize
     })
 
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }))
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: core.mcpblocks.allowed('pod-manager', TOOLS) }))   // blocked tools are left out (docs/ADR-096), read on every request
 
-    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
+      // A tool a person blocked in Connect > MCP is refused before anything else, and the refusal is kept in the History (docs/ADR-096).
+      const refused = core.mcpblocks.refusal('pod-manager', params.name)
+      if (refused) {
+        core.mcpblocks.noteRefusal('pod-manager', params.name, server.getClientVersion?.()?.name || extra?.requestInfo?.headers?.['user-agent'])   // over HTTP each request is its own server: the User-Agent names the client
+        return plain(refused, true)
+      }
       const handler = HANDLERS[params.name]
       if (!handler) return text(`Unknown tool: ${params.name}`, true)
       try {
@@ -532,7 +542,9 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
     })
     return server
   }
-    return makeServer()
+  const server = makeServer()
+  server.allTools = TOOLS   // every tool, blocked or not: what the app's Connect > MCP tab lists
+  return server
 }
 
 /** stdio (or --http <port>): the core by path, the settings the panel saved, then serve. */

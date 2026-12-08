@@ -30,7 +30,8 @@ test.describe('configuration', () => {
     for (const [key, container, env] of [['project', '/workspace/project', 'PROJECT_ROOT'], ['plates', '/workspace/plates', 'PLATES_ROOT'], ['comfy-shared', '/workspace/comfy-shared', 'COMFY_SHARED']]) {
       const row = folderRow(dialog, key)
       await expect(row).toContainText(t(`config.folder.${key}`))
-      await expect(row.getByTestId('folder-container')).toContainText(container)
+      if (key === 'comfy-shared') await expect(row.getByTestId('folder-container')).toContainText(container)
+      else await expect(row.getByTestId('folder-pod-path')).toHaveValue(container)   // editable (docs/ADR-095)
       await expect(row.getByTestId('folder-env')).toHaveText(env)
       await expect(row.getByTestId('folder-local')).toHaveValue('')
     }

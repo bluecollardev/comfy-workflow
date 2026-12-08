@@ -220,9 +220,11 @@
           <tr><th style="width: 22%">{{ $t('config.colWhat') }}</th><th style="width: 48%">{{ $t('config.colLocal') }}</th><th>{{ $t('config.colPod') }}</th><th></th></tr>
         </thead>
         <tbody>
-          <tr v-for="f in required" :key="f.key" :data-testid="'folder-row-' + f.key">
+          <template v-for="f in required" :key="f.key">
+          <tr :data-testid="'folder-row-' + f.key">
             <td>
               <div class="fw-semibold">{{ label(f) }}</div>
+              <label class="d-flex align-items-center gap-1 small mb-1"><input type="checkbox" class="form-check-input mt-0" :checked="savedTick(cfg, f.key)" data-testid="folder-sync" @change="setSyncTick(f.key, $event.target.checked)" />{{ $t('config.syncTick') }}</label>
               <BFormCheckbox v-model="cfg.required[f.key]" switch size="sm" :disabled="requireSource !== 'config'" data-testid="folder-required" :title="$t(requireSource === 'prod' ? 'config.requiredProd' : requireSource === 'env' ? 'config.requiredEnv' : 'config.requiredConfig')">
                 <small data-testid="folder-required-text">{{ $t((requireSource === 'config' ? cfg.required[f.key] : f.required) ? 'config.required' : 'config.optional') }}</small>
               </BFormCheckbox>
@@ -246,12 +248,35 @@
                 <div v-if="folderExError[f.key]" class="text-danger small" data-testid="config-folder-exclude-error" :data-folder="f.key">{{ folderExError[f.key] }}</div>
               </div>
             </td>
-            <td class="font-monospace small" data-testid="folder-container">{{ f.container }}<br /><span class="text-body-secondary" data-testid="folder-env">{{ f.env_key }}</span></td>
+            <td class="small" data-testid="folder-container">
+              <BFormInput v-if="f.container_editable" :model-value="podPath(f)" size="sm" class="font-monospace" :aria-label="$t('folders.podOf', { folder: label(f) })" data-testid="folder-pod-path" @change="setPodPath(f, $event.target.value.trim())" />
+              <div v-else class="font-monospace">{{ f.container }}</div>
+              <span class="text-body-secondary font-monospace" data-testid="folder-env">{{ f.env_key }}</span>
+              <div v-if="!f.container_editable" class="text-body-secondary" data-testid="folder-pod-fixed">{{ $t('config.podPathFixed') }}</div>
+            </td>
             <td></td>
           </tr>
+          <tr v-if="f.key === 'comfy-shared'">
+            <td colspan="4">
+              <div class="ps-3" data-testid="cfg-sync-shared">
+                <div class="fw-semibold small mb-1">{{ $t('config.syncShared') }}</div>
+                <div class="form-text mt-0 mb-2">{{ forPod ? $t('config.syncSharedPodHint') : $t('config.syncSharedHint') }}</div>
+                <div v-for="row in SHARED_ROWS" :key="row.field" class="d-flex flex-wrap align-items-center gap-3 py-1 cfg-shared-row" :data-testid="`cfg-${row.field}-row`">
+                  <span class="fw-semibold small" style="min-width:3.5rem">{{ $t(`config.${row.label}`) }}</span>
+                  <div v-for="d in SHARED_DIRS" :key="d" class="form-check mb-0">
+                    <input :id="`cfg-${row.id}-${d}`" type="checkbox" class="form-check-input" :checked="(cfg[row.field] || []).includes(d)" :data-testid="`cfg-${row.id}-${d}`" @change="toggleShared(row.field, d, $event.target.checked)" />
+                    <label class="form-check-label" :for="`cfg-${row.id}-${d}`">{{ $t(`config.syncShared_${d}`) }} <span class="text-body-secondary small font-monospace">{{ d }}/</span></label>
+                  </div>
+                </div>
+              </div>
+              <OutputFolderField class="ps-3 pt-2" :model-value="cfg.output_folder || ''" :fallback="forPod ? mounts.config?.output_folder || '' : ''" :shared="cfg.folders['comfy-shared'] || ''" :hint="$t(forPod ? 'outputFolder.hintPod' : 'outputFolder.hint')" @update:model-value="cfg.output_folder = $event" />
+            </td>
+          </tr>
+          </template>
           <tr v-if="nodesEntry" data-testid="folder-row-custom-nodes">
             <td>
               <strong>{{ $t('config.folder.custom-nodes') }}</strong>
+              <label class="d-flex align-items-center gap-1 small mb-1"><input type="checkbox" class="form-check-input mt-0" :checked="savedTick(cfg, 'custom-nodes')" data-testid="folder-sync-custom-nodes" @change="setSyncTick('custom-nodes', $event.target.checked)" />{{ $t('config.syncTick') }}</label>
               <div class="small text-body-secondary mt-1">{{ nodesRow.what }}</div>
             </td>
             <td>
@@ -269,7 +294,8 @@
           <tr v-if="c.name !== 'custom-nodes'" :data-testid="'custom-row-' + i">
             <td>
               <BFormInput v-model.trim="c.name" size="sm" :placeholder="$t('config.customName')" data-testid="custom-name" :state="c.name ? (/^[^/\s]+$/.test(c.name) && !required.some((f) => f.key === c.name) ? null : false) : false" />
-              <small class="text-body-secondary">{{ $t('config.customOwn') }}</small>
+              <small class="text-body-secondary d-block">{{ $t('config.customOwn') }}</small>
+              <label v-if="c.name" class="d-flex align-items-center gap-1 small mt-1 mb-0"><input type="checkbox" class="form-check-input mt-0" :checked="savedTick(cfg, c.name)" data-testid="custom-sync" @change="setSyncTick(c.name, $event.target.checked)" />{{ $t('config.syncTick') }}</label>
             </td>
             <td>
               <div class="d-flex gap-2">
@@ -292,17 +318,6 @@
         </tbody>
       </table>
       <div class="form-text mt-2" data-testid="config-folder-exclude-help">{{ $t('sync.folderExcludeHelp') }}</div>
-      <div class="mt-3" data-testid="cfg-sync-shared">
-        <div class="fw-semibold small mb-1">{{ $t('config.syncShared') }}</div>
-        <div class="form-text mt-0 mb-2">{{ forPod ? $t('config.syncSharedPodHint') : $t('config.syncSharedHint') }}</div>
-        <div v-for="row in SHARED_ROWS" :key="row.field" class="d-flex flex-wrap align-items-center gap-3 py-1 cfg-shared-row" :data-testid="`cfg-${row.field}-row`">
-          <span class="fw-semibold small" style="min-width:3.5rem">{{ $t(`config.${row.label}`) }}</span>
-          <div v-for="d in SHARED_DIRS" :key="d" class="form-check mb-0">
-            <input :id="`cfg-${row.id}-${d}`" type="checkbox" class="form-check-input" :checked="(cfg[row.field] || []).includes(d)" :data-testid="`cfg-${row.id}-${d}`" @change="toggleShared(row.field, d, $event.target.checked)" />
-            <label class="form-check-label" :for="`cfg-${row.id}-${d}`">{{ $t(`config.syncShared_${d}`) }} <span class="text-body-secondary small font-monospace">{{ d }}/</span></label>
-          </div>
-        </div>
-      </div>
       <div v-if="!forPod && cfg.outputs" class="border rounded p-2 mb-3" data-testid="config-outputs">
         <div class="fw-semibold mb-1">{{ $t('config.outputsTitle') }}</div>
         <label class="small"><input v-model="cfg.outputs.hide_empty_folders" type="checkbox" class="form-check-input me-1" data-testid="config-outputs-hide-empty" />{{ $t('config.outputsHideEmpty') }}</label>
@@ -437,6 +452,7 @@
 </template>
 
 <script setup>
+import { savedTick } from '../utils/folderoverride'
 import { podsAPI } from '../api/pods'
 import DatacenterTable from './DatacenterTable.vue'
 import ChooseCardModal from './ChooseCardModal.vue'
@@ -469,6 +485,7 @@ import { useSettingsStore } from '../stores/settings'
 import { usePanamaStore } from '../stores/panama'
 import { t } from '../i18n'
 import FolderPicker from './FolderPicker.vue'
+import OutputFolderField from './OutputFolderField.vue'
 import AdapterManager from './AdapterManager.vue'
 import StorageAdapters from './StorageAdapters.vue'
 import PublishSettings from './PublishSettings.vue'
@@ -1017,6 +1034,14 @@ function followNoSpend(payload) {
   podsStore.load()
 }
 
+// ADR-095: the pod path of a built-in folder, and the Sync tick of any folder (sync_folders: the same value the This PC card switches)
+const podPath = (f) => cfg.value.containers?.[f.key] || f.default_container || f.container
+function setPodPath(f, v) {
+  const next = { ...(cfg.value.containers || {}) }, path = v.replace(/\/+$/, '')
+  if (!path || path === (f.default_container || f.container)) delete next[f.key]; else next[f.key] = path
+  cfg.value.containers = next
+}
+const setSyncTick = (key, on) => { cfg.value.sync_folders = { ...(cfg.value.sync_folders || {}), [key]: on } }
 const SHARED_ROWS = [{ field: 'sync_shared', id: 'sync-shared', label: 'sharedPush' }, { field: 'pull_shared', id: 'pull-shared', label: 'sharedPull' }]
 function toggleShared(field, d, on) {
   const have = new Set(cfg.value[field])

@@ -152,6 +152,42 @@
     </template>
 
     <!-- 3. Choose cards for the shots, and the volume -->
+    <!-- 3. Folders And Sync (ADR-095): filled from the Default Configuration; what is changed here is for this import only -->
+    <template v-else-if="step === 3">
+      <div class="mb-3" data-testid="import-round-folders">
+        <FolderSyncList v-model="folderOverride" :folders="mountsStore.folders" :config="mountsStore.config" />
+      </div>
+      <div class="small mb-3" data-testid="import-round-sync-before-block">
+        <label class="d-flex align-items-center gap-2"><input v-model="syncBefore" type="checkbox" class="form-check-input mt-0" data-testid="import-round-sync-before" /><i class="fa-solid fa-cloud-arrow-up"></i>{{ $t('importRound.syncBefore') }}</label>
+        <div class="text-body-secondary ps-4" data-testid="import-round-sync-before-hint">{{ $t('importRound.syncBeforeHint') }}</div>
+        <div v-if="needsPlatesYes" class="d-flex align-items-center gap-2 flex-wrap ps-4 mt-1">
+          <label class="mb-0 text-warning" for="ir-plates-by"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('folders.platesYes') }}</label>
+          <BFormInput id="ir-plates-by" v-model="platesBy" size="sm" style="width: 16rem" :placeholder="$t('folders.platesYesPlaceholder')" data-testid="import-round-plates-by" />
+        </div>
+      </div>
+      <div class="small mb-3" data-testid="import-round-autosync-block">
+        <div v-if="!runWorkflows && !isVolume" class="text-body-secondary mb-1" data-testid="import-round-dest-note"><i class="fa-solid fa-circle-info me-1"></i>{{ $t('importRound.destNeedsRun') }}</div>
+        <label class="d-flex align-items-center gap-2"><input v-model="syncPc" type="checkbox" class="form-check-input mt-0" data-testid="import-round-sync-pc" /><i class="fa-solid fa-cloud-arrow-down"></i>{{ $t('importRound.syncPc') }}</label>
+        <div class="text-body-secondary ps-4" data-testid="import-round-sync-pc-hint">{{ $t(syncPc ? 'importRound.syncPcHintOn' : 'importRound.syncPcHintOff') }}</div>
+        <div v-if="syncPc" class="ps-4 mt-1">
+          <label class="d-flex align-items-center gap-2"><input v-model="autoSync" type="checkbox" class="form-check-input mt-0" data-testid="import-round-autosync" />{{ $t('importRound.autoSync') }}</label>
+          <label v-if="autoSync" class="d-flex align-items-center gap-2 ps-4 mt-1"><input v-model="autoSyncPush" type="checkbox" class="form-check-input mt-0" data-testid="import-round-autosync-push" />{{ $t('importRound.autoSyncPush') }}</label>
+          <div class="text-body-secondary ps-4" data-testid="import-round-autosync-hint">{{ $t('importRound.autoSyncHint') }}</div>
+        </div>
+        <div v-if="pushTargets" class="mt-2" data-testid="import-round-push-block">
+          <div class="d-flex align-items-center gap-2 flex-wrap">
+            <i class="fa-solid fa-hard-drive"></i><label class="mb-0" for="ir-push">{{ $t('importRound.push') }}</label>
+            <select id="ir-push" class="form-select form-select-sm push-select" :value="pushValue" data-testid="import-round-push" @change="pushChoice = $event.target.value">
+              <option value="">{{ $t('importRound.pushNone') }}</option>
+              <option v-for="x in pushTargets" :key="x.id" :value="x.id" :disabled="!x.ready">{{ x.ready ? x.name : $t('importRound.pushNotReady', { name: x.name, reason: x.problem }) }}</option>
+            </select>
+          </div>
+          <div class="text-body-secondary ps-4" data-testid="import-round-push-hint">{{ $t('importRound.pushHint') }}</div>
+          <div v-if="!pushTargets.some((x) => x.ready)" class="text-warning ps-4" data-testid="import-round-push-reason"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('importRound.pushNoneReady', { reason: pushTargets.map((x) => `${x.name}: ${x.problem}`).join('; ') || $t('importRound.pushNoStorage') }) }}</div>
+        </div>
+      </div>
+    </template>
+
     <template v-else>
       <!-- Choose Card: a button that opens the same card and datacenter table as Create Pod, in a window of its own -->
       <div v-if="runWorkflows || isVolume" class="d-flex align-items-center gap-2 mb-3 flex-wrap" data-testid="import-round-choose-card">
@@ -177,6 +213,8 @@
           <div v-if="pushTargets" data-testid="import-round-push-line">{{ pushValue ? $t('importRound.pushLine', { name: pushName }) : $t('importRound.pushLineNone') }}</div>
         </template>
         <div v-if="autoSync" data-testid="import-round-autosync-line">{{ $t(autoSyncPush ? 'importRound.autoSyncLinePush' : 'importRound.autoSyncLine') }}</div>
+        <div v-if="syncBefore" data-testid="import-round-sync-before-line">{{ $t('importRound.syncBeforeLine') }}</div>
+        <div v-if="isOverridden(folderOverride)" data-testid="import-round-folders-line">{{ $t('importRound.foldersOwnLine') }}</div>
         <div v-if="generateOutputs" data-testid="import-round-generate-line">{{ $t('importRound.generateLine') }}</div>
         <div v-if="generateOutputs && !convertRec709" data-testid="import-round-rec709-line">{{ $t('importRound.convertRec709Line') }}</div>
         <div v-if="publishOut" data-testid="import-round-publish-line">{{ $t('importRound.publishLine', { by: approvedBy.trim() || '?' }) }}</div>
@@ -239,26 +277,8 @@
       <label class="d-flex align-items-center gap-2 small mb-1"><input v-model="runWorkflows" type="checkbox" class="form-check-input mt-0" :disabled="isVolume" data-testid="import-round-run" /><i class="fa-solid fa-play"></i>{{ $t('importRound.runWorkflowsLabel') }}</label>
       <div class="small text-body-secondary mb-3 ps-4" data-testid="import-round-run-hint">{{ $t(isVolume ? 'importRound.runWorkflowsVolume' : 'importRound.runWorkflows') }}</div>
       <div v-if="!runWorkflows && !isVolume" class="small text-body-secondary mb-3" data-testid="import-round-no-cards">{{ $t('importRound.noCards') }}</div>
-      <div v-if="runWorkflows || isVolume" class="small mb-3" data-testid="import-round-autosync-block">
-        <label class="d-flex align-items-center gap-2"><input v-model="syncPc" type="checkbox" class="form-check-input mt-0" data-testid="import-round-sync-pc" /><i class="fa-solid fa-cloud-arrow-down"></i>{{ $t('importRound.syncPc') }}</label>
-        <div class="text-body-secondary ps-4" data-testid="import-round-sync-pc-hint">{{ $t(syncPc ? 'importRound.syncPcHintOn' : 'importRound.syncPcHintOff') }}</div>
-        <div v-if="syncPc" class="ps-4 mt-1">
-          <label class="d-flex align-items-center gap-2"><input v-model="autoSync" type="checkbox" class="form-check-input mt-0" data-testid="import-round-autosync" />{{ $t('importRound.autoSync') }}</label>
-          <label v-if="autoSync" class="d-flex align-items-center gap-2 ps-4 mt-1"><input v-model="autoSyncPush" type="checkbox" class="form-check-input mt-0" data-testid="import-round-autosync-push" />{{ $t('importRound.autoSyncPush') }}</label>
-          <div class="text-body-secondary ps-4" data-testid="import-round-autosync-hint">{{ $t('importRound.autoSyncHint') }}</div>
-        </div>
-        <div v-if="pushTargets" class="mt-2" data-testid="import-round-push-block">
-          <div class="d-flex align-items-center gap-2 flex-wrap">
-            <i class="fa-solid fa-hard-drive"></i><label class="mb-0" for="ir-push">{{ $t('importRound.push') }}</label>
-            <select id="ir-push" class="form-select form-select-sm push-select" :value="pushValue" data-testid="import-round-push" @change="pushChoice = $event.target.value">
-              <option value="">{{ $t('importRound.pushNone') }}</option>
-              <option v-for="x in pushTargets" :key="x.id" :value="x.id" :disabled="!x.ready">{{ x.ready ? x.name : $t('importRound.pushNotReady', { name: x.name, reason: x.problem }) }}</option>
-            </select>
-          </div>
-          <div class="text-body-secondary ps-4" data-testid="import-round-push-hint">{{ $t('importRound.pushHint') }}</div>
-          <div v-if="!pushTargets.some((x) => x.ready)" class="text-warning ps-4" data-testid="import-round-push-reason"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('importRound.pushNoneReady', { reason: pushTargets.map((x) => `${x.name}: ${x.problem}`).join('; ') || $t('importRound.pushNoStorage') }) }}</div>
-        </div>
-        <label class="d-flex align-items-center gap-2 mt-2"><input :checked="generateOutputs" type="checkbox" class="form-check-input mt-0" data-testid="import-round-generate" @change="onGenerate" /><i class="fa-solid fa-film"></i>{{ $t('importRound.generate') }}</label>
+      <div v-if="runWorkflows || isVolume" class="small mb-3" data-testid="import-round-outputs-block">
+        <label class="d-flex align-items-center gap-2"><input :checked="generateOutputs" type="checkbox" class="form-check-input mt-0" data-testid="import-round-generate" @change="onGenerate" /><i class="fa-solid fa-film"></i>{{ $t('importRound.generate') }}</label>
         <div class="text-body-secondary ps-4" data-testid="import-round-generate-hint">{{ $t('importRound.generateHint') }}</div>
         <template v-if="generateOutputs">
           <label class="d-flex align-items-center gap-2 mt-2" :title="$t('importRound.convertRec709Tooltip')"><input :checked="convertRec709" type="checkbox" class="form-check-input mt-0" data-testid="import-round-rec709" @change="onRec709" /><i class="fa-solid fa-circle-half-stroke"></i>{{ $t('importRound.convertRec709') }}</label>
@@ -291,7 +311,7 @@
         <div class="ms-auto d-flex gap-2">
           <BButton variant="outline-light" size="sm" @click="open = false">{{ $t('picker.cancel') }}</BButton>
           <BButton v-if="step > 1" variant="outline-light" size="sm" data-testid="import-round-back" @click="step--"><i class="fa-solid fa-arrow-left me-1"></i>{{ $t('importRound.back') }}</BButton>
-          <BButton v-if="step < 3" variant="primary" size="sm" :class="{ blocked: !canNext }" data-testid="import-round-next" @click="next">{{ $t('importRound.next') }}<i class="fa-solid fa-arrow-right ms-1"></i></BButton>
+          <BButton v-if="step < 4" variant="primary" size="sm" :class="{ blocked: !canNext }" data-testid="import-round-next" @click="next">{{ $t('importRound.next') }}<i class="fa-solid fa-arrow-right ms-1"></i></BButton>
           <BButton variant="success" size="sm" :disabled="!canStart || starting" data-testid="import-round-start" @click="start"><i class="fa-solid fa-file-import me-1"></i>{{ $t('importRound.start') }}</BButton>
         </div>
       </div>
@@ -318,6 +338,8 @@ import { t } from '../i18n'
 import { useUiStore } from '../stores/ui'
 import { useMountsStore } from '../stores/mounts'
 import RoundFilesModal from './RoundFilesModal.vue'
+import FolderSyncList from './FolderSyncList.vue'
+import { isOverridden, tickOf } from '../utils/folderoverride'
 import ChooseCardModal from './ChooseCardModal.vue'
 import StepperNav from './StepperNav.vue'
 import { useImportsStore } from '../stores/imports'
@@ -362,7 +384,7 @@ function importDropped(d) {
 }
 const rowErrors = ref({})   // round -> why it cannot be ticked (no shots in it, or its plan failed)
 const step = ref(1)
-const stepLabels = computed(() => [t('importRound.stepRounds'), t('importRound.stepShots'), t('importRound.stepCards')])
+const stepLabels = computed(() => [t('importRound.stepRounds'), t('importRound.stepShots'), t('importRound.stepFolders'), t('importRound.stepCards')])
 const stepItems = computed(() => stepLabels.value.map((label, i) => ({ label, done: stepDone(i + 1), blocked: !canGoTo(i + 1), why: stepWhy(i + 1) })))
 const cards = ref({})   // `${round}::${shot}` -> the ordered card keys (the first free one is used); absent = the pool
 // ADR-087: GPUs per pod (and per shot over it), and what an out-of-memory run does
@@ -391,7 +413,7 @@ const cardsFor = (r) => Object.fromEntries([...(picked.value.get(r) || [])].filt
 // ADR-091: on the last step, what on the volume would make a ticked shot fail before a pod is rented
 const pre = reactive({ loading: false, problems: [], clearing: '', confirm: '', note: '', sig: '' })
 async function checkBeforeRun(note = '') {
-  if (!isVolume.value || step.value !== 3) return
+  if (!isVolume.value || step.value !== 4) return
   const asked = [...plans.value.keys()].map((r) => [r, [...(picked.value.get(r) || [])]]), sig = JSON.stringify([sourceVolumeId.value, asked])
   if (sig === pre.sig) return
   pre.sig = sig; pre.loading = true; pre.problems = []; pre.confirm = ''; pre.note = note
@@ -424,7 +446,7 @@ watch(() => toApprove.value.join('|'), () => { overwriteYes.value = false })
 const estimates = ref(new Map())   // round -> the plan for the shots and cards chosen (its estimate)
 async function replan() {
   const m = new Map()
-  try { for (const r of plans.value.keys()) m.set(r, await queueAPI.plan(r, { shots: [...(picked.value.get(r) || [])], cards: cardsFor(r), run_workflows: runWorkflows.value, ...gpuKey(), ...gpuRoundKey(r), ...colourRoundKey(r), max_pods: Math.min(20, Math.max(1, Math.round(Number(maxPods.value)) || 1)), ...destKey(), ...autoSyncKey(), ...outputsKey(), ...volumeOpts(), ...(isVolume.value && first.value.cap_enabled ? { cost_cap_usd: Math.round(costCap.value / Math.max(1, plans.value.size) * 100) / 100 } : {}) })) } catch (e) { error.value = errorText(e) }
+  try { for (const r of plans.value.keys()) m.set(r, await queueAPI.plan(r, { shots: [...(picked.value.get(r) || [])], cards: cardsFor(r), run_workflows: runWorkflows.value, ...gpuKey(), ...gpuRoundKey(r), ...colourRoundKey(r), max_pods: Math.min(20, Math.max(1, Math.round(Number(maxPods.value)) || 1)), ...destKey(), ...autoSyncKey(), ...outputsKey(), ...foldersKey(), ...volumeOpts(), ...(isVolume.value && first.value.cap_enabled ? { cost_cap_usd: Math.round(costCap.value / Math.max(1, plans.value.size) * 100) / 100 } : {}) })) } catch (e) { error.value = errorText(e) }
   estimates.value = m
 }
 const canNext = computed(() => (step.value === 1 ? chosen.value.size > 0 : totalShots.value > 0 && !loadingPlan.value))
@@ -433,13 +455,15 @@ const canNext = computed(() => (step.value === 1 ? chosen.value.size > 0 : total
 const reached = ref(1)
 watch(step, (n) => { if (n > reached.value) reached.value = n })
 watch(() => ui.importRoundOpen, (o) => { if (o) reached.value = 1 })
-const stepDone = (n) => (n === 1 ? chosen.value.size > 0 : n === 2 ? stepDone(1) && totalShots.value > 0 && !loadingPlan.value && reached.value >= 3 : canStart.value)
-/** Any step can be clicked, forwards or back, as long as what it needs is there: step 2 needs the rounds chosen and read, step 3 also a shot. */
+const stepDone = (n) => (n === 1 ? chosen.value.size > 0 : n === 2 ? stepDone(1) && totalShots.value > 0 && !loadingPlan.value && reached.value >= 3 : n === 3 ? stepDone(2) && reached.value >= 4 && platesOk.value : canStart.value)
+/** Any step can be clicked, forwards or back, as long as what it needs is there: step 2 needs the rounds chosen and read, steps 3 and 4 also a shot. */
 const canGoTo = (n) => n === 1 || (n === 2 ? chosen.value.size > 0 : chosen.value.size > 0 && !loadingPlan.value && totalShots.value > 0)
 const stepWhy = (n) => (n === 2 ? t('importRound.hintPick') : !chosen.value.size ? t('importRound.hintPick') : t('importRound.hintShots'))
-const goTo = async (n) => { if (!canGoTo(n)) { error.value = stepWhy(n); return } error.value = ''; step.value = n; if (n === 3) { loadVolumes(); await replan() } }
-const next = async () => { if (!canNext.value) { error.value = step.value === 2 && loadingPlan.value ? t('importRound.loadingPlan') : step.value === 1 ? t('importRound.hintPick') : t('importRound.hintShots'); return } error.value = ''; step.value++; if (step.value === 3) { await loadVolumes(); if (!dcList.value.length) await loadDcs(); presetDefaultCards(); await replan() } }
-const hint = computed(() => (!chosen.value.size ? t('importRound.hintPick') : step.value < 3 ? t('importRound.hintSteps') : !isVolume.value && !volumeId.value ? t('importRound.volumeNone') : !totalShots.value ? t('importRound.hintShots') : t('importRound.hintApprove')))
+const goTo = async (n) => { if (!canGoTo(n)) { error.value = stepWhy(n); return } error.value = ''; step.value = n; if (n === 3) await openFolders(); if (n === 4) { loadVolumes(); await replan() } }
+const next = async () => { if (!canNext.value) { error.value = step.value === 2 && loadingPlan.value ? t('importRound.loadingPlan') : step.value === 1 ? t('importRound.hintPick') : t('importRound.hintShots'); return } error.value = ''; step.value++; if (step.value === 3) await openFolders(); if (step.value === 4) { await loadVolumes(); if (!dcList.value.length) await loadDcs(); presetDefaultCards(); await replan() } }
+/** Step 3 shows the Default Configuration as it is now. */
+const openFolders = async () => { await mountsStore.load(); await replan() }
+const hint = computed(() => (!chosen.value.size ? t('importRound.hintPick') : step.value < 4 ? t('importRound.hintSteps') : !platesOk.value ? t('folders.platesYesNeeded') : !isVolume.value && !volumeId.value ? t('importRound.volumeNone') : !totalShots.value ? t('importRound.hintShots') : t('importRound.hintApprove')))
 const volumes = ref([]), volumeId = ref(''), defaultVolume = ref('')
 // Choose Card (as in Create Pod): a card at a datacenter. The card goes to every shot; the datacenter picks the volume that lives there.
 const cardModal = ref(false), dcList = ref([]), dcLoading = ref(false), dcChoice = ref(''), allCards = ref([]), cardsDc = ref(''), allCardLabel = ref('')   // allCards: [{ key, name, vram }] in click order, all of the datacenter dcChoice
@@ -459,7 +483,7 @@ function onPickCard({ dc, card }) {
   const vs = volumesIn(dc)
   if (dc && (card ? !volumes.value.some((v) => v.id === volumeId.value && v.datacenter === dc) : true)) volumeId.value = vs.length ? (vs.find((v) => v.is_default) || vs[0]).id : ''   // none there: no volume is chosen (a pod cannot leave its volume's datacenter), so Import waits for one
 }
-/** Step 3 opens with the Default Configuration's cards already chosen (the ranked list, else the one default card), at the datacenter the volume lives in: the person changes them with Choose Card, not fills them in. "Cheapest in Stock" (auto) chooses nothing. */
+/** Step 4 opens with the Default Configuration's cards already chosen (the ranked list, else the one default card), at the datacenter the volume lives in: the person changes them with Choose Card, not fills them in. "Cheapest in Stock" (auto) chooses nothing. */
 const mountsStore = useMountsStore()
 function presetDefaultCards() {
   if (allCards.value.length || !(runWorkflows.value || isVolume.value)) return
@@ -471,7 +495,7 @@ function presetDefaultCards() {
   allCards.value = keys.map(listed); cardsDc.value = dc; if (dc) dcChoice.value = dc
   syncCards()
 }
-watch(runWorkflows, (on) => { if (on && step.value === 3) presetDefaultCards() })   // Run each shot's workflows is ticked on step 3: the default cards come with it
+watch(runWorkflows, (on) => { if (on && step.value === 4) presetDefaultCards() })   // Run each shot's workflows is ticked on step 4: the default cards come with it
 /** The label and every shot's list follow the ranked cards. */
 function syncCards() {
   allCardLabel.value = allCards.value.map(cardName).join(', ')
@@ -499,7 +523,13 @@ const autoSync = ref(false), autoSyncPush = ref(false)   // Auto sync (ADR-046):
 // ADR-094: where this run's outputs go. Both are per run: off, and the default storage, every time the window opens.
 const syncPc = ref(false), pushChoice = ref(null)   // pushChoice null = not touched: the core's default
 watch(syncPc, (on) => { if (!on) { autoSync.value = false; autoSyncPush.value = false } })
-watch(() => ui.importRoundOpen, (o) => { if (o) { syncPc.value = false; pushChoice.value = null } })
+watch(() => ui.importRoundOpen, (o) => { if (o) { syncPc.value = false; pushChoice.value = null; folderOverride.value = {}; syncBefore.value = false; platesBy.value = '' } })
+// ADR-095: this import's own folders and sync ticks, and the copy before the run. Nothing here changes the Default Configuration.
+const folderOverride = ref({}), syncBefore = ref(false), platesBy = ref('')
+const needsPlatesYes = computed(() => syncBefore.value && tickOf(mountsStore.config, folderOverride.value, 'plates'))
+const platesOk = computed(() => !needsPlatesYes.value || platesBy.value.trim().length > 0)
+const foldersKey = () => (isOverridden(folderOverride.value) ? { folders: folderOverride.value } : {})
+const syncKey = () => ({ ...foldersKey(), ...(syncBefore.value ? { sync_before: true, ...(needsPlatesYes.value ? { plates_approved_by: platesBy.value.trim() } : {}) } : {}) })
 const autoSyncOpt = computed(() => (autoSync.value ? (autoSyncPush.value ? { pull: true, push: true } : true) : undefined))
 const autoSyncKey = () => (autoSyncOpt.value === undefined ? {} : { auto_sync: autoSyncOpt.value })
 // Run Workflows > Generate Outputs > Publish: each child shows only under its parent, and unticking a parent clears its children
@@ -527,7 +557,8 @@ function tick(ev, ref_) { if (ev.target.checked && !approvedBy.value.trim()) { e
 const onGenerate = (ev) => tick(ev, generateOutputs), onPublish = (ev) => tick(ev, publishOut), onRec709 = (ev) => { convertRec709.value = ev.target.checked }
 onMounted(() => { publishStore.loadSettings(); if (!mountsStore.config) mountsStore.load() })
 const maxPods = ref(2), costCap = ref(50), approvedBy = ref(''), error = ref(''), starting = ref(false)
-watch([cards, picked, runWorkflows, costCap, syncPc, pushChoice, autoSyncOpt, generateOutputs, publishOut, convertRec709, colourAll, shotColour, sbsRun, formatRun, gpusPerPod, onOom, maxGpus, shotGpus, maxPods], () => { if (step.value === 3) replan() }, { deep: true })
+watch([cards, picked, runWorkflows, costCap, syncPc, pushChoice, autoSyncOpt, generateOutputs, publishOut, convertRec709, colourAll, shotColour, sbsRun, formatRun, gpusPerPod, onOom, maxGpus, shotGpus, maxPods], () => { if (step.value === 4) replan() }, { deep: true })
+watch(folderOverride, () => { if (step.value >= 3) { error.value = ''; replan() } }, { deep: true })
 watch([step, picked], () => checkBeforeRun(), { deep: true })
 const pending = ref(new Set())   // rounds whose plan is still being read (a big round takes seconds): step 2 can be opened meanwhile
 const loadingPlan = computed(() => pending.value.size > 0)
@@ -544,7 +575,7 @@ const destKey = () => (runWorkflows.value || isVolume.value ? { sync_to_pc: sync
 const estimate = computed(() => Math.round([...plans.value.entries()].reduce((a, [r, p]) => a + ((estimates.value.get(r) || p).est_total_usd ?? 0) * ((picked.value.get(r)?.size || 0) > 0 ? 1 : 0), 0) * 100) / 100)
 const shotCount = (r) => picked.value.get(r)?.size || 0
 const totalShots = computed(() => [...plans.value.keys()].reduce((a, r) => a + shotCount(r), 0))
-const canStart = computed(() => step.value === 3 && (isVolume.value ? !!sourceVolumeId.value && !volOver.value && !volDcMismatch.value : !!volumeId.value || newVolOk.value) && totalShots.value > 0 && approvedBy.value.trim().length > 0 && !pre.loading && (!toApprove.value.length || overwriteYes.value))
+const canStart = computed(() => step.value === 4 && platesOk.value && (isVolume.value ? !!sourceVolumeId.value && !volOver.value && !volDcMismatch.value : !!volumeId.value || newVolOk.value) && totalShots.value > 0 && approvedBy.value.trim().length > 0 && !pre.loading && (!toApprove.value.length || overwriteYes.value))
 
 // The rounds of the chosen source (ADR-044): every source answers in the one library item shape, whose `name` is what the rest of this window works with. BH is the only source so far.
 const source = ref('panama-s3'), sources = ref([])
@@ -649,7 +680,7 @@ async function start() {
   const capOn = first.value.cap_enabled
   const items = todo.map((r) => ({ round: r, shots: [...picked.value.get(r)], cards: cardsFor(r), ...gpuRoundKey(r), ...colourRoundKey(r), ...autoSyncKey(), max_pods: todo.length > 1 && !podsEdited.value ? shotCount(r) : Math.min(20, Math.max(1, Math.round(Number(maxPods.value)) || 1)) }))   // always sent: the pod limit is not the dollar cap (with the cap off it was dropped and the queue started as many pods as it liked)
   const makeVol = !isVolume.value && newVolOk.value ? { name: newVolName.value.trim(), size_gb: newVolSize.value, datacenter: dcChoice.value } : null
-  const opts = { ...(overwriteYes.value && toApprove.value.length ? { overwrite_ok: toApprove.value } : {}), run_workflows: isVolume.value ? true : runWorkflows.value, volume_id: isVolume.value ? sourceVolumeId.value : volumeId.value, approved_by: approvedBy.value.trim(), ...destKey(), ...autoSyncKey(), ...outputsKey(), ...gpuKey(), ...(isVolume.value ? { source: 'volume' } : {}), ...(capOn ? { cost_cap_usd: costCap.value } : {}) }
+  const opts = { ...(overwriteYes.value && toApprove.value.length ? { overwrite_ok: toApprove.value } : {}), run_workflows: isVolume.value ? true : runWorkflows.value, volume_id: isVolume.value ? sourceVolumeId.value : volumeId.value, approved_by: approvedBy.value.trim(), ...syncKey(), ...destKey(), ...autoSyncKey(), ...outputsKey(), ...gpuKey(), ...(isVolume.value ? { source: 'volume' } : {}), ...(capOn ? { cost_cap_usd: costCap.value } : {}) }
   // The Queue opens at once and says it is queueing: reading and planning the rounds takes a while, and the button alone says nothing.
   ui.queueStartError = ''; ui.queueStarting = todo; open.value = false; ui.queueTab = 'imports'; ui.queueOpen = true
   try { if (makeVol) { const v = await volumesAPI.create(makeVol); opts.volume_id = v.id }; await queueAPI.importMany(items, opts) } catch (e) { ui.queueStartError = errorText(e) } finally { ui.queueStarting = []; ui.queueVersion++; starting.value = false }

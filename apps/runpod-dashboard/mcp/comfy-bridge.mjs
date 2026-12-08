@@ -570,8 +570,14 @@ export function createComfyBridgeServer({ core, target: explicitTarget = '', pro
       capabilities: { tools: {}, resources: {} },
       instructions: `${governance.instructions()}\n\n---\n${targetLine()}`,
     })
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }))
-    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: core.mcpblocks.allowed('comfy-bridge', TOOLS) }))   // blocked tools are left out (docs/ADR-096), read on every request
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
+      // A tool a person blocked in Connect > MCP is refused before anything else (before the target is looked for), and kept in the History (docs/ADR-096).
+      const refused = core.mcpblocks.refusal('comfy-bridge', params.name)
+      if (refused) {
+        core.mcpblocks.noteRefusal('comfy-bridge', params.name, server.getClientVersion?.()?.name || extra?.requestInfo?.headers?.['user-agent'])   // over HTTP each request is its own server: the User-Agent names the client
+        return { content: [{ type: 'text', text: refused }], isError: true }
+      }
       const handler = HANDLERS[params.name]
       if (!handler) return text(`Unknown tool: ${params.name}`, true)
       try {
@@ -597,6 +603,7 @@ export function createComfyBridgeServer({ core, target: explicitTarget = '', pro
     const server = makeServer()
   server.resolveTarget = resolveTarget
   server.currentTarget = () => target
+  server.allTools = TOOLS   // every tool, blocked or not: what the app's Connect > MCP tab lists
   return server
 }
 

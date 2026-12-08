@@ -11,9 +11,12 @@
  *
  * Same file formats and the same derivations as the Python module it replaces (docs/ADR-005).
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { statfs } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { bad, CoreError } from './errors.js'
+import * as outputseen from './outputseen.js'
 import { mirrorDir, mountsFile } from './paths.js'
 import * as wanted from './wanted.js'
 import * as gpus from './gpus.js'
@@ -225,6 +228,8 @@ export function validateFolderExcludes(m: Record<string, string[]> | undefined):
 }
 export interface MountsConfig {
   folders: Record<string, string>
+  /** The pod path of a built-in folder when it is not the usual one (docs/ADR-095): only the folders in POD_PATH_EDITABLE; absent or empty = the usual place */
+  containers?: Record<string, string>
   custom: CustomFolder[]
   /** The volume that holds the shared models (ADR-042): marked Shared in the Volumes list and never deleted from there; '' = none chosen (the models go to the Default Configuration's volume) */
   shared_volume_id: string
@@ -257,6 +262,8 @@ export interface MountsConfig {
   /** The VAE and diffusion model a pod's workflows use unless the pod has its own choice (ADR-042); '' = the graph's own */
   models: { vae: string; diffusion_model: string }
   pull_shared: string[]      // which ComfyUI-Shared subfolders a pull brings back down (default: output)
+  /** docs/ADR-095: where outputs come down on this PC; '' or absent: ComfyUI-Shared/output */
+  output_folder?: string
   /** Per mapped folder (project, plates, custom names): an explicit on or off for Sync and Auto Sync, set on the Local PC card. A folder not listed keeps its usual default (the project and ComfyUI-Shared on; plates only with a named yes; custom folders only when asked). */
   sync_folders: Record<string, boolean>
   sync_shared: string[]      // which ComfyUI-Shared subfolders a push carries: input, models, output, workflows (a pod's own configuration can differ from the default)
@@ -293,6 +300,8 @@ export interface FolderRow {
   key: string; what: string; mode: string; required: boolean; custom?: boolean
   local: string; exists: boolean; mirror: boolean
   container: string; env_key: string; env_keys: string[]; declared: Declared | null
+  /** docs/ADR-095: whether the pod path can be changed, and (built-in folders) the usual one */
+  container_editable: boolean; default_container?: string
 }
 
 // ----- mode and what is required -----
@@ -393,12 +402,17 @@ export function normalizeVolumeOrder(v: unknown): string[] {
   return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ORDER_ID.test(x)))].slice(0, MAX_VOLUME_ORDER) : []
 }
 /** A config from any JSON, with every field present (the Python model's defaults). */
+/** Only the pod paths that say something: a trailing slash dropped, empty ones left out. */
+const normalizeContainers = (v: unknown): Record<string, string> => Object.fromEntries(Object.entries(v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}).map(([k, x]) => [k, String(x ?? '').trim().replace(/(.)\/+$/, '$1')] as const).filter(([, x]) => x))
+
 export function normalize(data: Partial<MountsConfig>): MountsConfig {
   const d = defaults()
   return {
     ...d,
     ...data,
     folders: { ...d.folders, ...(data.folders || {}) },
+    ...(data.containers !== undefined ? { containers: normalizeContainers(data.containers) } : {}),
+    ...(data.output_folder !== undefined ? { output_folder: String(data.output_folder ?? '').trim().replace(/(.)\/+$/, '$1') } : {}),
     custom: (data.custom || []).map(normalizeCustom),
     links: (data.links || []).map(normalizeLink),
     env: { ...(data.env || {}) },
@@ -460,6 +474,7 @@ export function save(cfg: MountsConfig): void {
   const file = mountsFile()
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n')
+  outputseen.remember(cfg.output_folder)
 }
 
 export function reset(): MountsConfig {
@@ -509,12 +524,71 @@ function walk(dir: string, out: string[] = [], seen = new Set<string>(), depth =
 const isFileLink = (p: string) => { try { return statSync(p).isFile() } catch { return false } }
 
 /** True when a mapped folder points into Binc's mirror, where a run must not write. */
+/** Where a path really is: links followed (a dangling one too), also when its last parts do not exist yet. */
+function realOf(p: string, depth = 0): string {
+  const at = resolve(p)
+  try { return realpathSync.native(at) } catch { /* not there: look further */ }
+  if (depth > 40) return at
+  try { return realOf(resolve(dirname(at), readlinkSync(at)), depth + 1) } catch { /* not a link */ }
+  const up = dirname(at)
+  return up === at ? at : join(realOf(up, depth + 1), basename(at))
+}
+/** Whether `inner` is `outer` or inside it, as typed or once links are followed. */
+export function within(inner: string, outer: string): boolean {
+  const under = (i: string, o: string) => i === o || i.startsWith(o.endsWith('/') ? o : `${o}/`)
+  return under(resolve(inner), resolve(outer)) || under(realOf(inner), realOf(outer))
+}
 export function inMirror(local: string): boolean {
   if (!local) return false
-  try {
-    const target = resolve(local), mirror = resolve(mirrorDir())
-    return target === mirror || target.startsWith(mirror + '/')
-  } catch { return false }
+  try { return within(local, mirrorDir()) } catch { return false }
+}
+
+// ----- the Output Folder on this PC (docs/ADR-095) -----
+/** The subfolders of ComfyUI-Shared that are inputs of a push or the app's own: outputs never go into one. */
+const NOT_FOR_OUTPUTS = ['input', 'models', 'node-packs', 'custom_nodes', 'workflows', 'temp']
+/** Why a folder cannot be the Output Folder of `cfg`; '' when it can. Whether it is there is not checked here (a drive may be unplugged when it is saved). */
+export function outputFolderProblem(dir: string, cfg: MountsConfig): string {
+  if (!isAbsolute(dir) || dir.split('/').includes('..') || /[\u0000-\u001f]/.test(dir)) return 'the Output Folder is a full folder path on this PC (no "..")'
+  if (resolve(dir) === '/' || resolve(dir) === resolve(homedir())) return 'the Output Folder cannot be the whole disk or the home folder: pick a folder in it'
+  try { if (statSync(dir) && !isDir(dir)) return `the Output Folder ${dir} is a file, not a folder` } catch { /* not there */ }
+  if (inMirror(dir) || within(mirrorDir(), dir)) return "the Output Folder cannot be, hold or be inside Binc's read-only mirror (projects/desktop/)"
+  const plates = cfg.folders.plates || '', project = cfg.folders.project || '', shared = cfg.folders['comfy-shared'] || ''
+  if (plates && (within(dir, plates) || within(plates, dir))) return 'the Output Folder and the plates folder cannot be inside one another'
+  if (project && within(project, dir)) return 'the Output Folder cannot be the project folder or hold it'
+  if (shared && within(shared, dir)) return 'the Output Folder cannot be ComfyUI-Shared or hold it'
+  const taken = shared ? NOT_FOR_OUTPUTS.find((d) => within(dir, join(shared, d))) : undefined
+  return taken ? `the Output Folder cannot be inside ComfyUI-Shared/${taken}` : ''
+}
+export interface OutputDest { /** where outputs come down; null when nothing says */ dir: string | null; /** an Output Folder is set */ custom: boolean; /** why nothing may be written there; '' when it may */ problem: string }
+/** Where outputs come down on this PC for `cfg` (a pod's or a run's, else the Default Configuration): its Output Folder, else the Default's, else ComfyUI-Shared/output. A set folder that is not there is a problem, never a silent fall back (an unplugged drive must not fill this disk). */
+export function outputDest(cfg: MountsConfig = load()): OutputDest {
+  return destOf(cfg, (cfg.output_folder || load().output_folder || '').trim())
+}
+/** The destination when `set` is the Output Folder ('' is none: ComfyUI-Shared/output). */
+function destOf(cfg: MountsConfig, set: string): OutputDest {
+  if (set) return { dir: set, custom: true, problem: outputFolderProblem(set, cfg) || (isDir(set) ? '' : `the Output Folder ${set} is not there (is its drive connected?)`) }
+  const shared = (cfg.folders['comfy-shared'] || '').trim()
+  if (!shared) return { dir: null, custom: false, problem: 'ComfyUI-Shared is not mapped on this PC' }
+  const dir = join(shared, 'output')
+  return { dir, custom: false, problem: inMirror(dir) ? "it is inside Binc's read-only mirror (projects/desktop/)" : '' }
+}
+/** Why nothing may be made at `dir` because it is in an Output Folder that is not there: making it again would fill this disk instead of the drive. '' when it may. */
+export function outputGone(dir: string): string {
+  const gone = [load().output_folder || '', ...outputseen.list()].find((f) => f && !isDir(f) && within(dir, f))
+  return gone ? `the Output Folder ${gone} is not there (is its drive connected?)` : ''
+}
+export interface OutputInfo extends OutputDest { free_bytes: number | null; default_dir: string | null }
+/** For the screens: the folder outputs would come down to (`typed` before it is saved; '' is ComfyUI-Shared/output), whether it can be used, and the free space of its drive. */
+export async function outputInfo(typed?: string): Promise<OutputInfo> {
+  const cfg = load(), d = destOf(cfg, String(typed ?? cfg.output_folder ?? '').trim().replace(/(.)\/+$/, '$1'))
+  const shared = (cfg.folders['comfy-shared'] || '').trim()
+  let free_bytes: number | null = null
+  if (d.dir) {
+    // the default folder is made on the first download: until then its parent says what is free; a set folder that is not there says nothing
+    const ask = isDir(d.dir) ? d.dir : !d.custom && shared && isDir(shared) ? shared : ''
+    if (ask) try { const s = await Promise.race([statfs(ask), new Promise<never>((_r, rej) => setTimeout(() => rej(new Error('slow')), 2000).unref())]); free_bytes = s.bavail * s.bsize } catch { /* a drive that does not answer: no figure */ }
+  }
+  return { ...d, free_bytes, default_dir: shared ? join(shared, 'output') : null }
 }
 
 /** The path the tree calls itself: the job files' `root:` line, else the structure master's `Root:`. */
@@ -611,6 +685,82 @@ export function declared(cfg: MountsConfig): Record<string, Declared | null> {
 export const NODES_FOLDER = { name: 'custom-nodes', container: '/workspace/custom_nodes', what: 'ComfyUI custom node packs (Python code): ComfyUI on a pod scans it for packs at start, beside the ones in the image' } as const
 
 /** One row per folder for the panel: what it is, where it is on this PC, where a pod has it, what the project calls it. */
+/** docs/ADR-095: the built-in folders whose pod path can be changed. ComfyUI-Shared is not one: the pod image's model paths and the app's reading of the volume (outputs, rounds, preflight) look for comfy-shared. Nor is custom_nodes (ADR-076). */
+export const POD_PATH_EDITABLE = ['project', 'plates']
+const podPathOf = (cfg: MountsConfig, name: string, usual: string): string => (POD_PATH_EDITABLE.includes(name) && cfg.containers?.[name]) || usual
+/** The key on the volume a built-in folder is under, with its slash (`project/`): its pod path below the mount path. */
+export function volumeKeyOf(cfg: MountsConfig, name: string): string {
+  const usual = (folderShapes().find((m) => m.name === name)?.container as string | undefined) ?? `/workspace/${name}`
+  const base = (cfg.mount_path || '/workspace').replace(/\/+$/, ''), at = podPathOf(cfg, name, usual)
+  return `${at.startsWith(`${base}/`) ? at.slice(base.length + 1) : name}/`
+}
+
+// ----- one run's, or one pod's, folders (docs/ADR-095) -----
+/** What a new pod or one import changes of the Folders: nothing here is ever saved into the Default Configuration. Keys are folder keys (project, plates, comfy-shared, or a folder of your own). */
+export interface FolderOverride { local?: Record<string, string>; container?: Record<string, string>; sync?: Record<string, boolean>; sync_shared?: string[]; pull_shared?: string[]; /** this run's or pod's Output Folder on this PC; empty or absent: the saved one */ output?: string }
+const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+/** The override checked for shape; undefined when it changes nothing. */
+export function normalizeFolderOverride(raw: unknown): FolderOverride | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isMap(raw)) throw bad('folders is { local, container, sync, sync_shared, pull_shared, output }')
+  const unknown = Object.keys(raw).filter((k) => !['local', 'container', 'sync', 'sync_shared', 'pull_shared', 'output'].includes(k))
+  if (unknown.length) throw bad(`folders: unknown field ${unknown.join(', ')} (local, container, sync, sync_shared, pull_shared, output)`)
+  const out: FolderOverride = {}
+  for (const k of ['local', 'container'] as const) {
+    const v = raw[k]
+    if (v === undefined) continue
+    if (!isMap(v) || Object.values(v).some((x) => typeof x !== 'string')) throw bad(`folders.${k} is folder name -> path`)
+    if (Object.keys(v).length) out[k] = Object.fromEntries(Object.entries(v as Record<string, string>).map(([n, x]) => [n, x.trim()]))
+  }
+  if (raw.sync !== undefined) {
+    if (!isMap(raw.sync) || Object.values(raw.sync).some((x) => typeof x !== 'boolean')) throw bad('folders.sync is folder name -> true or false')
+    if (Object.keys(raw.sync).length) out.sync = { ...(raw.sync as Record<string, boolean>) }
+  }
+  for (const k of ['sync_shared', 'pull_shared'] as const) {
+    const v = raw[k]
+    if (v === undefined) continue
+    if (!Array.isArray(v) || v.some((x) => !(SYNC_SHARED as readonly string[]).includes(x as string))) throw bad(`folders.${k} is a list of ${SYNC_SHARED.join(', ')}`)
+    out[k] = SYNC_SHARED.filter((x) => (v as string[]).includes(x))
+  }
+  if (raw.output !== undefined) {
+    if (typeof raw.output !== 'string') throw bad('folders.output is a folder path on this PC')
+    if (raw.output.trim()) out.output = raw.output.trim().replace(/(.)\/+$/, '$1')
+  }
+  return Object.keys(out).length ? out : undefined
+}
+/** A copy of `cfg` with the override applied and checked. `cfg` itself is not changed and nothing is saved. */
+export function withFolders(cfg: MountsConfig, raw?: FolderOverride): MountsConfig {
+  const o = normalizeFolderOverride(raw)
+  if (!o) return cfg
+  const next = structuredClone(cfg)
+  const keys = new Set([...folderRows(cfg).map((r) => r.key)])
+  const named = [...Object.keys(o.local ?? {}), ...Object.keys(o.container ?? {}), ...Object.keys(o.sync ?? {})].filter((k) => !keys.has(k))
+  if (named.length) throw bad(`folders: no folder named ${[...new Set(named)].join(', ')} (${[...keys].join(', ')})`)
+  const own = (name: string): CustomFolder => {
+    let c = next.custom.find((x) => x.name === name)
+    if (!c) next.custom.push((c = { name, local: '', container: name === NODES_FOLDER.name ? NODES_FOLDER.container : '', link: '', mode: 'rw' }))
+    return c
+  }
+  const builtin = new Set(folderShapes().map((m) => m.name))
+  for (const [k, v] of Object.entries(o.local ?? {})) { if (builtin.has(k)) next.folders[k] = v; else own(k).local = v }
+  const base = (next.mount_path || '/workspace').replace(/\/+$/, '')
+  for (const [k, v] of Object.entries(o.container ?? {})) {
+    const row = folderRows(cfg).find((r) => r.key === k)!, path = v.replace(/\/+$/, '')
+    if (!path || path === row.container) continue
+    if (!row.container_editable) throw bad(`${k}: its pod path cannot be changed`)
+    if (!path.startsWith(`${base}/`)) throw bad(`${k}: the pod path is under the mount path (${base}/...), not ${JSON.stringify(v)}`)
+    if (badPodPath(path, base)) throw bad(`${k}: the pod path is a folder under the mount path ${base}/ (${POD_PATH_CHARS}), not ${JSON.stringify(v)}`)
+    if (builtin.has(k)) (next.containers ??= {})[k] = path; else own(k).container = path
+  }
+  // a path set back to the usual one removes the saved other one
+  for (const [k, v] of Object.entries(o.container ?? {})) if (builtin.has(k) && next.containers && (!v || v.replace(/\/+$/, '') === folderRows(cfg).find((r) => r.key === k)!.default_container)) delete next.containers[k]
+  if (o.sync) next.sync_folders = { ...(next.sync_folders ?? {}), ...o.sync }
+  if (o.sync_shared) next.sync_shared = o.sync_shared
+  if (o.pull_shared) next.pull_shared = o.pull_shared
+  if (o.output) next.output_folder = o.output
+  return validate(normalize(next))
+}
+
 export function folderRows(cfg: MountsConfig): FolderRow[] {
   const dec = declared(cfg)
   const req = requiredKeys(cfg)
@@ -620,7 +770,8 @@ export function folderRows(cfg: MountsConfig): FolderRow[] {
     return {
       key: m.name, what: m.what || '', mode: m.mode || 'rw', required: req.has(m.name),
       local, exists: !!local && isDir(local), mirror: inMirror(local),
-      container: m.container as string, env_key: envKeys[0] || '', env_keys: envKeys, declared: dec[m.name] ?? null,
+      container: podPathOf(cfg, m.name, m.container as string), env_key: envKeys[0] || '', env_keys: envKeys, declared: dec[m.name] ?? null,
+      container_editable: POD_PATH_EDITABLE.includes(m.name), default_container: m.container as string,
     }
   })
   const base = (cfg.mount_path || '/workspace').replace(/\/+$/, '')
@@ -629,12 +780,12 @@ export function folderRows(cfg: MountsConfig): FolderRow[] {
       key: c.name, what: '', mode: c.mode || 'rw', required: false, custom: true,
       local: c.local, exists: !!c.local && isDir(c.local), mirror: inMirror(c.local),
       container: c.container || `${base}/${c.name}`, env_key: '', env_keys: [],
-      declared: c.link ? { path: c.link, source: 'the path typed here', count: 1 } : null,
+      declared: c.link ? { path: c.link, source: 'the path typed here', count: 1 } : null, container_editable: c.name !== NODES_FOLDER.name,
     })
   }
   const nodes = rows.find((r) => r.custom && r.key === NODES_FOLDER.name)
   if (nodes) nodes.what ||= NODES_FOLDER.what
-  else rows.push({ key: NODES_FOLDER.name, what: NODES_FOLDER.what, mode: 'rw', required: false, custom: true, local: '', exists: false, mirror: false, container: NODES_FOLDER.container, env_key: '', env_keys: [], declared: null })
+  else rows.push({ key: NODES_FOLDER.name, what: NODES_FOLDER.what, mode: 'rw', required: false, custom: true, local: '', exists: false, mirror: false, container: NODES_FOLDER.container, env_key: '', env_keys: [], declared: null, container_editable: false })
   return rows
 }
 
@@ -726,6 +877,8 @@ export function validate(cfg: MountsConfig): MountsConfig {
     seen.add(c.name)
     if (c.container && !c.container.startsWith('/')) throw bad(`${c.name}: the pod path is absolute, not ${JSON.stringify(c.container)}`)
   }
+  validateContainers(cfg)
+  if (cfg.output_folder) { const no = outputFolderProblem(cfg.output_folder, cfg); if (no) throw bad(no) }
   linksEnv(allLinks(cfg))
   if (cfg.default_gpu !== gpus.AUTO && !(cfg.default_gpu in gpus.GPUS)) throw bad(`default_gpu is auto or one of ${Object.keys(gpus.GPUS).join(', ')}, not ${JSON.stringify(cfg.default_gpu)}`)
   { const unknown = cfg.auto_cards.filter((k) => !(k in gpus.GPUS)); if (unknown.length) throw bad(`auto_cards are keys of the card table (${Object.keys(gpus.GPUS).join(', ')}), not ${unknown.map((k) => JSON.stringify(k)).join(', ')}`) }
@@ -748,6 +901,25 @@ export function validate(cfg: MountsConfig): MountsConfig {
     ports.add(e.port)
   }
   return cfg
+}
+
+/** The changed pod paths of the built-in folders (docs/ADR-095): under the mount path, and not on top of another folder. */
+/** A pod path goes into the pod's environment, its links and a command line on the pod: no spaces, no `;` or `=`, nothing a shell reads. */
+const POD_PATH_CHARS = 'letters, numbers and . _ - + @ , only; no spaces'
+const badPodPath = (path: string, base: string): boolean => !path.startsWith(`${base}/`) || path.length > 200 || path.split('/').some((part, i) => (i > 0 && !part) || part === '.' || part === '..') || !/^[\p{L}\p{M}\p{N}._+@,/-]+$/u.test(path)
+function validateContainers(cfg: MountsConfig): void {
+  const changed = Object.entries(cfg.containers ?? {})
+  if (!changed.length) return
+  const base = (cfg.mount_path || '/workspace').replace(/\/+$/, '')
+  const usual = folderShapes().map((m) => [m.name, podPathOf(cfg, m.name, m.container as string)] as const)
+  const mine = cfg.custom.filter((c) => c.name !== NODES_FOLDER.name).map((c) => [c.name, (c.container || `${base}/${c.name}`).replace(/\/+$/, '')] as const)
+  const others = [...usual, [NODES_FOLDER.name, NODES_FOLDER.container] as const, ...mine]
+  for (const [name, path] of changed) {
+    if (!POD_PATH_EDITABLE.includes(name)) throw bad(`containers: the pod path of ${name} cannot be changed (${POD_PATH_EDITABLE.join(', ')} can)`)
+    if (badPodPath(path, base)) throw bad(`${name}: the pod path is a folder under ${base}/ (${POD_PATH_CHARS}), not ${JSON.stringify(path)}`)
+    const clash = others.find(([n, p]) => n !== name && (p === path || p.startsWith(`${path}/`) || path.startsWith(`${p}/`)))
+    if (clash) throw bad(`${name}: the pod path ${path} overlaps ${clash[0]} (${clash[1]})`)
+  }
 }
 
 /** The payload for a configuration that is not saved: a pod's own configuration being edited. Validates it. */

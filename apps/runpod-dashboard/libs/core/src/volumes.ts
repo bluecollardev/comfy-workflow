@@ -53,9 +53,10 @@ export async function list(client?: rp.RunPodClient): Promise<Volume[]> {
   } else {
     let pods: rp.RawPod[] = []
     try {
-      const [vols, ps] = await Promise.all([rp.listNetworkVolumes(client), rp.listPods(client)])
+      // apart: a refused pod query must not hide the volumes RunPod does answer for; the pods on them are then unknown (stale)
+      const [vols, ps] = await Promise.all([rp.listNetworkVolumes(client), rp.listPods(client).catch((e) => { if (!(e instanceof rl.RateLimited)) throw e; stale = true; return [] as rp.RawPod[] })])
       volumes = vols; pods = ps
-      if (rl.status().limited) stale = true
+      if (rl.isLimited()) stale = true
     } catch (e) {
       if (!(e instanceof rl.RateLimited)) throw e
       // RunPod is limiting requests: what was last seen, then the stored ids, never "no volumes"

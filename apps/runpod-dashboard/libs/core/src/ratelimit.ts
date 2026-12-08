@@ -10,6 +10,9 @@ import { CoreError } from './errors.js'
 import { configDir } from './paths.js'
 
 export type LimitWindow = 'minute' | 'hour' | 'unknown'
+/** RunPod limits its APIs apart: a refused pod query (GraphQL) says nothing about the volume API (REST), so each backs off alone. */
+export type Api = 'graphql' | 'rest'
+const APIS: Api[] = ['graphql', 'rest']
 
 /** RunPod is limiting requests: `retryAt` is when the core will try again (ISO). */
 export class RateLimited extends CoreError {
@@ -26,8 +29,10 @@ let nowFn: () => number = () => Date.now()
 /** Tests set the clock. */
 export const setClock = (f: (() => number) | null) => { nowFn = f ?? (() => Date.now()) }
 
-interface State { until: number; window: LimitWindow; since: number; strikes: number; message: string }
-let state: State | null = null
+interface State { until: number; window: LimitWindow; since: number; strikes: number; message: string; blocked: number }
+const states: Record<Api, State | null> = { graphql: null, rest: null }
+/** The one that holds longest, for the banner. */
+const worst = (): State | null => APIS.map((a) => states[a]).filter((s): s is State => !!s).sort((a, b) => Math.max(b.until, b.blocked) - Math.max(a.until, a.blocked))[0] ?? null
 let staleServed: { key: string; age_s: number; at: number } | null = null
 
 /** What RunPod said, or what the message says, tells the window: "…for the minute window", "…the hour window". */
@@ -36,39 +41,52 @@ export function windowOf(text: string): LimitWindow {
   return m ? (m[1].toLowerCase() as LimitWindow) : 'unknown'
 }
 
+/** The wait RunPod itself states in a refusal's body ({"retryAfter":29179}), in seconds. */
+export function statedWait(text: string): number {
+  const n = Number(/"retryAfter"\s*:\s*(\d+)/.exec(text || '')?.[1] || 0)
+  return n > 0 && n <= 86_400 ? n : 0
+}
+
 /** Record a 429. `retryAfterS` is the Retry-After header when RunPod sent one. A minute window waits a minute; an hour window waits
  *  five minutes and then probes once, doubling (to fifteen) while RunPod still refuses. */
-export function noteLimited(text: string, retryAfterS?: number | null): RateLimited {
+export function noteLimited(text: string, retryAfterS?: number | null, api: Api = 'graphql'): RateLimited {
+  const state = states[api]
   const now = nowFn()
   const win = windowOf(text)
   const strikes = (state?.strikes ?? 0) + (state && now >= state.until ? 1 : 0)
   let wait = win === 'minute' ? 60_000 : win === 'hour' ? [5, 10, 15][Math.min(strikes, 2)] * 60_000 : 2 * 60_000
   if (retryAfterS && retryAfterS > 0) wait = Math.max(wait, Math.min(retryAfterS * 1000, 60 * 60_000))
-  state = { until: now + wait, window: win, since: state?.since ?? now, strikes, message: text }
-  return new RateLimited(win, state.until, text.trim().slice(0, 120))
+  // `until` is when this app next asks (never more than an hour off, so a limit lifted early is noticed); `blocked` is how long RunPod said
+  const stated = Math.max(statedWait(text), retryAfterS && retryAfterS > 0 && retryAfterS <= 86_400 ? retryAfterS : 0)
+  const next = { until: now + wait, window: win, since: state?.since ?? now, strikes, message: text, blocked: stated ? now + stated * 1000 : 0 }
+  states[api] = next
+  return new RateLimited(win, next.until, text.trim().slice(0, 120))
 }
 
 /** A call went through: the limit is over. */
-export function noteOk(): void { if (state && nowFn() >= state.until) state = null }
+export function noteOk(api: Api = 'graphql'): void { const s = states[api]; if (s && nowFn() >= s.until) states[api] = null }
 
 /** Throws while backing off, so nothing hammers RunPod. */
-export function guard(): void {
+export function guard(api: Api = 'graphql'): void {
+  const state = states[api]
   if (state && nowFn() < state.until) throw new RateLimited(state.window, state.until, state.message.trim().slice(0, 120))
 }
 
-export interface Status { limited: boolean; window: LimitWindow | null; retry_at: string | null; since: string | null; stale_age_s: number | null; message: string | null }
+export interface Status { limited: boolean; window: LimitWindow | null; retry_at: string | null; blocked_until: string | null; since: string | null; stale_age_s: number | null; message: string | null }
 /** For the window's banner and the MCP `rate_limited` field. `stale_age_s`: how old the last answer served from the cache was. */
 export function status(): Status {
+  const state = worst()
   const now = nowFn()
+  const blocked_until = state && state.blocked > now ? new Date(state.blocked).toISOString() : null
   if (!state || now >= state.until) {
     // Backed off long enough: the next call is allowed (a probe); until it answers, the banner stays only while an answer was served stale recently.
     const recentStale = staleServed && now - staleServed.at < 60_000
-    return { limited: !!state && !!recentStale, window: state?.window ?? null, retry_at: state ? new Date(state.until).toISOString() : null, since: state ? new Date(state.since).toISOString() : null, stale_age_s: recentStale ? staleServed!.age_s : null, message: state?.message ?? null }
+    return { blocked_until, limited: !!blocked_until || (!!state && !!recentStale), window: state?.window ?? null, retry_at: state ? new Date(state.until).toISOString() : null, since: state ? new Date(state.since).toISOString() : null, stale_age_s: recentStale ? staleServed!.age_s : null, message: state?.message ?? null }
   }
-  return { limited: true, window: state.window, retry_at: new Date(state.until).toISOString(), since: new Date(state.since).toISOString(), stale_age_s: staleServed && now - staleServed.at < 10 * 60_000 ? staleServed.age_s : null, message: state.message }
+  return { blocked_until, limited: true, window: state.window, retry_at: new Date(state.until).toISOString(), since: new Date(state.since).toISOString(), stale_age_s: staleServed && now - staleServed.at < 10 * 60_000 ? staleServed.age_s : null, message: state.message }
 }
-export const isLimited = () => !!state && nowFn() < state.until
-export function reset(): void { state = null; staleServed = null; cache.clear() }
+export const isLimited = (api?: Api) => (api ? [api] : APIS).some((a) => { const s = states[a]; return !!s && nowFn() < s.until })
+export function reset(): void { states.graphql = null; states.rest = null; staleServed = null; cache.clear() }
 
 // ---- the cache -------------------------------------------------------------------------------------------------------------------------
 
@@ -83,7 +101,8 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
   if (e && e.value !== undefined && now - e.at < ttlMs) return e.value as T
   if (e?.inflight) return (await e.inflight) as T
   const stale = () => { const age = Math.round((nowFn() - (e?.at ?? 0)) / 1000); staleServed = { key, age_s: age, at: nowFn() }; return e!.value as T }
-  if (isLimited()) { if (e?.value !== undefined) return stale(); guard() }
+  const api: Api = /\|volume/.test(key) ? 'rest' : 'graphql'
+  if (isLimited(api)) { if (e?.value !== undefined) return stale(); guard(api) }
   const entry: Entry = e ?? { value: undefined, at: 0 }
   const p = (async () => {
     try {

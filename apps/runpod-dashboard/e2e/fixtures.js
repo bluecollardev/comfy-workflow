@@ -114,6 +114,14 @@ export function defaultState() {
       failServe: null,   // an error message the next switch-on is refused with (a port in use)
       targets: [{ pod_id: 'pod-aaaaaaaa', name: 'ComfyUI-Dev', url: 'https://pod-aaaaaaaa-8188.proxy.runpod.net' }, { pod_id: null, name: 'This Mac', url: 'http://127.0.0.1:8188' }],
       delay: 0,   // ms the fake probe waits before it answers (to see the probing state)
+      // Blocked tools (docs/ADR-096): each server's whole list, what is blocked, why the file is damaged (or null), and the changes the page asked for.
+      tools: {
+        'pod-manager': [['list_pods', 'Every pod'], ['create_pod', 'Create a pod. Spends money'], ['delete_pod', 'Terminate a pod'], ['sync', 'Start a copy between this PC and the volume'], ['source_sync', 'Download to this PC']].map(([name, description]) => ({ name, description })),
+        'comfy-bridge': [['comfy_status', 'The target ComfyUI'], ['queue_prompt', 'Queue a graph']].map(([name, description]) => ({ name, description })),
+      },
+      blocked: { 'pod-manager': [], 'comfy-bridge': [] },
+      damaged: null,
+      blockCalls: [],
       probe: {
         'pod-manager': { ok: true, tools: POD_MANAGER_DEFS.map((d) => d.name), definitions: POD_MANAGER_DEFS, error: null, ms: 120 },
         'comfy-bridge': { ok: false, tools: [], definitions: [], error: 'The server exited (code 2) before answering\nNo ComfyUI answers at https://pod-aaaaaaaa-8188.proxy.runpod.net', ms: 340 },
@@ -209,11 +217,11 @@ function mountsPayload(state) {
   const required = state.mounts.mode === 'prod' ? { project: true, plates: true, 'comfy-shared': true } : c.required || {}
   const folders = Object.keys(CONTAINERS).map((key) => ({
     key, what: FOLDER_WHAT[key], mode: 'rw', required: !!required[key], local: c.folders?.[key] || '', exists: !!c.folders?.[key],
-    mirror: false, container: CONTAINERS[key], env_key: ENV_KEYS[key], env_keys: [ENV_KEYS[key]],
+    mirror: false, container: c.containers?.[key] || CONTAINERS[key], default_container: CONTAINERS[key], container_editable: key !== 'comfy-shared', env_key: ENV_KEYS[key], env_keys: [ENV_KEYS[key]],
     declared: key === 'project' && c.folders?.project ? { path: '/home/binc/CANALV2_r3/CANALV2', source: "the tree's job files", count: 17 } : null,
   }))
   for (const cf of c.custom || []) folders.push({ key: cf.name, what: '', mode: cf.mode, required: false, custom: true, local: cf.local, exists: !!cf.local, mirror: false,
-    container: cf.container || `${c.mount_path}/${cf.name}`, env_key: '', env_keys: [], declared: cf.link ? { path: cf.link, source: 'the path typed here', count: 1 } : null })
+    container: cf.container || `${c.mount_path}/${cf.name}`, container_editable: cf.name !== 'custom-nodes', env_key: '', env_keys: [], declared: cf.link ? { path: cf.link, source: 'the path typed here', count: 1 } : null })
   const links = folders.filter((f) => f.declared).map((f) => ({ path: f.declared.path, target: f.container, required: f.required, mode: f.mode, what: f.what, folder: f.key }))
   const env = Object.fromEntries(folders.filter((f) => f.env_key).map((f) => [f.env_key, f.container]))
   if (links.length) env.COMFY_LINKS = links.map((l) => `${l.path}=${l.target}`).join(';')
@@ -471,6 +479,13 @@ export async function mockApi(page, state) {
       const parent = p === '/' ? null : p.replace(/\/[^/]+$/, '') || '/'
       const links = (state.fsLinks || {})[p] || {}
       return json({ path: p, parent, home: '/Users/lucas', ...((state.fsReal || {})[p] ? { real: state.fsReal[p] } : {}), ...capped, dirs: names.map((n) => ({ name: n, path: `${p}/${n}`, ...(links[n] ? { link: true, target: links[n] } : {}) })) })
+    }
+    // docs/ADR-095: what the Output Folder field asks (state.outputInfo = folder -> { free_bytes, problem })
+    if (method === 'GET' && path === '/fs/output-info') {
+      const folder = query.folder || ''
+      const shared = state.mounts.config.folders?.['comfy-shared'] || '', at = folder || (shared ? `${shared}/output` : null)
+      state.outputInfoCalls = (state.outputInfoCalls || []).concat(folder)
+      return json({ dir: at, custom: !!folder, problem: '', free_bytes: at ? 512 * 1024 ** 3 : null, default_dir: shared ? `${shared}/output` : null, ...(state.outputInfo?.[folder] || {}) })
     }
     if (method === 'GET' && path === '/fs/volumes') {   // v1.5.1: state.volumes = [{ name, path, link, target?, size_bytes, free_bytes, readable, reason? }]; state.volumesOld answers like a core without the call
       if (state.volumesOld) return json({ detail: 'no core call mounts.volumes' }, 500)
@@ -1555,6 +1570,17 @@ export default {
       if (body.enabled && state.mcp.failServe) return json({ detail: state.mcp.failServe }, 409)
       state.mcp.http[body.id] = { enabled: !!body.enabled, port: body.port ?? h.port }
       return json(mcpEndpoints(state, '').find((e) => e.id === body.id))
+    }
+    if (path === '/mcp/blocks') {
+      const m = state.mcp
+      if (method === 'PUT') {
+        m.blockCalls.push(body)
+        if (m.damaged) { m.blocked = Object.fromEntries(Object.entries(m.tools).map(([id, list]) => [id, list.map((x) => x.name)])); m.damaged = null }   // repair starts from everything blocked, as the core does
+        const set = new Set(m.blocked[body.id])
+        for (const n of body.tools) { if (body.blocked) set.add(n); else set.delete(n) }
+        m.blocked[body.id] = [...set]
+      }
+      return json({ file: '/Users/me/.config/runpod-pod-manager/mcp-blocks.json', damaged: !!m.damaged, error: m.damaged, endpoints: Object.fromEntries(Object.entries(m.tools).map(([id, list]) => [id, { error: null, tools: list.map((x) => ({ ...x, blocked: !!m.damaged || m.blocked[id].includes(x.name) })) }])) })
     }
     if (method === 'POST' && path === '/mcp/probe') { if (state.mcp.delay) await new Promise((r) => setTimeout(r, state.mcp.delay)); const r = state.mcp.probe[body.id]; return r ? json(r) : json({ detail: `No MCP endpoint ${body.id}` }, 400) }
     // images

@@ -13,6 +13,7 @@ import * as history from './history.js'
 import * as tunnelj from './tunnel.js'
 import * as mounts from './mounts.js'
 import { configDir } from './paths.js'
+import * as outputroots from './outputroots.js'
 import * as publish from './publish.js'
 
 export const RETRIES = 2, MAX_CANDIDATES = 200, MAX_ENTRIES = 50_000
@@ -31,6 +32,7 @@ export interface Candidate { /** number-named frames in an eye folder, and for s
 export interface Deps {
   now(): number
   outputRoot(): string | null
+  outputRoots(): string[]
   /** the id of a pod that is already running, or null (never creates, resumes or recreates one) */
   runningPod(): Promise<string | null>
   /** the volume's output files grouped by folder (Auto-publish's volume source), or null when it cannot be listed */
@@ -46,6 +48,7 @@ let R: typeof import('./renders.js') | null = null
 const defaults = (): Deps => ({
   now: () => Date.now(),
   outputRoot: () => publish.localOutputRoot(),
+  outputRoots: () => outputroots.roots(deps.outputRoot()),
   runningPod: async () => { try { const p = await import('./pods.js'); const d = await p.dashboard(); return (d.pods as { id: string; status: string }[]).find((x) => x.status === 'running')?.id ?? null } catch { return null } },
   volumeListing: async (scope) => {
     const [o, m] = await Promise.all([import('./outputsources.js'), import('./mounts.js')]); const c = m.load(), id = (c.shared_volume_id || c.network_volume_id || '').trim()
@@ -57,7 +60,7 @@ const defaults = (): Deps => ({
     if (c.ext === 'png') return null   // a PNG has no DPX header: the colour is stated by the OCIO record or by a person
     try {
       const name = `${c.bare ? '' : `${c.stem}.`}${String(c.first).padStart(c.pad, '0')}.dpx`; let head: Uint8Array | null = null
-      if (source === 'local') { const root = publish.localOutputRoot(); if (!root) return null; const fh = await open(join(root, c.dir, name), 'r'); try { const b = Buffer.alloc(2048); const { bytesRead } = await fh.read(b, 0, 2048, 0); head = b.subarray(0, bytesRead) } finally { await fh.close() } }
+      if (source === 'local') { const places = publish.localOutputRoots(); if (!places.length) return null; const fh = await open(outputroots.find(join(c.dir, name), places), 'r'); try { const b = Buffer.alloc(2048); const { bytesRead } = await fh.read(b, 0, 2048, 0); head = b.subarray(0, bytesRead) } finally { await fh.close() } }
       else {
         const [p, m] = await Promise.all([import('./podpull.js'), import('./mounts.js')]), cf = m.load(), id = (cf.shared_volume_id || cf.network_volume_id || '').trim(); if (!id) return null
         const a = await p.s3ReadAccess(id); if (!a.ok) return null
@@ -119,12 +122,13 @@ export function eyeSequences(cands: Candidate[], parts: Record<string, string | 
 /** A candidate as a render takes it. The side-by-side review copy is H.264 so it plays here. */
 const seqOf = (c: Candidate) => ({ dir: c.dir, name: c.stem, first: c.first, last: c.last, frames: c.count, pad: c.pad, ...(c.ext ? { ext: c.ext } : {}), ...(c.bare ? { bare: true } : {}), ...(c.right_dir ? { right_dir: c.right_dir, sbs: c.sbs, ...(c.sbs === 'review' ? { codecs: ['h264' as const] } : {}) } : {}) })
 const sbsMode = (): mounts.SbsMode => mounts.load().render?.sbs ?? 'off'
-async function scanLocal(root: string): Promise<Candidate[]> {
+async function scanLocal(at: string[]): Promise<Candidate[]> {
   const out: Candidate[] = []; let seenEntries = 0
   const walk = async (rel: string, depth: number): Promise<void> => {
     if (depth > 8 || seenEntries > MAX_ENTRIES) return
     if (/(^|\/)projects\/desktop(\/|$)/.test(rel)) return
-    let ents: import('node:fs').Dirent[]; try { ents = await readdir(join(root, rel), { withFileTypes: true }) } catch { return }
+    const all = await outputroots.readdirAll(rel, at); if (!all) return
+    const ents = all.map((x) => x.entry), from = new Map(all.map((x) => [x.entry.name, x.root]))
     seenEntries += ents.length; if (seenEntries % 500 < ents.length) await yieldLoop()
     const groups = new Map<string, { names: { n: number; name: string; pad: number }[]; stem: string; png: boolean }>(); let weights = false
     for (const d of ents) {
@@ -138,7 +142,7 @@ async function scanLocal(root: string): Promise<Candidate[]> {
     for (const g of groups.values()) {
       if (g.png && g.names.length < 2) continue   // a single PNG is a still or a poster, not a sequence
       g.names.sort((a, b) => a.n - b.n); const first = g.names[0], last = g.names[g.names.length - 1]
-      const [a, b] = await Promise.all([lstat(join(root, rel, first.name)).catch(() => null), lstat(join(root, rel, last.name)).catch(() => null)]); if (!a || !b) continue
+      const [a, b] = await Promise.all([first, last].map((f) => lstat(join(from.get(f.name)!, rel, f.name)).catch(() => null))); if (!a || !b) continue
       out.push({ ...(g.png ? { ext: 'png' as const } : {}), key: `${rel}/${g.stem}`, dir: rel, stem: g.stem, shot: '', gaps: gapsOf(g.names.map((x) => x.n)), count: g.names.length, first: first.n, last: last.n, pad: first.pad, oldest: Math.min(a.mtimeMs, b.mtimeMs), newest: Math.max(a.mtimeMs, b.mtimeMs), weights })
     }
   }
@@ -191,8 +195,8 @@ export async function pass(g: mounts.AutoGenerateConfig, approver: string, signa
   if (scope === 'edl') await edl.ensure()
   waitingToSettle = []; waitingForPod = false; pendingExisting = (st.pending ?? []).length; existingStarted = st.existing_started ?? 0
   if (!g.enabled || !g.enabled_at || !approver) return { started: 0 }
-  const enabledAt = Date.parse(g.enabled_at), root = deps.outputRoot()
-  const cands = g.where === 'pod' ? await scanVolume() : root ? await scanLocal(root) : []
+  const enabledAt = Date.parse(g.enabled_at), places = deps.outputRoots()
+  const cands = g.where === 'pod' ? await scanVolume() : places.length ? await scanLocal(places) : []
   if (!cands) return { started: 0 }
   let started = 0, count = generatedToday; const startedStems = new Set<string>()
   for (const c of cands.slice(0, MAX_CANDIDATES * 50)) {
@@ -273,7 +277,7 @@ export async function existing(g: mounts.AutoGenerateConfig, o: { run: boolean; 
   if (o.limit !== undefined && !(Number.isInteger(o.limit) && o.limit >= 1)) throw new CoreError(400, 'limit is a whole number of sequences, at least 1')
   if (o.run && g.where === 'pod' && !o.approver) { history.record({ kind: 'change', area: 'configuration', action: 'generate existing refused', what: 'rendering on a pod', detail: 'no approver named' }); throw new CoreError(400, "Rendering on a pod spends money: put the approver's name") }
   await edl.ensure()
-  const root = deps.outputRoot(), cands = (g.where === 'pod' ? await scanVolume() : root ? await scanLocal(root) : []) ?? []
+  const places = deps.outputRoots(), cands = (g.where === 'pod' ? await scanVolume() : places.length ? await scanLocal(places) : []) ?? []
   const source: 'volume' | 'local' = g.where === 'pod' ? 'volume' : 'local', skipped: ExistingResult['skipped'] = [], ok: (ExistingResult['sequences'][number] & { c: Candidate })[] = []
   for (const c of [...cands].sort((a, b) => a.key.localeCompare(b.key))) {
     const shotName = SHOT.test(c.stem) ? c.stem : SHOT.test(c.dir.split('/').pop() ?? '') ? c.dir.split('/').pop()! : ''

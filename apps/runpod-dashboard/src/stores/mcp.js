@@ -21,6 +21,29 @@ export const useMcpStore = defineStore('mcp', () => {
   const serveTicks = ref({})   // endpoint id -> times the switch was applied
   const serving = ref({})   // endpoint id -> true while the switch is being applied
   const results = ref({})   // endpoint id -> { ok, tools, definitions, error, ms }
+  const blocks = ref(null)   // { file, damaged, error, endpoints: { id: { tools: [{ name, description, blocked }], error } } } (docs/ADR-096)
+  const blocksError = ref(null)
+  const blocking = ref(false)   // a block change is being saved: one at a time, so two cannot overwrite each other
+  const blockTicks = ref(0)   // re-draws the switches from what is saved
+
+  /** The tools and which are blocked, from the core: tools/list leaves blocked ones out, so the probe cannot say. */
+  async function loadBlocks() {
+    try { blocks.value = await mcpAPI.blocks(); blocksError.value = null } catch (e) { blocksError.value = errorText(e) }
+  }
+
+  /** Block or allow these tools of one server; the probe is run again so the tool count follows. */
+  async function setBlocked(id, tools, blocked) {
+    if (blocking.value || !tools.length) return
+    blocking.value = true; blocksError.value = null
+    try {
+      blocks.value = await mcpAPI.setBlocked(id, tools, blocked)
+    } catch (e) {
+      blocksError.value = errorText(e)
+      toast.error(t('toast.failedWith', { label: t('toast.mcpBlocks'), error: errorText(e) }))
+    } finally { blocking.value = false; blockTicks.value++ }
+    delete inflight[id]   // a probe started before the change would answer with the old list
+    probe(id)
+  }
 
   async function load() {
     loading.value = true; error.value = null
@@ -112,5 +135,5 @@ export const useMcpStore = defineStore('mcp', () => {
     try { await navigator.clipboard.writeText(text); toast.info(t('mcp.copied', { what })) } catch (e) { toast.error(t('mcp.copyFailed', { error: errorText(e) })) }
   }
 
-  return { endpoints, targets, target, loading, error, probing, serving, serveTicks, results, load, setTarget, serve, check, ensure, checkAll, copy }
+  return { endpoints, targets, target, loading, error, probing, serving, serveTicks, results, blocks, blocksError, blocking, blockTicks, load, loadBlocks, setBlocked, setTarget, serve, check, ensure, checkAll, copy }
 })

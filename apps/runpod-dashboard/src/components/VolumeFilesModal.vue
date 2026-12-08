@@ -106,7 +106,7 @@ import DpxViewerModal from './DpxViewerModal.vue'
 import { kindOf, viewUrl } from '../utils/outputs'
 import { sharedThumbs, thumbKey } from '../utils/thumbs'
 import { usePreviewsStore } from '../stores/previews'
-import { sharedDir } from '../utils/shareddir'
+import { outputPlace, sharedDir } from '../utils/shareddir'
 
 const props = defineProps({ volume: { type: Object, default: null } })
 const ui = useUiStore()
@@ -222,8 +222,11 @@ let asked = 0
 const savable = (p) => p.startsWith(`${root}/comfy-shared/`)
 async function save(p) {
   dl.value = null
-  const rel = p.slice(root.length + 1), shared = await sharedDir()
-  dl.value = { key: ++asked, label: rel, items: [{ source: { type: 'volume', volume_id: props.volume.id }, prefix: `${rel}/`, dest: shared ? `${shared}/${rel.slice('comfy-shared/'.length)}` : '' }] }
+  const rel = p.slice(root.length + 1), sub = rel.slice('comfy-shared/'.length)
+  // what is in output/ comes down into the Output Folder (docs/ADR-095); the rest to the same place under ComfyUI-Shared
+  let dest = ''
+  if (sub === 'output' || sub.startsWith('output/')) { const { dir } = await outputPlace(); dest = dir ? `${dir}${sub.slice('output'.length)}` : '' } else { const shared = await sharedDir(); dest = shared ? `${shared}/${sub}` : '' }
+  dl.value = { key: ++asked, label: rel, items: [{ source: { type: 'volume', volume_id: props.volume.id }, prefix: `${rel}/`, dest }] }
 }
 function stop() { if (timer) { clearInterval(timer); timer = null } }
 /** Add a finished listing: its entries, and the folders at its far edge (three levels below the folder listed) as ones whose insides are still unknown. New folders start closed; the folder just listed opens. */

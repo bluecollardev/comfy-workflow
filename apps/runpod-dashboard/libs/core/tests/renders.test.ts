@@ -149,6 +149,23 @@ describe('rendering on the pod', () => {
     expect(scripts.filter((s) => s.includes('nice -n 10'))).toHaveLength(1); expect(scripts.find((s) => s.includes('nice -n 10'))).toContain("nice -n 10 'ffmpeg' '-nostdin'"); expect(emitted).toEqual(['output/.proxies/proxy_v004/shotA/'])
     const h = history.list({ kind: 'job' }).filter((e) => e.kind === 'job' && e.job === 'render'); expect(h).toHaveLength(1); expect(h[0]).toMatchObject({ state: 'done', files: 1, bytes: 123456, pod_id: 'p1' }); expect((h[0] as { what: string }).what).toMatch(/\(pod\)/)
   })
+  it('a run\'s own folders on this PC go with its pull (docs/ADR-095); without them the pod\'s configuration decides', async () => {
+    await go({ pull_to: { output: '/Volumes/R/out' } })
+    expect(pulls[0].req).toMatchObject({ folders: { output: '/Volumes/R/out' } })
+    pulls = []; await go({ skip_existing: false })
+    expect(pulls[0].req).not.toHaveProperty('folders')
+  })
+  it('with an Output Folder, a render on this PC still finds frames that are in ComfyUI-Shared/output, and a proxy there counts', async () => {
+    const out = join(dir, 'renders'); mkdirSync(out)
+    mounts.save({ ...mounts.load(), output_folder: out })
+    const frames = join(shared, 'output', SEQ.dir); mkdirSync(frames, { recursive: true })
+    for (const f of range(0, 9)) writeFileSync(join(frames, `${SEQ.name}.${String(f).padStart(4, '0')}.dpx`), 'x')
+    const p = await renders.plan({ sequences: [SEQ], width: 960, where: 'local' })
+    expect(p.sequences[0]).toMatchObject({ complete: true })
+    expect(renders.localProxyRoot()).toBe(join(out, '.proxies'))
+    const proxy = join(shared, 'output', '.proxies', 'proxy_v004', 'shotA'); mkdirSync(proxy, { recursive: true }); writeFileSync(join(proxy, `${SEQ.name}_960.mp4`), 'x')
+    expect((await renders.plan({ sequences: [SEQ], width: 960, where: 'local' })).sequences[0].exists_local).toBe(true)
+  })
   it('pull: false pulls nothing and the sequence stays rendered', async () => { const j = await go({ pull: false }); expect(pulls).toHaveLength(0); expect(j.sequences[0].state).toBe('rendered') })
   it('a proxy that is already there and newer than the last frame is skipped (Skip existing, the default): everything done is a 400; unticked it renders again and the pull REPLACES the local file', async () => {
     pod.outM = 200; pod.outS = 555

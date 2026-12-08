@@ -79,10 +79,10 @@ export const progressFlag = (version: string) => (/openrsync/.test(version) ? '-
 
 /** What a copy does with a file that is already at the other end. `update` (rsync's own check: size and time) is the default and replaces what
  *  changed; `size` skips a file with the same name and size whatever its time says; `checksum` skips only files whose content is identical (reads
- *  every file at both ends: slow, exact); `replace` sends everything again. */
-export const EXISTING = ['update', 'size', 'checksum', 'replace'] as const
+ *  every file at both ends: slow, exact); `replace` sends everything again; `keep` sends only what is not there at all, so nothing is ever overwritten (a push only, docs/ADR-095). */
+export const EXISTING = ['update', 'size', 'checksum', 'replace', 'keep'] as const
 export type Existing = (typeof EXISTING)[number]
-const EXISTING_FLAG: Record<Exclude<Existing, 'update'>, string> = { size: '--size-only', checksum: '--checksum', replace: '--ignore-times' }
+const EXISTING_FLAG: Record<Exclude<Existing, 'update'>, string> = { size: '--size-only', checksum: '--checksum', replace: '--ignore-times', keep: '--ignore-existing' }
 
 /** verbose: every file named as it lands (the app's progress view); stats: the counts at the end (the listing pass);
  *  existing: what to do with a file already there (docs/ADR-011): by default rsync sends what differs in size or time;
@@ -234,8 +234,15 @@ export function pullPlan(cfg: mounts.MountsConfig, shots: string[], only: Set<st
   const keyOf = (d: string) => (d === 'output' ? 'output' : `shared/${d}`)
   const dirs = (cfg.pull_shared ?? [...mounts.PULL_SHARED_DEFAULT]).filter((d) => want(keyOf(d)))
   if (shared && dirs.length) {
-    if (!shared.local) warn('skip output: comfy-shared is not mapped on this PC')
-    else for (const d of dirs) out.push({ key: keyOf(d), local: slash(shared.local) + d + '/', remote: slash(shared.container) + d + '/' })
+    // docs/ADR-095: output comes down into the Output Folder when one is set; the other folders stay in ComfyUI-Shared
+    const to = mounts.outputDest(cfg)
+    if (!shared.local && (!to.custom || dirs.some((d) => d !== 'output'))) warn(`skip ${to.custom ? 'ComfyUI-Shared folders' : 'output'}: comfy-shared is not mapped on this PC`)
+    for (const d of dirs) {
+      const own = d === 'output' && to.custom
+      if (own && to.problem) { warn(`skip output: ${to.problem}`); continue }
+      if (!own && !shared.local) continue
+      out.push({ key: keyOf(d), local: own ? slash(to.dir!) : slash(shared.local) + d + '/', remote: slash(shared.container) + d + '/' })
+    }
   }
   const project = rows.find((r) => r.key === 'project')
   const shotKeys = Object.entries(SHOT_OUTPUTS).filter(([k]) => want(k))

@@ -80,6 +80,33 @@ the result is structured); an error sets `isError` and says what to do; governan
 that spend or touch client material are gated as the policy says; in no-spend mode the
 pod manager acts on simulated pods and every answer says so.
 
+## Blocking tools
+
+A person can block any tool of either server in Connect › MCP
+([ADR-096](ADR-096-blocking-mcp-tools.md)).
+
+- A blocked tool is left out of `tools/list`, and `tools/call` on it answers `isError` with
+  "<tool> is blocked: a person blocked it in Connect > MCP in RunPod Manager." The tool does
+  not run. This holds over stdio, over `--http` and when the app serves the endpoint.
+- The list is read on every request, so a change needs no restart. A client may keep showing
+  its old tool list until it reconnects; the call is still refused.
+- It is `mcp-blocks.json` (0600) in the config folder:
+  `{ "version": 1, "blocked": { "pod-manager": [...], "comfy-bridge": [...] } }`. It is not
+  part of the Default Configuration: saving, importing, undoing or resetting the configuration
+  leaves it, and it is not exported.
+- No file means nothing is blocked. A file that cannot be read or understood blocks every
+  tool of both servers, and the refusal says so.
+- Only the window changes it. No MCP tool writes it, and `config_export` refuses to write its
+  file over it.
+- Each refused call is a History entry (area MCP) with the client and the tool. The client's
+  name is the one given at `initialize`; over HTTP, where each request stands alone, it is the
+  request's User-Agent.
+- Resources (documentation, governance pages) stay readable.
+- A newly added tool is allowed until someone blocks it, Block All included.
+- Blocking one tool does not block others that reach the same thing (`create_agent` also
+  makes a pod; `sync`, `source_sync`, `panama_pull` all copy files). `set_settings` and
+  `config_import_apply` can switch the shell guard off: block them too if that matters.
+
 ## 1. Pod manager — `mcp/server.mjs`
 
 An agent orchestrates RunPod the way the app does. Needs the RunPod key from the app's
@@ -105,7 +132,7 @@ settings, or no-spend mode.
 |---|---|---|---|
 | `list_pods` | none | every pod as the dashboard shows it: id, name, status, card (`gpu`, `gpu_count`, `vram` per card, `vram_total`), container memory when read (`ram_gb` limit, `ram_used_gb`, `ram_pct`, `ram_source: cgroup`; absent when unknown, never a guess), ComfyUI URL, idle stop, own configuration | |
 | `get_pod` | `pod_id` | the pod with RunPod's details: price per hour, cloud, datacenter, image, disks, status text | |
-| `create_pod` | `auto_sync` (`true`, or `{ pull, push }`: turn Auto sync on for the new pod with `approved_by` as the named yes), `like_pod_id` (with `gpu`, or `gpus`: several cards in your order of preference, each try asks them in that order and the first with a card free is used, ONE pod is made, named `<old name>-alt`; a NEW pod like that one on that card in the SAME datacenter, same image, disk, cloud, idle stop and own configuration, so the same network volume; named `<old name>-<card>`; **the old pod is never stopped or deleted**; add `retry_until_free` to wait for a free card: Retry Later's "Another GPU"), `retry_until_free`, `every_minutes`, `give_up_hours` (when no card is free, keep trying the same create: one pod is made, never two; see `pod_watch`), `approved_by` (required), `name`, `gpu` (table, big cards by name, or `auto`; omitted: the Default Configuration's `default_gpu`, the RTX PRO 6000 unless changed), `gpu_type_id` (a raw RunPod id), `gpu_count`, `datacenter`, `instance_type`, `disk_gb`, `volume_gb`, `image` (`configured`, `prebuilt` or a reference), `idle_stop_minutes`, `apply_mounts`, `start_ssh`, `start_jupyter`, `env_vars`, `pip_requirements`, `custom_nodes`, `config` (a per-pod configuration) | the new pod; "no card available" lists what was tried. A datacenter other than the volume's needs `apply_mounts=false` (ADR-027); a Blackwell card boots the `-cu13` image on a CUDA 13 host by itself (ADR-030) | spend: named yes, USD cap |
+| `create_pod` | `auto_sync` (`true`, or `{ pull, push }`: turn Auto sync on for the new pod with `approved_by` as the named yes), `like_pod_id` (with `gpu`, or `gpus`: several cards in your order of preference, each try asks them in that order and the first with a card free is used, ONE pod is made, named `<old name>-alt`; a NEW pod like that one on that card in the SAME datacenter, same image, disk, cloud, idle stop and own configuration, so the same network volume; named `<old name>-<card>`; **the old pod is never stopped or deleted**; add `retry_until_free` to wait for a free card: Retry Later's "Another GPU"), `retry_until_free`, `every_minutes`, `give_up_hours` (when no card is free, keep trying the same create: one pod is made, never two; see `pod_watch`), `approved_by` (required), `name`, `gpu` (table, big cards by name, or `auto`; omitted: the Default Configuration's `default_gpu`, the RTX PRO 6000 unless changed), `gpu_type_id` (a raw RunPod id), `gpu_count`, `datacenter`, `instance_type`, `disk_gb`, `volume_gb`, `image` (`configured`, `prebuilt` or a reference), `idle_stop_minutes`, `apply_mounts`, `start_ssh`, `start_jupyter`, `env_vars`, `pip_requirements`, `custom_nodes`, `config` (a per-pod configuration), `folders` (ADR-095: this pod's own `{ local, container, sync, sync_shared, pull_shared }`; not with `like_pod_id`; nothing is copied by `create_pod`, call `sync` with `volume:<id>` first) | the new pod; "no card available" lists what was tried. A datacenter other than the volume's needs `apply_mounts=false` (ADR-027); a Blackwell card boots the `-cu13` image on a CUDA 13 host by itself (ADR-030) | spend: named yes, USD cap |
 | `stop_pod` / `delete_pod` | `pod_id` | confirmation | delete asks nothing, as the card does after its confirm |
 | `resume_pod` | `pod_id`, `retry_until_free`, `every_minutes` (default 2, at least 1), `give_up_hours` (default 12, at most 72) | confirmation. A stopped pod is pinned to its host: when that host has no free GPU the answer offers two ways on: `retry_until_free: true` (a watch keeps trying, nothing is deleted) or `recreate_pod` | with `retry_until_free` and a full host it returns at once with the watch id (ADR-042 section 19); a normal resume costs what it costs |
 | `recreate_pod` | `pod_id` | the new pod, the old one **terminated with its container disk**, its own configuration carried | files that live only on a pod with no network volume are lost: when the host is merely full, `resume_pod` with `retry_until_free` deletes nothing |
@@ -141,7 +168,7 @@ settings, or no-spend mode.
 | `delete_volume` | `volume_id` | refused while a pod is attached | |
 | `set_default_volume` | `volume_id` | the Default Configuration updated with the volume and its datacenter | |
 | `get_configuration` | none | the Default Configuration: folders mapped, volume, datacenter, image, idle stop, mode, `sync_exclude` (patterns a push leaves out; a pod's own list replaces the default's), `sync_exclude_delete`, `folder_excludes` (per-folder defaults: a pod's own map replaces the Default's per key), and `auto_sync` (`{ enabled, pull, push, approved_by }`: Auto sync for each pod created under it; enabled needs `approved_by`) | |
-| `sync` | `pod_id`, `direction` (`push`/`pull`), `only` (folders), `plates`, `approved_by`, `delete_excluded` (a push with exclusions also removes what the patterns match on the volume: a guarded removal, never `--delete-excluded`; needs `approved_by`), `exclude` (a push leaves these patterns out of this run, added to the configuration's `sync_exclude`: `/X/` the top-level folder, `X/` folders anywhere, `X` anything named X; only removes things from the push, never deletes on the volume) | starts the copy in the app's job runner and returns the plan and transport; `sync_status` follows it | plates: named yes |
+| `sync` | `pod_id`, `direction` (`push`/`pull`), `only` (folders), `plates`, `approved_by`, `delete_excluded` (a push with exclusions also removes what the patterns match on the volume: a guarded removal, never `--delete-excluded`; needs `approved_by`), `exclude` (a push leaves these patterns out of this run, added to the configuration's `sync_exclude`: `/X/` the top-level folder, `X/` folders anywhere, `X` anything named X; only removes things from the push, never deletes on the volume), `existing` (`update`, `size`, `checksum`, `replace`; `keep`: push only, sends only names not there, never overwrites or deletes), `folders` (ADR-095: this run's own paths and ticks) | starts the copy in the app's job runner and returns the plan and transport; `sync_status` follows it | plates: named yes |
 | `sync_status` | `pod_id` | folder N of M, percent, files, errors, done | |
 | `adapter_spec` | none | the spec for writing an import adapter (`docs/IMPORT-ADAPTERS.md`) | |
 | `adapters_list` | none | the import adapters, built-in and the user's own, with each one's code hash | |
@@ -232,6 +259,10 @@ Each tool calls the core function the window's IPC channel calls. `mcp/parity.mj
 
 | `run_report` | `action` (`list`, `get`, `preview`, `send`, `batches`, `batch`, `batch_preview`, `batch_send`), `import_id?`, `batch_id?`, `limit?`, `digest?`, `confirmed?`, `approved_by?` | Run reports and batch summaries (ADR-092). `preview` / `batch_preview` give the exact Slack text, its destination and a digest and post nothing; `send` / `batch_send` post it. | read; the two sends write to Slack and need `approved_by`, `confirmed: true` and the preview's `digest` |
 | `run_analysis` | `action?` (`current`, `list`, `get`), `job_id?`, `pod_id?`, `limit?` | The analysis rewritten each time a run of workflows on a pod ends (ADR-092). | read |
+
+Folders and the copy before a run (ADR-095), on all three import tools: `folders` (this import's own paths and ticks; the Default Configuration is not changed), `sync_before` (copy the ticked folders to the volume first, never overwriting; the runs wait, and are `held` if it fails; `queue_task` `retry` on the `sync` task releases them), `plates_approved_by` (required when `sync_before` is on and plates are ticked). In the configuration, `containers` holds changed pod paths (project, plates) and `sync_folders` the Sync ticks; `set_configuration` takes both. A finished workflow run now raises Generated for the sync rules.
+
+Output Folder on this PC (ADR-095): `output_folder` in the configuration (`set_configuration`; empty text means `ComfyUI-Shared/output`), or `folders.output` for one pod, import or sync. `get_configuration` returns `output_folder` and `output` (`dir`, `custom`, `problem`, `free_bytes`, `default_dir`). When `problem` is not empty and the folder is a set one, nothing is copied to this PC. `source_sync` with a `dest_dir` inside a set folder that is not there is refused.
 
 Where a run's outputs go (ADR-094): `sync_to_pc` (default false) keeps the app from copying the run's outputs to this PC, whatever is saved. `push_to` is a storage id, a list of them, or `none`; left out, the default storage, else Wasabi, when ready. The client's BH bucket (`publish-s3`, `panama-s3`) is refused. `import_rounds` takes both per round too. `plan_round_import` answers `sync_to_pc`, `push_to` and `push_targets`; `queue_list` shows each task's `push`, and `queue_task` `retry_push` sends a failed one again.
 
@@ -370,7 +401,10 @@ Per endpoint: purpose, the command, the `claude mcp add` line and the JSON snipp
 other clients, Copy buttons, and **Check** (the app spawns the server, performs
 initialize and tools/list, shows the tool names, green or red). The bridge card has a
 target menu: the running pods whose ComfyUI answers, or a typed URL; the chosen target
-goes into the generated command.
+goes into the generated command. Each card also lists the server's tools with a block
+switch each, **Block All**, **Allow All** and a filter box (see "Blocking tools" above). The
+full list comes from the app (`mcp.blocks` over IPC), since `tools/list`, which Check and
+Docs use, leaves blocked tools out.
 
 ## Connectors: the clients
 
@@ -402,6 +436,11 @@ in no-spend mode, POSTing `initialize` and `tools/call list_pods` to the port fr
 process, creating a simulated pod in the UI and seeing it in `list_pods`, starting a `sync`
 over MCP and seeing the card's bar and the Sync modal follow the same job; the IPC table test
 gains `mcp.serve`. `npm run mcp:test` bundles first.
+
+Blocking: `libs/core/tests/mcpblocks.test.ts` (the file, damage, the configuration),
+`mcp/blocks.test.mjs` (both servers over stdio, HTTP and the app's host from sources and
+bundles), the IPC calls in `electron/core.test.mjs`, `e2e/mcp-blocks.spec.js` (the tab) and the
+guard's patterns in `libs/core/tests/agentguard.test.ts`.
 
 ## Failures in words (v1.7.0)
 A failed job is never just `failed` or `aws exited 1`. `get_comfy_runs` (`failure`), `get_comfy_logs` (`problems`), `run_workflows_job` and `chunked_job` (`failure_text`, `recovery`, `retryable`, `missing_models`, `node_type`), `queue_list` (`failure` on a failed task), `render_sequences` status and `publish` status (`failure` on a failed job, sequence or child), and the round preflight (`problems`) all carry: `stage` (load, validate, queue, execute, encode, transfer), `node_id`, `node_type`, `message` (500 characters, no credential or URL), `missing_models` (`name`, `where_on_volume`), `recovery`, `retryable` and a `text` that says "not obtained" for any field the failure does not give. Every graph failure is also one JSON line in `failures.jsonl` (the `failures` tool).

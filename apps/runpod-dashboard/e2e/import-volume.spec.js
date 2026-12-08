@@ -34,11 +34,13 @@ test('Volume source: locked shots are disabled with a reference-only badge; the 
   await expect(locked.getByTestId('import-round-reference-only')).toHaveText('reference only')
   await dlg.getByTestId('import-round-shot').filter({ hasText: 'archival-084' }).locator('input').uncheck()
   await dlg.getByTestId('import-round-next').click()
-  // step 3: no pull or download wording, no "run after the pull" tick, the volume is fixed
+  await expect(dlg.getByTestId('import-round-sync-pc')).toBeVisible()   // Folders And Sync
+  await dlg.getByTestId('import-round-next').click()
+  // step 4: no pull or download wording, no "run after the pull" tick, the volume is fixed
   await expect(dlg.getByTestId('import-round-inplace')).toBeVisible()
   const run = dlg.getByTestId('import-round-run')   // a volume round is run in place: Run Workflows is there, ticked and locked, the first of the four
   await expect(run).toBeVisible(); await expect(run).toBeChecked(); await expect(run).toBeDisabled(); await expect(dlg.getByTestId('import-round-run-hint')).toContainText('run in place')
-  await expect(dlg.getByTestId('import-round-sync-pc')).toBeVisible(); await expect(dlg.getByTestId('import-round-generate')).toBeVisible()   // the chain below it is offered
+  await expect(dlg.getByTestId('import-round-generate')).toBeVisible()   // the chain below it is offered
   await expect(dlg.getByTestId('import-round-volume')).toHaveCount(0)
   await expect(dlg.getByTestId('import-round-volume-fixed')).toContainText('comfy-workspace')
   await expect(dlg.getByTestId('import-round-vol-estimate')).toContainText('$0.12 for 2 graphs')
@@ -60,7 +62,7 @@ test('Volume source: an estimate over the cap shows and Start stays disabled', a
   api.state.volumeLib = { priceFactor: 1000 }   // the fake core prices every graph a thousand times higher
   const dlg = await openVolume(page, api)
   await dlg.locator('[data-testid="import-round-option"][data-round="proxy_v005"] input').check()
-  await dlg.getByTestId('import-round-next').click(); await dlg.getByTestId('import-round-next').click()
+  await dlg.getByTestId('import-round-next').click(); await dlg.getByTestId('import-round-next').click(); await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-approved-by').fill('Lucas')
   await expect(dlg.getByTestId('import-round-over-cap')).toBeVisible()
   await expect(dlg.getByTestId('import-round-start')).toBeDisabled()
@@ -277,6 +279,7 @@ test('ADR-090: step 2 says the defaults, marks the shots whose graphs state no c
   await expect(row('archival-084').getByTestId('import-round-shot-colour')).toHaveValue('')   // the graph states its own: left alone
   await row('archival-084').getByTestId('import-round-shot-colour').selectOption('linear-rec709')
   await dlg.getByTestId('import-round-sbs').selectOption('review')
+  await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-next').click()
   await dlg.getByTestId('import-round-approved-by').fill('Lucas')
   await dlg.getByTestId('import-round-generate').check()

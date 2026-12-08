@@ -191,7 +191,7 @@ export function forEvent(ev: Event, volumeId?: string | null): Access[] {
 /** What made an upload: an event, or a change seen by Auto Sync. */
 export type Cause = Event | 'change'
 /** `storages`: send to these instead of the event's rule. `again`: keys sent even when the same size is already there (the file was rewritten). */
-export interface SendOpts { storages?: string[]; again?: Set<string>; /** told for each file that is on a storage (sent now or already there) */ there?: (storageId: string, key: string) => void }
+export interface SendOpts { storages?: string[]; again?: Set<string>; /** where this PC puts what it pulls back: a run's or a pod's own folders (docs/ADR-095) */ pullTo?: { shared?: string; output?: string }; /** this PC does not pull what was sent back from the storage (a run with Sync To This PC off, docs/ADR-095) */ noPullBack?: boolean; /** told for each file that is on a storage (sent now or already there) */ there?: (storageId: string, key: string) => void }
 /** The named storages that can be written to now. */
 function ready(ids: string[]): Access[] {
   const s = read()
@@ -226,13 +226,13 @@ async function thereSameBytes(m: Access, bytes: number, key: string): Promise<bo
 }
 async function thereSame(m: Access, abs: string, key: string): Promise<boolean> { try { return await thereSameBytes(m, (await stat(abs)).size, key) } catch { return false } }
 /** docs/ADR-072: what has just reached a storage also comes down when This PC pulls from it. Best effort, and loaded only when asked for (an import cycle otherwise). */
-function pullBack(ev: Cause, storageId: string, keys: string[], volumeId?: string | null): void {
+function pullBack(ev: Cause, storageId: string, keys: string[], volumeId?: string | null, to?: SendOpts['pullTo']): void {
   const as = ev === 'change' ? syncrules.EVENTS.find((e) => syncrules.storageWantsLocal(e, storageId)) : ev
-  if (as && keys.length && syncrules.storageWantsLocal(as, storageId)) void import('./localcopy.js').then((c) => c.fromStorage(as, storageId, keys, volumeId)).catch(() => undefined)
+  if (as && keys.length && syncrules.storageWantsLocal(as, storageId)) void import('./localcopy.js').then((c) => c.fromStorage(as, storageId, keys, volumeId, to)).catch(() => undefined)
 }
 /** Upload files on an event to every adapter that listens; weights never go. Returns warnings (a failed copy is one, never an error). */
-export async function uploadOn(ev: Event, files: { abs: string; key: string }[], signal?: AbortSignal, volumeId?: string | null): Promise<string[]> {
-  const out: string[] = [], list = forEvent(ev, volumeId); if (!list.length) return out
+export async function uploadOn(ev: Event, files: { abs: string; key: string }[], signal?: AbortSignal, volumeId?: string | null, o: Pick<SendOpts, 'storages' | 'pullTo'> = {}): Promise<string[]> {
+  const out: string[] = [], list = o.storages ? ready(o.storages) : forEvent(ev, volumeId); if (!list.length) return out
   const ok = files.filter((f) => !publish.isWeight(f.abs))
   const sizes = await Promise.all(ok.map((f) => stat(f.abs).then((x) => x.size).catch(() => 0)))
   const job = uploads.open({ event: ev, targets: list.map((m) => m.name), source: 'pc', files_total: ok.length * list.length, bytes_total: sizes.reduce((a, b) => a + b, 0) * list.length, signal })
@@ -247,7 +247,7 @@ export async function uploadOn(ev: Event, files: { abs: string; key: string }[],
         if (why) { if (!job.signal.aborted) { const w = `${m.name}: ${f.key.split('/').pop()}: ${why}`; out.push(w); job.warn(w); job.file('failed', 0) } } else { sent++; there.push(f.key); job.file('sent', sizes[i]) }
       }
       history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev}`, what: m.name, detail: `${sent} of ${ok.length} file(s)` })
-      pullBack(ev, m.id, there, volumeId)
+      pullBack(ev, m.id, there, volumeId, o.pullTo)
     }
   } finally { job.end() }
   return out
@@ -298,7 +298,7 @@ export async function uploadFromPod(ev: Cause, pod: publish.PodRef, files: PodFi
         if (r.ok) { sent++; there.push(f.key); o.there?.(m.id, f.key); job.file('sent', f.bytes) } else if (!job.signal.aborted) { const w = `${m.name}: ${name}: ${publish.redact(r.error)}`; out.push(w); job.warn(w); job.file('failed', 0) }
       }
       history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev}`, what: `${m.name} from pod ${pod.name}`, detail: `${sent} sent, ${skipped} already there, of ${ok.length} file(s)` })
-      pullBack(ev, m.id, there, volumeId)
+      if (!o.noPullBack) pullBack(ev, m.id, there, volumeId, o.pullTo)
     }
   } finally { job.end() }
   return out
@@ -332,7 +332,7 @@ export async function uploadFromVolume(ev: Cause, volumeId: string, files: PodFi
     }
     for (const [id, s] of sent) {
       history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev}`, what: `${s.name} from the volume`, detail: `${s.sent} sent, ${s.there.length - s.sent} already there, of ${ok.length} file(s)` })
-      pullBack(ev, id, s.there, volumeId)
+      if (!o.noPullBack) pullBack(ev, id, s.there, volumeId, o.pullTo)
     }
   } finally { await rm(dir, { recursive: true, force: true }); job.end() }
   return out

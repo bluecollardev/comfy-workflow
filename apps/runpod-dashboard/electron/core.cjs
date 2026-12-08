@@ -27,6 +27,7 @@ async function loadCore() {
   let timer = null
   const push = () => { if (timer) return; timer = setTimeout(() => { timer = null; for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('core:history', {}) }, 250) }
   core.history.onChange(push)
+  core.agentguard?.refresh()   // an installed shell guard gets this release's patterns (docs/ADR-096)
   core.ticks?.setTickHook((name, fn) => monitor.tick(name, fn))   // the core's timers (queue, auto-publish, auto sync, pod watches) are named in stalls.log
   core.queue.start(3000, 'window')   // ADR-038: the round-import queue runs while the app is open; one process owns it (ADR-088)
   // ADR-056, "Re-attach after a restart": chunked runs another process left on a pod are continued here (only the app adopts; the MCP server and the CLI never do)
@@ -54,12 +55,29 @@ function host() {
 }
 const served = () => (mcpHost ? mcpHost.status() : {})
 
+// Blocked MCP tools (docs/ADR-096): what the Connect > MCP tab shows. A server whose tools cannot be listed says why and keeps its blocks.
+const BLOCK_ENDPOINTS = ['pod-manager', 'comfy-bridge']
+async function toolCatalogs(c) {
+  return Object.fromEntries(await Promise.all(BLOCK_ENDPOINTS.map(async (id) => {
+    try { return [id, { tools: await host().catalog(id, c), error: null }] } catch (e) { return [id, { tools: [], error: e?.message || String(e) }] }
+  })))
+}
+async function toolBlocks(c, catalogs) {
+  const all = catalogs || await toolCatalogs(c)
+  const b = c.mcpblocks.read()
+  return { file: b.file, damaged: b.damaged, error: b.error, endpoints: Object.fromEntries(BLOCK_ENDPOINTS.map((id) => [id, {
+    error: all[id].error,
+    tools: all[id].tools.map((t) => ({ ...t, blocked: b.damaged || b.blocked[id].includes(t.name) })),
+  }])) }
+}
+
 /** namespace -> fn -> (core, ...args) => value */
 const TABLE = {
   mounts: {
     get: (c) => c.mounts.payload(c.mounts.load()),
     put: (c, cfg) => c.mounts.put(cfg),
     preview: (c, cfg) => c.mounts.preview(cfg),
+    outputInfo: (c, typed) => c.mounts.outputInfo(typed === undefined || typed === null ? undefined : String(typed)),   // docs/ADR-095: a read: the folder, why not, free space
     reset: (c) => c.mounts.payload(c.mounts.reset()),
     env: (c) => c.mounts.envLines(c.mounts.load()),
     dirs: (c, p, hidden, filter) => c.listDirs(p || '', !!hidden, String(filter || '')),   // async with a 15 s timeout and a 2,000-folder cap; `filter` narrows a huge folder before the cap
@@ -455,6 +473,13 @@ const TABLE = {
     endpoints: (c, comfy) => c.mcp.endpoints({ comfy: comfy || null, served: served() }),
     targets: (c) => c.mcp.targets(),
     probe: (c, id, comfy) => { const st = served()[id]; return c.mcp.probe(id, { comfy: comfy || null, http: st?.running ? st.url : null }) },
+    // The tools of both servers with which are blocked, and a person's switch (docs/ADR-096). Window only: mcp/parity.mjs gives neither a tool.
+    blocks: (c) => toolBlocks(c),
+    setBlocked: async (c, id, names, blocked) => {
+      const catalogs = await toolCatalogs(c)
+      c.mcpblocks.set(id, names, !!blocked, Object.fromEntries(BLOCK_ENDPOINTS.map((e) => [e, catalogs[e].tools.map((t) => t.name)])))
+      return toolBlocks(c, catalogs)
+    },
     // Saves the switch and port in the Default Configuration, then makes the host match. A port that cannot be bound is refused and the switch goes back off.
     serve: async (c, id, enabled, port) => {
       const before = c.mounts.load().mcp_http[id]

@@ -2,7 +2,7 @@
 // electron/core.cjs (namespace.method, what the page calls over IPC); the values are tool names, or `window: <why>` for what needs a window or the OS.
 // parity.test.mjs fails when the table has a call this map lacks, or a mapped tool does not exist.
 export const PARITY = {
-  'mounts.get': 'get_configuration', 'mounts.put': 'set_configuration', 'mounts.preview': 'preview_configuration', 'mounts.reset': 'reset_configuration', 'mounts.env': 'get_local_env', 'mounts.dirs': 'list_dirs', 'mounts.volumes': 'list_dirs',
+  'mounts.get': 'get_configuration', 'mounts.put': 'set_configuration', 'mounts.preview': 'preview_configuration', 'mounts.outputInfo': 'get_configuration', 'mounts.reset': 'reset_configuration', 'mounts.env': 'get_local_env', 'mounts.dirs': 'list_dirs', 'mounts.volumes': 'list_dirs',
   'pods.dashboard': 'list_pods', 'pods.list': 'list_pods', 'pods.get': 'get_pod', 'pods.create': 'create_pod', 'pods.stop': 'stop_pod', 'pods.resume': 'resume_pod', 'pods.remove': 'delete_pod',
   'pods.resumeWhenFree': 'resume_pod', 'pods.createWhenFree': 'create_pod', 'pods.createLikeWhenFree': 'create_pod', 'pods.watches': 'pod_watch', 'runwatch.status': 'run_watch', 'runwatch.start': 'run_watch', 'runwatch.stop': 'run_watch', 'runwatch.report': 'run_watch', 'podlogs.merged': 'pod_logs', 'pods.cancelWatch': 'pod_watch', 'pods.gpus': 'list_gpus', 'pods.volume': 'get_volume_info', 'pods.datacenters': 'list_datacenters', 'pods.setIdle': 'set_idle_stop', 'pods.rename': 'rename_pod', 'pods.setRound': 'set_pod_round', 'pods.setShot': 'set_pod_shot', 'pods.renameRound': 'rename_round', 'pods.deleteRound': 'delete_round', 'pods.rounds': 'list_pods', 'pods.credits': 'get_credits', 'pods.details': 'get_pod', 'pods.recreate': 'recreate_pod',
   'runreports.list': 'run_report', 'runreports.get': 'run_report', 'runreports.preview': 'run_report', 'runreports.send': 'run_report', 'runreports.analysis': 'run_analysis', 'runreports.podRuns': 'run_analysis', 'runreports.podRun': 'run_analysis', 'runreports.batches': 'run_report', 'runreports.batch': 'run_report', 'runreports.batchPreview': 'run_report', 'runreports.batchSend': 'run_report',
@@ -57,6 +57,8 @@ export const PARITY = {
   'mcp.endpoints': 'mcp_endpoints', 'mcp.targets': 'mcp_endpoints',
   'mcp.probe': 'window: probes the servers this app itself serves, from the Connect tab',
   'mcp.serve': "window: switches the app's own MCP hosting on and off, and a client connected to it already has it",
+  'mcp.blocks': "window: which tools a person has blocked, shown in Connect > MCP; a client sees the result as the tools it is given (docs/ADR-096)",
+  'mcp.setBlocked': "window: blocking and allowing MCP tools is a person's act; no agent may change what it is allowed to call (docs/ADR-096)",
 }
 // The streams the page opens outside the dispatch table: a pod's logs (get_logs), the sync job (sync, sync_status), the idle watch (set_idle_stop).
 export const STREAMS = { logs: 'get_logs', sync: 'sync', 'sync-status': 'sync_status' }

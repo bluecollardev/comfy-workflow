@@ -3,6 +3,19 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.10 (unreleased)
+
+- **fix(outputs): an open viewer no longer closes while a render writes frames.** The list under an open viewer, and the pod cards under an open Outputs window, are held until it is closed; new frames show when it is opened again.
+- **feat(mcp): block any MCP tool from Connect > MCP** (ADR-096): a switch per tool, Block All, Allow All and a filter, for the pod manager and the ComfyUI bridge. A blocked tool is not listed and a call is refused and written to the History; both servers, stdio and HTTP, without a restart. Kept in `mcp-blocks.json`, which only the window changes; a damaged file blocks everything.
+- **feat(guard): the shell guard also refuses ssh, scp, sftp and rsync to a RunPod pod, and the CLI's sync and pull.** A guard already installed is updated when the app starts.
+- **feat(folders): choose which folders sync, and where** (ADR-095): the project and plates pod paths are editable, every folder has a Sync tick, and the new-pod form and Import Rounds (a fourth step, Folders And Sync) show the same list with changes for that pod or run only. ComfyUI-Shared and custom_nodes keep their pod paths.
+- **feat(folders): Sync Before The Run**: the ticked folders are copied up first, sending only names that are not there; a failed copy holds the runs (new-pod form: no pod is made).
+- **fix(sync): a finished workflow run raises Generated**, so the sync rules apply to it; storages Push To Storage already took are not sent again, and Sync To This PC off still holds.
+- **fix(sync): a plan for an empty folder says it is empty.**
+- **feat(folders): an optional Output Folder on this PC** (ADR-095): empty is ComfyUI-Shared/output as before. Set in Default Configuration, Folders, or for one pod or import; every route that brings outputs down writes there, keeping the sub-folders, and the Outputs window, Publish and renders still find what is in the earlier folders. Nothing is moved or removed; a set folder that is not there gets nothing.
+- **fix(ratelimit): a refused pod query no longer blocks the volume API.** RunPod's pod queries and volume API back off apart; volumes stay listed (marked stale while their pods are unknown), and the time RunPod itself states is the one shown.
+- **fix(mcp): the MCP check no longer errors on a server that closes its input first**, and a spend tool no longer records its approver as "undefined".
+
 ## v1.11.9 (2026-12-08)
 
 - **feat(reports): run reports** (ADR-092): after each pod run an analysis is rewritten; each import has a run report and each batch a summary. In Activity (Run Reports), History, the Queue (Batch Summary) and the pod card; Send To Slack shows the text and asks first; automatic posting is off by default; for rounds queued together it posts One Batch Summary (default), One Report Per Round or Both. MCP: `run_report`, `run_analysis`.

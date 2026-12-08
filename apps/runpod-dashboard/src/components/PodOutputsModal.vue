@@ -3,7 +3,7 @@
     <div class="mb-2" data-testid="pod-outputs-toolbar">
       <div class="small text-body-secondary mb-2">{{ $t('outputs.buttonTitle') }}</div>
       <div class="d-flex justify-content-end gap-2 flex-nowrap">   <!-- one row: Save and Publish carry their words, the rest are icons (the words stay as tooltip and accessible name) -->
-        <BButton v-if="canSave && all.length > 1" variant="outline-light" size="sm" class="text-nowrap" data-testid="pod-outputs-save-all" @click="saveFiles(all.flatMap((r) => r.files), $t('outputs.title'))"><i class="fa-solid fa-hard-drive me-1"></i>{{ $t('volumes.saveShared') }}</BButton>
+        <BButton v-if="canSave && all.length > 1" variant="outline-light" size="sm" class="text-nowrap" data-testid="pod-outputs-save-all" @click="saveFiles(all.flatMap((r) => r.files), $t('outputs.title'))"><i class="fa-solid fa-hard-drive me-1"></i>{{ $t(saveOutput ? 'volumes.saveOutput' : 'volumes.saveShared') }}</BButton>
         <span v-if="all.length > 1" v-tip="canZip ? $t('outputs.tipZipAll') : $t('outputs.zipApp')" class="tipwrap"><BButton variant="outline-light" size="sm" class="text-nowrap" :disabled="!canZip || zipping || !anyBase" data-testid="pod-outputs-zip-all" @click="zipAll"><BSpinner v-if="zipping" small class="me-1" /><i v-else class="fa-solid fa-file-zipper"></i><span class="visually-hidden">{{ $t('outputs.zipAllRuns') }}</span></BButton></span>
         <BButton variant="outline-light" size="sm" class="text-nowrap" data-testid="pod-outputs-previews" v-tip="$t('outputs.dpx.tipGenerate')" @click="previewsOpen = true"><BSpinner v-if="batchRunning || renderJob" small class="me-1" /><i v-else class="fa-regular fa-images"></i><span :class="batchRunning ? 'ms-1' : 'visually-hidden'">{{ batchRunning ? $t('outputs.dpx.generating', { done: batchDone, total: batchTotal }) : $t('outputs.dpx.previews') }}</span><span v-if="renderJob" class="ms-1 text-info" data-testid="pod-outputs-render-button-status">· {{ renderJob.state === 'pulling' ? $t('outputs.render.buttonSyncing') : $t('outputs.render.buttonRendering', { done: renderJob.frames_done || 0, total: renderJob.frames_total || 0 }) }}</span></BButton>
         <BButton v-if="genItems.length && !publishStore.old" variant="outline-light" size="sm" class="text-nowrap" v-tip="$t('outputs.tipDelivery')" data-testid="pod-outputs-delivery" @click="deliveryOpen = true"><i class="fa-solid fa-clapperboard"></i><span class="visually-hidden">{{ $t('delivery.button') }}</span></BButton>
@@ -138,7 +138,7 @@
       <div v-if="r.chunk_count > 1 && chunksOpen[r.prompt_id]" class="small text-body-secondary mb-2" data-testid="pod-outputs-chunk-list">
         <div v-for="c in r.chunks" :key="c.prompt_id" class="font-monospace" data-testid="pod-outputs-chunk-row" :data-prompt="c.prompt_id">{{ c.prompt_id.slice(0, 8) }} · {{ $t('outputs.chunkRow', { when: c.started_at ? new Date(c.started_at).toLocaleString() : '?', s: c.duration_s ?? '?', files: c.files.length }) }}</div>
       </div>
-      <OutputsGallery hide-incomplete :stereo="showStereo" :files="r.files" :total-files="r.totalFiles || 0" :base="baseFor(r)" :scope="volumeId || pod.id" :volume-name="volumeName" :offline="!baseFor(r)" :zip-name="`${runName(r) || pod.name}-${idOf(r)}.zip`" :pod-id="pod.id" :pod-running="podRunning" :savable="canSave" @save="(files) => saveFiles(files, runName(r) || pod.name)" />
+      <OutputsGallery hide-incomplete :stereo="showStereo" :files="r.files" :total-files="r.totalFiles || 0" :base="shownBase(r)" :scope="volumeId || pod.id" :volume-name="volumeName" :offline="!shownBase(r)" :zip-name="`${runName(r) || pod.name}-${idOf(r)}.zip`" :pod-id="pod.id" :pod-running="podRunning" :savable="canSave" :save-output="saveOutput" @save="(files) => saveFiles(files, runName(r) || pod.name)" />
     </div>
       <div v-if="all.length > PAGE_SIZES[0]" class="d-flex align-items-center justify-content-end flex-wrap gap-3 mt-2 mb-3" data-testid="outputs-bottom-pager">
         <div class="d-flex align-items-center gap-2" data-testid="outputs-bottom-pager-nav">
@@ -235,7 +235,7 @@ import { useLayouts } from '../utils/outputlayouts'
 /** PodOutputsModal: every file the pod's finished runs produced (from ComfyUI's history), run by run, in the reusable OutputsGallery (viewer, download). With a network volume it also browses the volume's comfy-shared/output/ by folder over RunPod's S3 API, no pod needed (docs/ADR-045). */
 import DownloadPanel from './DownloadPanel.vue'
 import { useConfirmStore } from '../stores/confirm'
-import { outputItems, sharedDir } from '../utils/shareddir'
+import { outputItems, outputPlace } from '../utils/shareddir'
 import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch, watchEffect } from 'vue'
 import { mergeChunkRuns, frameUnions } from '../utils/chunkruns'
 import { mergeElementRuns, normalizeRuns } from '../utils/outputlayouts'
@@ -323,17 +323,19 @@ function useStorage(id) {
 // ----- Save To ComfyUI-Shared (DownloadPanel): from a storage, or the network volume over its S3 API; This PC's files are already here -----
 const dl = ref(null)
 let asked = 0
+const saveOutput = ref(false)
+onMounted(async () => { saveOutput.value = (await outputPlace(props.pod?.id)).custom })
 const canSave = computed(() => (srcStorage.value ? srcStorage.value !== LOCAL : !!activeVolumeId.value && s3ok.value))
 const saveSource = () => (srcStorage.value ? { source: { type: 'storage', storage_id: srcStorage.value }, base: '' } : { source: { type: 'volume', volume_id: activeVolumeId.value }, base: 'comfy-shared/output' })
 async function saveFiles(files, label) {
   dl.value = null
-  const items = outputItems(files, { ...saveSource(), shared: await sharedDir() })
+  const items = outputItems(files, { ...saveSource(), out: (await outputPlace(props.pod?.id)).dir })
   if (items.length) dl.value = { key: ++asked, label, items }
 }
 async function saveFolder() {
   dl.value = null
-  const shared = await sharedDir(), prefix = stor.prefix
-  dl.value = { key: ++asked, label: prefix || storageBucket.value, items: [{ source: saveSource().source, prefix, dest: shared ? `${shared}/output/${prefix}`.replace(/\/$/, '') : '' }] }
+  const { dir } = await outputPlace(props.pod?.id), prefix = stor.prefix
+  dl.value = { key: ++asked, label: prefix || storageBucket.value, items: [{ source: saveSource().source, prefix, dest: dir ? `${dir}/${prefix}`.replace(/\/$/, '') : '' }] }
 }
 const emit = defineEmits(['close', 'refresh'])
 const deliveryOpen = ref(false)
@@ -664,7 +666,17 @@ provide('frameUnions', frameUnionsMap)
 watchEffect(() => { for (const r of chunked.value) for (const t of tilesOf((r.files || []).filter((f) => f.type !== 'temp'))) if (t.kind === 'dpx') ensureMatch(tileName(t)) })   // the EDL's answer for every sequence in the window, once per clip name
 const chunksOpen = reactive({})   // merged run (its prompt_id) -> whether its chunk runs are listed
 /** The list of runs and folders is paged (Previous / Next, 25, 50 or 100 a page): only the current page renders galleries, previews or media. The page goes back to 1 when the scope, the folder, the name filter, the shot filter or Show Temp Files changes. */
-const runsPage = computed(() => pageOfRuns(all.value))
+const livePage = computed(() => pageOfRuns(all.value))
+// Held while any viewer is open: the page, its runs and where each is served from stay as they were; the list catches up when the viewer closes
+const viewers = ref(0)
+const heldPage = shallowRef(null)
+const runsPage = computed(() => heldPage.value?.page ?? livePage.value)
+provide('viewerHold', () => {
+  if (!viewers.value++) heldPage.value = { page: livePage.value, bases: new Map(livePage.value.rows.map((r) => [r.prompt_id, baseFor(r)])) }
+  let done = false
+  return () => { if (!done) { done = true; if (!--viewers.value) heldPage.value = null } }
+})
+const shownBase = (r) => heldPage.value?.bases.get(r.prompt_id) ?? baseFor(r)
 // Preview images are fetched as many at once as there are elements on a page (the main process's pool; a browser run has no such pool)
 watch(() => runPaging.size, (n) => { try { window.core?.previews?.setConcurrency?.(n) } catch { /* no bridge */ } }, { immediate: true })
 watch([scope, () => vol.prefix, nameFilter, onlyShot, () => groupView.showTemp, () => runPaging.size], resetRunPage)

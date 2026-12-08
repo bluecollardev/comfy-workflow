@@ -74,6 +74,12 @@ export interface SyncRequest {
   trigger?: string
   /** Words the caller adds to the History entry (e.g. the conflicts it skipped) */
   note?: string
+  /** This run's folders (docs/ADR-095): other paths and ticks than the saved configuration's. Nothing is saved. */
+  folders?: mounts.FolderOverride
+  /** A copy to a volume for a pod that is not made yet (docs/ADR-095): that pod's own configuration. Only with `volume:<id>`; never saved. */
+  config?: Partial<mounts.MountsConfig>
+  /** A chosen folder that is mapped but not on this PC fails the run instead of being skipped (the copy before a run, docs/ADR-095) */
+  strict?: boolean
 }
 export interface SyncEvent {
   kind: 'plan' | 'listing' | 'totals' | 'step' | 'line' | 'file' | 'progress' | 'problem' | 'warning' | 'delete' | 'step-done' | 'done' | 'error'
@@ -103,7 +109,7 @@ export const RENDER_DIRS = ['05_TEMPS', '06_REVIEW', '07_DELIVER']
 export const TEST_DIR = '80_TEST-BUCKET'
 
 /** The effective configuration for a pod: its own, else the default. */
-const configFor = (podId: string) => podconfigs.get(podId) ?? mounts.load()
+const configFor = (podId: string, folders?: mounts.FolderOverride, own?: SyncRequest['config']) => mounts.withFolders(own && String(podId).startsWith(VOLUME_ONLY) ? mounts.validate(mounts.normalize({ ...own, dry_run: mounts.load().dry_run })) : podconfigs.get(podId) ?? mounts.load(), folders)
 /** A sync can name a VOLUME instead of a pod: `volume:<id>` (no pod, over RunPod's S3 API, the Default Configuration's folders). It is what "This PC and this volume, no pod" sends. */
 export const VOLUME_ONLY = 'volume:'
 /** ... or a STORAGE (docs/ADR-080): `storage:<id>`, the Default Configuration's folders pushed from this PC straight to Wasabi or your own storage over S3, no pod, push only. */
@@ -144,12 +150,14 @@ export function validatePaths(paths: unknown): string[] {
 }
 
 /** The ComfyUI-Shared subfolders this pod's pushes carry: the request's choice, else the pod's own configuration, else the default. */
-export const effectiveShared = (req: Pick<SyncRequest, 'pod_id' | 'shared'>): string[] => req.shared ?? configFor(req.pod_id).sync_shared ?? [...mounts.SYNC_SHARED_DEFAULT]
+export const effectiveShared = (req: Pick<SyncRequest, 'pod_id' | 'shared' | 'folders' | 'config'>): string[] => req.shared ?? configFor(req.pod_id, req.folders, req.config).sync_shared ?? [...mounts.SYNC_SHARED_DEFAULT]
 /** The request with that choice filled in, so the plan, the counts and the run agree. */
 const resolved = (req: SyncRequest): SyncRequest => {
   if (String(req.pod_id ?? '').startsWith(STORAGE_ONLY) && (req.direction !== 'push' || req.paths || req.delete_excluded)) throw bad('A storage target takes a push of the mapped folders from this PC: not a pull, not a files list, no removal')
   if (req.exclude !== undefined) mounts.validateExcludes(req.exclude, 'exclude')
   if (req.delete_excluded === true && (req.direction !== 'push' || req.paths)) throw bad('Removing excluded folders from the volume is only for a push of folders (not a pull, not a files list)')
+  if (req.existing === 'keep' && (req.direction !== 'push' || req.paths)) throw bad("existing 'keep' (never overwrite) is for a push of folders")
+  if (req.existing === 'keep' && req.delete_excluded === true) throw bad("existing 'keep' never deletes: leave delete_excluded off")
   const withPaths = req.paths === undefined ? req : { ...req, paths: validatePaths(req.paths) }
   return withPaths.direction === 'push' ? { ...withPaths, shared: withPaths.paths ? withPaths.shared ?? [...SHARED_DIRS] : effectiveShared(withPaths) } : withPaths
 }
@@ -160,13 +168,19 @@ export const stepPaths = (req: SyncRequest, step: sync.Step): string[] => { cons
 /** What a run would copy, without running it (the confirmation shows this). */
 export function planFor(request: SyncRequest, warn: (msg: string) => void = () => {}): sync.Step[] {
   const req = resolved(request)
-  const cfg = configFor(req.pod_id)
+  const cfg = configFor(req.pod_id, req.folders, req.config)
   const only = new Set(req.only || [])
+  // docs/ADR-095: Binc's mirror is never a place a pull writes
+  const outside = (steps: sync.Step[]) => steps.filter((s) => { const no = mounts.inMirror(s.local); if (no) warn(`skip ${s.key}: ${s.local} is inside Binc's read-only mirror (projects/desktop/)`); return !no })
+  if (req.direction === 'pull') {
+    const to = mounts.outputDest(cfg), asked = req.paths ? req.paths.some((p) => p.startsWith('output/')) : !only.size || only.has('output')
+    if (to.custom && to.problem && asked && (cfg.pull_shared ?? mounts.PULL_SHARED_DEFAULT).includes('output')) throw bad(`Not pulled: ${to.problem}`)
+  }
   if (req.paths) {   // a files filter touches ComfyUI-Shared only: never the project tree, the plates or the repo's workflows
-    if (req.direction === 'pull') return sync.pullPlan(cfg, [], new Set()).filter((s) => stepPaths(req, s).length)
+    if (req.direction === 'pull') return outside(sync.pullPlan(cfg, [], new Set()).filter((s) => stepPaths(req, s).length))
     return sync.plan(cfg, new Set(['comfy-shared']), false).filter((s) => s.key === 'comfy-shared')
   }
-  if (req.direction === 'pull') return sync.pullPlan(cfg, sync.listShots(cfg.folders.project || ''), only)
+  if (req.direction === 'pull') return outside(sync.pullPlan(cfg, sync.listShots(cfg.folders.project || ''), only, warn))
   if (req.plates && !req.approved_by?.trim()) throw bad('Plates leaving this PC need a named yes: give approved_by (shared/governance/policy/agent-permissions.md)')
   let steps = sync.plan(cfg, only, !!req.plates, warn)
   if (!only.size) {   // no folders named in the request: the Local PC card's switches decide (sync_folders; a folder not listed keeps its default)
@@ -174,6 +188,11 @@ export function planFor(request: SyncRequest, warn: (msg: string) => void = () =
     steps = steps.filter((s) => on(s.key === 'workflows' ? 'comfy-shared' : s.key))
     const extra = mounts.folderRows(cfg).filter((r) => r.custom && sf[r.key] === true).map((r) => r.key)
     if (extra.length) steps = [...steps, ...sync.plan(cfg, new Set(extra), false, warn).filter((s) => extra.includes(s.key))]
+  }
+  // docs/ADR-095: a copy before a run, or with folders of its own, never takes the plates along inside another folder without their yes
+  const plates = cfg.folders.plates
+  if (plates && !req.plates && (req.strict || req.folders)) for (const s of steps) {
+    if (s.key !== 'plates' && (mounts.within(plates, s.local) || mounts.within(s.local, plates))) throw bad(`${s.key} (${s.local}) and plates (${plates}) are inside one another: copying it would send plates without their named yes. Tick plates and give the yes, or point the two folders apart.`)
   }
   // the graphs step puts the repo's workflows into ComfyUI-Shared/workflows: unchecked, it goes too
   return req.shared && !req.shared.includes('workflows') ? steps.filter((s) => s.key !== 'workflows') : steps
@@ -189,7 +208,7 @@ export const effectiveExcludesFor = (req: Pick<SyncRequest, 'pod_id' | 'exclude'
 export const allExcludes = (req: Pick<SyncRequest, 'pod_id' | 'exclude'>): string[] => [...new Set([...effectiveExcludes(req), ...mounts.FOLDER_EXCLUDE_KEYS.flatMap((k) => folderExcludesFor(req.pod_id, k))])]
 export const effectiveExcludes = (req: Pick<SyncRequest, 'pod_id' | 'exclude'>): string[] => [...new Set([...(podconfigs.get(req.pod_id)?.sync_exclude ?? mounts.load().sync_exclude ?? []), ...mounts.validateExcludes(req.exclude, 'exclude')])]
 /** Whether this push also removes what the patterns match on the volume: the request's choice, else the pod's own configuration, else the Default's. */
-export const wantsDelete = (req: Pick<SyncRequest, 'pod_id' | 'delete_excluded' | 'direction' | 'paths'>): boolean => req.direction === 'push' && !req.paths && !String(req.pod_id ?? '').startsWith(STORAGE_ONLY) && (req.delete_excluded ?? podconfigs.get(req.pod_id)?.sync_exclude_delete ?? mounts.load().sync_exclude_delete ?? false)
+export const wantsDelete = (req: Pick<SyncRequest, 'pod_id' | 'delete_excluded' | 'direction' | 'paths' | 'existing'>): boolean => req.direction === 'push' && req.existing !== 'keep' && !req.paths && !String(req.pod_id ?? '').startsWith(STORAGE_ONLY) && (req.delete_excluded ?? podconfigs.get(req.pod_id)?.sync_exclude_delete ?? mounts.load().sync_exclude_delete ?? false)
 export const excludesFor = (req: SyncRequest, step: sync.Step, graphsViaOwnStep = false): string[] => {
   if (req.direction !== 'push') return []
   const out: string[] = []
@@ -463,6 +482,7 @@ export async function s3Plan(req: SyncRequest, transport: Transport, step: sync.
     const { files, scanned } = await listLocal(step.local, excludesOf(commandFor(req, transport, step, mountPath, { exclude } as sync.RsyncOptions)), signal, progress ? (f, b) => progress(`Reading ${step.key} on this PC: ${n(f)} file(s), ${fmtBytes(b)} so far`) : undefined)
     const all: Counts = { total_files: files.length, total_bytes: files.reduce((a, f) => a + f.size, 0), scanned_files: scanned }
     if (signal.aborted) return { counts: {} }
+    const keep = req.existing === 'keep'
     if (req.existing === 'replace' || !transport.volume) return { counts: all }
     const slowKey = `${transport.volume.id}|${transport.volume.prefix ?? ''}|${step.remote}`
     let remote: Map<string, number> | null = null
@@ -476,8 +496,8 @@ export async function s3Plan(req: SyncRequest, transport: Transport, step: sync.
       else if (code === 0 || (code === 1 && !lines.some((l) => l.trim()))) remote = s3skip.parseLs(lines, sync.s3KeyPrefix(transport.volume, step.remote, { mountPath }))   // an empty prefix answers 1 with no output
     }
     if (!remote) { remote = await listByDirs(transport, step, mountPath, files, signal, exec, env, progress); if (signal.aborted) return { counts: {} } }
-    if (!remote) return { counts: all, note: `${step.key}: the target's files could not be listed, so every file is sent` }
-    const sp = s3skip.plan(files, remote)
+    if (!remote) return { counts: all, note: keep ? `${step.key}: the target's files could not be listed, so nothing of it is sent (it could overwrite)` : `${step.key}: the target's files could not be listed, so every file is sent` }
+    const sp = s3skip.plan(files, remote, undefined, keep)
     return { counts: sp.per_file ? { total_files: sp.send.length, total_bytes: sp.send.reduce((a, f) => a + f.size, 0), scanned_files: scanned } : all, skip: sp }
   } catch { return { counts: {} } }
 }
@@ -503,7 +523,7 @@ export async function countFor(request: SyncRequest, client?: rp.RunPodClient, e
     return { all: withRoom(all, none), ...(wantsDelete(req) ? { would_delete: [] as syncdelete.Match[], would_delete_bytes: 0 } : {}), without_renders: project ? withRoom(sumCounts(steps.map((s, n) => withScanned(parseStats(simStats(n, excludesFor(req, s, gv))))), steps.length), none) : undefined }
   }
   const transport = await transportFor(req.pod_id, client)
-  const mountPath = configFor(req.pod_id).mount_path || '/workspace'
+  const mountPath = configFor(req.pod_id, req.folders, req.config).mount_path || '/workspace'
   const wd = await plannedDeletes(req, steps, transport, mountPath, exec, new AbortController().signal, transport.kind === 's3' ? s3EnvOf(transport) : process.env).catch((e) => { if (e instanceof CoreError) throw e; return { items: [] as syncdelete.Match[], bytes: 0 } })
   const dw = wantsDelete(req) ? { would_delete: wd.items, would_delete_bytes: wd.bytes } : {}
   if (transport.kind === 's3' && req.direction === 'push') {   // counted on this PC (docs/ADR-080)
@@ -622,12 +642,12 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
   send({ kind: 'plan', steps: planned })
   for (const w of warnings) { const key = /^skip (\S+?):/.exec(w)?.[1] ?? (/workflows/i.test(w) ? 'workflows' : undefined); send({ kind: 'warning', code: 'skipped', ...(key ? { key } : {}), reason: w, text: w }) }
   let steps = req.direction === 'push' && !req.paths ? sync.orderForRun(planned) : planned   // the RUN order of a push: graphs, ComfyUI-Shared, project, plates (the panel keeps its own order)
-  if (!steps.length) throw bad('Nothing to copy: map the folders in Default Configuration first')
-  const cfg = configFor(req.pod_id)
+  if (!steps.length) { const m = warnings.find((w) => w.includes('mirror')); throw bad(m ? `Nothing to copy: ${m}` : 'Nothing to copy: map the folders in Default Configuration first') }
+  const cfg = configFor(req.pod_id, req.folders, req.config)
   const dry = mounts.dryRun(mounts.load())
   if (req.direction === 'push' && !req.paths && !dry) {   // a step whose local folder is not there is skipped with a word, never a failed run
     const keep: sync.Step[] = []
-    for (const st of steps) { if (await isDirAsync(st.local)) keep.push(st); else send({ kind: 'warning', code: 'skipped', key: st.key, reason: `${st.local} does not exist on this PC`, text: `Skipped ${st.key}: ${st.local} does not exist on this PC` }) }
+    for (const st of steps) { if (await isDirAsync(st.local)) keep.push(st); else if (req.strict) throw bad(`${st.key}: ${st.local} does not exist on this PC`); else send({ kind: 'warning', code: 'skipped', key: st.key, reason: `${st.local} does not exist on this PC`, text: `Skipped ${st.key}: ${st.local} does not exist on this PC` }) }
     steps = keep
     if (!steps.length) throw bad('Nothing to copy: none of the chosen folders exists on this PC')
   }
@@ -718,7 +738,12 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
         const pl = await planned.get(step.key)!
         if (signal.aborted) { result.cancelled = !full.hit; break }
         totals[n] = pl.counts; skipPlans.set(step.key, pl)
+        if (req.existing === 'keep' && !pl.skip) {   // docs/ADR-095: without knowing what is there nothing is sent: the folder fails
+          const why = pl.note ?? `${step.key}: it could not be compared with the target, so nothing of it is sent`
+          send({ kind: 'problem', key: step.key, text: why }); result.failed++; result.message = why; send({ kind: 'step-done', key: step.key, code: 1 }); continue
+        }
         if (pl.note) send({ kind: 'warning', key: step.key, text: pl.note })
+        else if (req.existing === 'keep' && pl.skip?.skipped) send({ kind: 'line', key: step.key, text: `${step.key}: ${pl.skip.skipped.toLocaleString('en-US')} file(s) are already there and are not sent${pl.skip.differ ? `; ${pl.skip.differ.toLocaleString('en-US')} of them have another size and were left as they are` : ''}` })
         else if (pl.skip?.skipped) send({ kind: 'line', key: step.key, text: pl.skip.per_file ? `${step.key}: ${pl.skip.skipped.toLocaleString('en-US')} file(s) (${fmtBytes(pl.skip.skipped_bytes)}) are already there with the same size and are not sent again` : `${step.key}: ${pl.skip.skipped.toLocaleString('en-US')} file(s) are already there, too few to be worth going file by file: the folder is sent whole` })
       }
       send({ kind: 'step', key: step.key, local: step.local, remote: step.remote, ...totals[n], ...(req.paths ? { streams: Math.max(1, Math.min(parallel, stepPaths(req, step).length)) } : {}) })
@@ -736,7 +761,7 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
       } else if (transport.kind === 's3' && req.direction === 'push' && !req.paths && skipPlans.get(step.key)?.skip?.per_file) {
         // a push over S3 that skips what is already there (docs/ADR-081): one `aws s3 cp` per file still to send, a pool of them
         const todo = skipPlans.get(step.key)!.skip!.send
-        if (!todo.length) send({ kind: 'line', key: step.key, text: `${step.key}: everything is already on the target with the same size` })
+        if (!todo.length) send({ kind: 'line', key: step.key, text: req.existing === 'keep' ? `${step.key}: nothing new to send` : `${step.key}: everything is already on the target with the same size` })
         await pool(todo.map((f, k) => ({ rel: f.rel, k })), Math.max(parallel, 12), async ({ rel, k }) => {
           if (signal.aborted) return
           const cmd = sync.s3FileCmd('push', transport.volume!, step.remote, step.local, rel, { mountPath })

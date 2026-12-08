@@ -12,7 +12,7 @@ const useCache = (c?: RunPodClient) => c?.cache ?? !c?.fetchFn
 const ckey = (c: RunPodClient | undefined, k: string) => `${(c?.apiKey || process.env.RUNPOD_API_KEY || '').slice(-6)}|${c?.baseUrl || ''}|${k}`
 const retryAfter = (res: Response) => { const v = Number(res.headers?.get?.('retry-after')); return Number.isFinite(v) && v > 0 ? v : null }
 /** A 429 (or a GraphQL error saying so): remember it core-wide and throw it. */
-async function limited(res: Response | null, text: string): Promise<never> { throw rl.noteLimited(text, res ? retryAfter(res) : null) }
+async function limited(res: Response | null, text: string, api: rl.Api = 'graphql'): Promise<never> { throw rl.noteLimited(text, res ? retryAfter(res) : null, api) }
 const isWrite = (init?: RequestInit) => !!init?.method && init.method !== 'GET'
 
 /** A dropped connection is not an answer: the first request that fails with a network error is tried again (a read twice more, after 0.4 s and 1.2 s), because on a flaky link one
@@ -200,10 +200,10 @@ async function restVol(version: RestVersion, path: string, client: RunPodClient 
   const apiKey = client.apiKey || process.env.RUNPOD_API_KEY
   if (!apiKey) throw new CoreError(401, 'RUNPOD_API_KEY not set')
   const base = version === 'v1' ? (client.baseUrl || process.env.RUNPOD_REST_BASE_URL || 'https://rest.runpod.io') : (client.baseUrl || process.env.RUNPOD_API_BASE_URL || 'https://api.runpod.io')
-  if (!isWrite(init)) rl.guard()
+  if (!isWrite(init)) rl.guard('rest')
   const res = await fetchRetrying(() => (client.fetchFn || fetch)(`${base}/${version}${path}`, { ...init, headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(init.headers || {}) }, signal: init.signal ?? AbortSignal.timeout(30_000) }), isWrite(init), true)   // skipUnreached: v1 unreachable falls back to v2 at once, no waiting
-  if (res.status === 429) { let t = ''; try { const b = await res.clone().json() as { error?: string; message?: string; detail?: string }; t = b.error || b.message || b.detail || '' } catch { /* no body */ } return limited(res, t || 'RunPod answered 429') }
-  if (res.ok) rl.noteOk()
+  if (res.status === 429) { let t = ''; try { const b = await res.clone().json() as { error?: string; message?: string; detail?: string }; t = b.error || b.message || b.detail || '' } catch { /* no body */ } return limited(res, t || 'RunPod answered 429', 'rest') }
+  if (res.ok) rl.noteOk('rest')
   return res
 }
 async function restError(res: Response, what: string): Promise<CoreError> {
@@ -303,9 +303,9 @@ export async function rest<T = unknown>(path: string, client: RunPodClient = {},
   const apiKey = client.apiKey || process.env.RUNPOD_API_KEY
   if (!apiKey) throw new CoreError(401, 'RUNPOD_API_KEY not set')
   const base = client.baseUrl || process.env.RUNPOD_API_BASE_URL || 'https://api.runpod.io'
-  if (!isWrite(init)) rl.guard()
+  if (!isWrite(init)) rl.guard('rest')
   const res = await fetchRetrying(() => (client.fetchFn || fetch)(`${base}/v2${path}`, { ...init, headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json', ...(init.headers || {}) }, signal: init.signal ?? AbortSignal.timeout(30_000) }), isWrite(init))
-  if (res.status === 429) { let t = ''; try { t = await res.text() } catch { /* no body */ } return limited(res, t || 'RunPod answered 429') }
+  if (res.status === 429) { let t = ''; try { t = await res.text() } catch { /* no body */ } return limited(res, t || 'RunPod answered 429', 'rest') }
   if (res.status === 401 || res.status === 403) throw new CoreError(res.status, 'RunPod refused the API key for this request')
   if (res.status === 404) throw new CoreError(404, `RunPod has no such pod (${path})`)
   if (!res.ok) throw new CoreError(502, `RunPod answered ${res.status} for ${path}`)
@@ -332,7 +332,7 @@ export async function streamLogs(id: string, opts: { tail?: number; since?: stri
   if (opts.since) q.set('since', opts.since)
   if (opts.source) q.set('source', opts.source)
   const res = await (client.fetchFn || fetch)(`${base}/v2/pods/${encodeURIComponent(id)}/logs?${q}`, { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'text/event-stream' }, signal })
-  if (res.status === 429) return limited(res, 'RunPod answered 429 for the log stream')
+  if (res.status === 429) return limited(res, 'RunPod answered 429 for the log stream', 'rest')
   if (!res.ok || !res.body) throw new CoreError(res.status === 404 ? 404 : 502, `RunPod answered ${res.status} for the log stream`)
   const reader = res.body.getReader()
   const decoder = new TextDecoder()

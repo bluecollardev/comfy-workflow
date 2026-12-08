@@ -180,8 +180,8 @@ function handleLocalFiles() {
       if (request.method === 'HEAD' || f.size === 0) return new Response(null, { status, headers })
       return new Response(require('node:stream').Readable.toWeb(fs.createReadStream(f.path, { start, end })), { status, headers })
     }
-    const u = u0, root = u.hostname === 'd' ? core.renders.localDeliverRoot() : core.renders.localProxyRoot()   // d: a review in output/deliver/<shot>/v###/, p: a proxy in output/.proxies/
-    const f = await core.renders.resolveProxyFile(root, u.pathname)
+    const u = u0   // d: a review in output/deliver/<shot>/v###/, p: a proxy in output/.proxies/, in the Output Folder or where outputs were before (docs/ADR-095)
+    const f = await core.renders.resolveLocalVideo(u.hostname === 'd' ? 'd' : 'p', u.pathname)
     if (!f.ok) return text(f.status, f.message)
     const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') || '')
     let start = 0, end = f.size - 1, status = 200
