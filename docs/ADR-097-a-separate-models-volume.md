@@ -59,3 +59,9 @@ Creating a volume spends money each month and waits for a yes with a size and a 
 - Checked: a signed link downloads a file (200), the same address unsigned is refused (403).
 - Empty. Still to build: loading models into it, fetching them onto a pod, refusing deletion. To
   measure: speed from the bucket to a pod.
+
+## Requirement (as understood, 2026-12-08)
+
+Owner: whoever's account holds the keys can do this. So the models store is not tied to our account or
+to a bucket name: the app should set it up and use it with whatever storage keys the person has saved.
+Today's bucket was made by hand with a one-off script; that setup is not in the app yet.
