@@ -32,3 +32,18 @@ test the transport itself; the result is in the log below.
   11 of 11 files, 497,682,470 bytes, about 20 seconds, none failed. So the transport and the
   ComfyUI-Shared mapping work on our Mac; what is missing is the trigger (findings 1 to 3).
   Not tested: Auto Sync itself (left paused), a Generated event from a real run, and the operator's PC.
+- 2026-12-08 22:59 +07, real pod test asked for: **not run**. RunPod's API refuses us (429,
+  `retryAfter` 29179 s counted from 22:53 +07, so about 07:00 on 12-09). No pod or volume was made.
+  The app caps that wait at one hour (`ratelimit.ts`), so it shows 23:53 and will ask again early.
+  The volume's S3 API still answers.
+- Same time, model listing: several `.safetensors` / `.gguf` files on the working volume are only
+  110 to 124 bytes (under `clip_vision`, `controlnet`, `diffusion_models`, `vae`), so they are not
+  real weights. Nothing was changed or deleted.
+
+## Real pod test, to run when RunPod allows
+
+1. A small test models volume in EU-RO-1 (50 GB, about USD 3.50 a month), marked Shared.
+2. One small set of weights on it; measure a pod's transfer from it to its container disk (ADR-097 option 1).
+3. One short generation on a pod of the working volume, with the ADR-095 build: Generated fires and
+   the output arrives on this PC.
+4. Save the pod's log, then delete the pod. The volume is removed only on a named yes.
