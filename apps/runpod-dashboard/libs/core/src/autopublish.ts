@@ -17,6 +17,7 @@ import { configDir, mountsFile } from './paths.js'
 import * as publish from './publish.js'
 import * as storage from './storage.js'
 import * as localcopy from './localcopy.js'
+import * as outputroots from './outputroots.js'
 
 export const WINDOW_DEFAULT = 10, RETRY_MS = 10 * 60_000, MAX_RETRIES = 2, TICK_MS = 5000, CONSIDER_MS = 60_000, MAX_REVIEWS = 2000, KEEP_RECENT = 20
 export const NEEDS_NAME_APPROVE = 'Approving a shot version needs the name of who says yes'
@@ -25,8 +26,10 @@ const SHOT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/, VERSION_RE = /^v\d{3,}$/
 const MOVIE = /\.(mov|mp4)$/i
 
 // ----- dependencies (injectable) -----
-export interface Deps { now(): number; outputRoot(): string | null }
-const defaults = (): Deps => ({ now: () => Date.now(), outputRoot: () => publish.localOutputRoot() })
+export interface Deps { now(): number; outputRoot(): string | null; outputRoots(): string[] }
+const defaults = (): Deps => ({ now: () => Date.now(), outputRoot: () => publish.localOutputRoot(), outputRoots: () => outputroots.roots(deps.outputRoot()) })
+/** Where a review version is on this PC: the folder of the first place that has it (docs/ADR-095). */
+const baseOf = (shot: string, version: string): string | null => outputroots.rootOf(join('deliver', shot, version), deps.outputRoots())
 let deps: Deps = defaults()
 export const setDeps = (d: Partial<Deps> | null) => { deps = d ? { ...deps, ...d } : defaults() }
 
@@ -204,7 +207,7 @@ async function approvedUpload(shot: string, version: string, found: Found): Prom
       if (warns.length) history.record({ kind: 'change', area: 'configuration', action: 'storage upload on approved', what: `${shot} ${version}`, detail: warns.slice(0, 5).join('; ') })
       return
     }
-    const base = deps.outputRoot(); if (!base) return
+    const base = baseOf(shot, version); if (!base) return
     const warns = await storage.uploadOn('approved', found.files.map((f) => ({ abs: join(base, 'deliver', shot, version, f.name), key: `deliver/${shot}/${version}/${f.name}` })), undefined, volId)
     if (warns.length) history.record({ kind: 'change', area: 'configuration', action: 'storage upload on approved', what: `${shot} ${version}`, detail: warns.slice(0, 5).join('; ') })
   } catch (e) { try { history.record({ kind: 'change', area: 'configuration', action: 'storage upload on approved failed', what: `${shot} ${version}`, detail: publish.redact((e as Error).message) }) } catch { /* a courtesy */ } }   // never fails an approval, never silent
@@ -389,18 +392,19 @@ export async function volumeTick(): Promise<boolean> {
 export function cancelVolumeScan(): void { vol.ac?.abort() }
 /** The review of a version: this PC's when it has one (this PC wins), else the last volume scan's. */
 async function resolve(shot: string, version: string): Promise<Found | null> {
-  const s = await stored(), base = deps.outputRoot()
+  const s = await stored(), base = baseOf(shot, version)
   if (s.sources.local && base) { const f = await lookAt(base, shot, version); if (f) return f }
   if (s.sources.volume) { const v = vol.reviews.find((x) => x.shot === shot && x.version === version); if (v) return v }
   return null
 }
 async function scanReviews(): Promise<{ shot: string; version: string }[]> {
-  const base = deps.outputRoot(); if (!base) return []
-  const out: { shot: string; version: string }[] = []
-  let shots: import('node:fs').Dirent[]; try { shots = await readdir(join(base, 'deliver'), { withFileTypes: true }) } catch { return [] }
+  const at = deps.outputRoots(), out: { shot: string; version: string }[] = []
+  const shots = (await outputroots.readdirAll('deliver', at))?.map((x) => x.entry)
+  if (!shots) return []
   for (const sd of shots.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!sd.isDirectory() || sd.isSymbolicLink() || !SHOT_RE.test(sd.name)) continue
-    let vs: import('node:fs').Dirent[]; try { vs = await readdir(join(base, 'deliver', sd.name), { withFileTypes: true }) } catch { continue }
+    const vs = (await outputroots.readdirAll(join('deliver', sd.name), at))?.map((x) => x.entry)
+    if (!vs) continue
     for (const v of vs.sort((a, b) => a.name.localeCompare(b.name))) { if (v.isDirectory() && !v.isSymbolicLink() && VERSION_RE.test(v.name)) out.push({ shot: sd.name, version: v.name }); if (out.length >= MAX_REVIEWS) return out }
   }
   return out
@@ -409,8 +413,8 @@ async function scanReviews(): Promise<{ shot: string; version: string }[]> {
 export interface ReviewRow { shot: string; version: string; /** where it was found: this PC, or the volume (this PC wins when both have it) */ source: 'local' | 'volume'; files: { name: string; bytes: number; codec?: string }[]; bytes: number; complete: boolean; on_pc: boolean; approved: { approved_by: string; at: string } | null; state: 'not approved' | 'waiting' | 'would_upload' | 'uploading' | 'uploaded' | 'capped' | 'failed' | 'cancelled'; in_destination: boolean }
 /** Every review the enabled places hold, merged by shot and version (this PC wins). */
 async function allReviews(): Promise<Found[]> {
-  const s = await stored(), base = deps.outputRoot(), out = new Map<string, Found>()
-  if (s.sources.local && base) for (const r of await scanReviews()) { const f = await lookAt(base, r.shot, r.version); if (f) out.set(keyOf(r.shot, r.version), f) }
+  const s = await stored(), out = new Map<string, Found>()
+  if (s.sources.local) for (const r of await scanReviews()) { const base = baseOf(r.shot, r.version); const f = base ? await lookAt(base, r.shot, r.version) : null; if (f) out.set(keyOf(r.shot, r.version), f) }
   if (s.sources.volume) for (const v of vol.reviews) if (!out.has(keyOf(v.shot, v.version))) out.set(keyOf(v.shot, v.version), v)
   return [...out.values()].sort((a, b) => a.shot.localeCompare(b.shot) || a.version.localeCompare(b.version))
 }
@@ -470,7 +474,7 @@ const reviewItems = (f: Pick<Found, 'shot' | 'version' | 'files' | 'source'>): u
 const dpxOn = (s: { include_dpx: boolean; fix_dpx?: boolean }): boolean => s.include_dpx === true && s.fix_dpx !== false
 /** The sequences a review's sidecars name (source_dir, name): what `dpxprep` fixes. */
 async function seqsOf(e: Pick<Entry, 'source' | 'shot' | 'version' | 'files' | 'metas'>): Promise<dpxprep.SeqRef[]> {
-  const base = deps.outputRoot(), out: dpxprep.SeqRef[] = []
+  const base = baseOf(e.shot, e.version), out: dpxprep.SeqRef[] = []
   for (const f of e.files.filter((x) => MOVIE.test(x))) {
     const meta = (e.source === 'volume' ? e.metas?.[f] : base ? await readJson<Record<string, unknown>>(join(base, 'deliver', e.shot, e.version, `${f}.meta.json`), {}) : undefined) as { source_dir?: string; name?: string } | undefined
     if (meta && typeof meta.name === 'string' && typeof meta.source_dir === 'string') out.push({ source_dir: meta.source_dir, name: meta.name })
@@ -653,7 +657,7 @@ async function computeWatching(): Promise<Watching> {
   const w = emptyWatching(); w.queued = entries.size; w.root = root; w.local.enabled = cfg.sources.local; w.local.root = root; w.volume.enabled = cfg.sources.volume
   w.volume.id = vol.id || (cfg.sources.volume ? publish.volumeIdNow() : ''); w.volume.scanned_at = vol.okAt ? iso(vol.okAt) : null; w.volume.scanning = vol.scanning; w.volume.scan_started_at = vol.scanning && vol.startedAt ? iso(vol.startedAt) : null; w.volume.scan_progress = vol.scanning && vol.progress ? { ...vol.progress } : null; if (vol.error) w.volume.error = vol.error; if (vol.scanError) w.volume.scan_error = vol.scanError
   w.root_exists = !!root && (await exists(root)); w.local.root_exists = w.root_exists
-  const hasDeliver = !!root && (await exists(join(root, 'deliver')))
+  const hasDeliver = !!(await outputroots.readdirAll('deliver', deps.outputRoots()))
   const st = await stateOf(), ap = await approvalList(), found = await allReviews(), pend = new Set([...entries.values()].map((e) => e.key))
   await edl.ensure(); w.scope = cfg.scope; if (cfg.scope === 'edl' && !edl.isLoaded()) w.scope_warning = 'No EDL is loaded: with Only EDL Elements nothing is generated or queued until it is (load it in the EDL panel, or set Scope to Everything).'
   w.local.reviews = found.filter((f) => f.source === 'local').length; w.volume.reviews = cfg.sources.volume ? vol.reviews.length : 0
@@ -769,7 +773,7 @@ async function ensureLoaded(): Promise<void> { await (loaded ??= recover()) }
 async function recover(): Promise<void> {
   const st = await stateOf(); const inflight = Object.keys(st.inflight ?? {})
   for (const key of inflight) {
-    const [shot, version] = key.split('/'); const base = deps.outputRoot(); if (!base || !shot || !version) continue
+    const [shot, version] = key.split('/'); const base = shot && version ? baseOf(shot, version) : null; if (!base) continue
     const f = await lookAt(base, shot, version); if (!f) continue
     try {
       const pl = await publish.plan({ items: f.files.map((x) => `deliver/${shot}/${version}/${x.name}`), targets: ['s3'], round: (await stored()).round.replace(/\{date\}/g, localDay(deps.now())) })

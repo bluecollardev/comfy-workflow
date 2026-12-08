@@ -269,6 +269,7 @@
                   </div>
                 </div>
               </div>
+              <OutputFolderField class="ps-3 pt-2" :model-value="cfg.output_folder || ''" :fallback="forPod ? mounts.config?.output_folder || '' : ''" :shared="cfg.folders['comfy-shared'] || ''" :hint="$t(forPod ? 'outputFolder.hintPod' : 'outputFolder.hint')" @update:model-value="cfg.output_folder = $event" />
             </td>
           </tr>
           </template>
@@ -484,6 +485,7 @@ import { useSettingsStore } from '../stores/settings'
 import { usePanamaStore } from '../stores/panama'
 import { t } from '../i18n'
 import FolderPicker from './FolderPicker.vue'
+import OutputFolderField from './OutputFolderField.vue'
 import AdapterManager from './AdapterManager.vue'
 import StorageAdapters from './StorageAdapters.vue'
 import PublishSettings from './PublishSettings.vue'

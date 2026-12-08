@@ -28,6 +28,42 @@ never came to this PC.
    as they do to render jobs. A run with Sync To This PC off stays held (ADR-094).
 6. A plan for an empty folder says it is empty.
 
+## Output Folder on this PC
+
+Added 2026-12-09 on the owner's request: "an optional output folder (default comfy shared) that we can
+set things to".
+
+7. **An optional Output Folder**, `output_folder` in the configuration: Default Configuration >
+   Folders, with its own value on the new-pod form, in Folders And Sync and in a pod's own
+   configuration. Empty or absent means `ComfyUI-Shared/output`, as before. The screens show the folder
+   in use and the free space of its drive.
+8. **Every route that brings outputs down writes there**, keeping the sub-folders: Sync of `output`
+   (window, MCP, CLI), Auto sync, the sync rules from a volume or a storage, render pulls, Download To
+   This PC, and Save in the Outputs, Explore and volume file windows. A destination typed by hand wins.
+9. **A set folder that is not there is never made again and never replaced by the default.** Nothing is
+   copied and the reason is shown, so an unplugged drive does not fill the system disk.
+10. **Readers look in every output folder**: the one in use, the saved one, `ComfyUI-Shared/output` and
+    every Output Folder used before (listed in `output-folders.json` beside `mounts.json`). This covers
+    the Outputs window's Local source and playback, Publish, auto-publish reviews, auto-generate, local
+    renders and their proxies. With the same name in two folders the one in use wins.
+11. **Refused as an Output Folder:** a relative path, `/`, the home folder, a file, anything holding or
+    inside `projects/desktop/` or plates, the project folder or a folder holding it, ComfyUI-Shared or a
+    folder holding it, and ComfyUI-Shared's `input`, `models`, `node-packs`, `custom_nodes`,
+    `workflows` and `temp`.
+
+Changing the setting moves and removes nothing. Where pods write on the volume does not change.
+
+Not covered:
+
+- A push of `output` (and Auto sync's push) still reads `ComfyUI-Shared/output`, and a ComfyUI running
+  on this PC still writes there.
+- A per-run Output Folder on a pod that already exists does not move that pod's Auto sync, which
+  follows the pod's own configuration. Approved and Published events and Download To This PC have no run
+  and use the saved folder.
+- A "copy what is already there" pull after a change downloads again into the new folder.
+- The Storage window's This PC entry still shows ComfyUI-Shared, and auto-publish names only the folder
+  in use in what it says it watches.
+
 ## Unchanged
 
 Plates and anything leaving this PC keep their named yes. Nothing is deleted or overwritten by a

@@ -22,6 +22,7 @@ export interface Ran {
   /** false: Sync To This PC is off, so nothing of it comes to this PC (docs/ADR-094) */ to_pc?: boolean
   /** the storages the import's push sends this run to: not sent again here */ pushed_to?: string[]
   /** another ComfyUI-Shared on this PC than the Default Configuration's */ shared?: string
+  /** this run's or pod's own Output Folder */ output?: string
   /** the queue task, for what is held off this PC */ task_id?: string
 }
 export interface Deps {
@@ -63,11 +64,11 @@ export async function raise(r: Ran): Promise<void> {
       const held = [...folders.keys()].map((d) => d.replace(/^comfy-shared\//, '')).filter((d) => d.split('/').length > 2)
       if (r.task_id && held.length) autosyncstore.keepOffPc({ task_id: r.task_id, volume_id: r.volume_id, shot: r.shot, since: r.since, folders: held }, Date.now())
       if (local) note(r.what, `not copied to this PC: Sync To This PC is off for this run (${found.files.length} file(s) stay on the volume)`)
-    } else if (local) await deps.toPc('generated', r.volume_id, [...folders.keys()], { files: Object.fromEntries(folders), ...(r.shared ? { shared: r.shared } : {}) })
+    } else if (local) await deps.toPc('generated', r.volume_id, [...folders.keys()], { files: Object.fromEntries(folders), ...(r.shared ? { shared: r.shared } : {}), ...(r.output ? { output: r.output } : {}) })
     if (!storages.length) return
     const pod = (await deps.runningPods(r.volume_id).catch(() => [] as publish.PodRef[]))[0]
     const direct = pod ? found.files.filter((f) => f.bytes <= publish.PUT_MAX_BYTES) : [], relayed = found.files.filter((f) => !direct.includes(f))
-    const o: storage.SendOpts = { storages, ...(r.to_pc === false ? { noPullBack: true } : {}) }, warnings: string[] = []
+    const o: storage.SendOpts = { storages, ...(r.to_pc === false ? { noPullBack: true } : r.shared || r.output ? { pullTo: { ...(r.shared ? { shared: r.shared } : {}), ...(r.output ? { output: r.output } : {}) } } : {}) }, warnings: string[] = []
     if (pod && direct.length) warnings.push(...await deps.fromPod('generated', pod, direct, undefined, r.volume_id, o))
     if (relayed.length) warnings.push(...await deps.fromVolume('generated', r.volume_id, relayed, undefined, o))
     if (warnings.length) note(r.what, `storage warnings: ${warnings.slice(0, 5).join('; ')}`)

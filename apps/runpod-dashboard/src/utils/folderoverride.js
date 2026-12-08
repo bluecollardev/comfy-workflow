@@ -1,6 +1,6 @@
 /**
  * One pod's or one run's own folders (docs/ADR-095): only what differs from the Default Configuration is kept, in the core's shape
- * { local, container, sync, sync_shared, pull_shared }. Nothing here saves anything.
+ * { local, container, sync, sync_shared, pull_shared, output }. Nothing here saves anything.
  */
 export const SHARED = ['input', 'models', 'node-packs', 'output', 'workflows']
 const DEFAULT_ON = new Set(['project', 'comfy-shared'])
@@ -25,6 +25,8 @@ export function withShared(config, override, field, dir, on) {
   const list = SHARED.filter((d) => have.has(d)), same = list.join() === SHARED.filter((d) => savedShared(config, field).includes(d)).join()
   return drop({ ...override, [field]: same ? undefined : list })
 }
+/** The Output Folder of this one only; empty drops it (the saved one is used). */
+export const withOutput = (override, folder) => drop({ ...override, output: folder || undefined })
 /** The rows of a pod's own configuration (the Default Configuration's rows when it has none). */
 export function rowsFor(rows, config, own) {
   if (!own || !config) return rows

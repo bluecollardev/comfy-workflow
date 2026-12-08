@@ -9,6 +9,7 @@ completed items move here. Commit hashes are on `develop`.
 - **feat(folders): Sync Before The Run**: the ticked folders are copied up first, sending only names that are not there; a failed copy holds the runs (new-pod form: no pod is made).
 - **fix(sync): a finished workflow run raises Generated**, so the sync rules apply to it; storages Push To Storage already took are not sent again, and Sync To This PC off still holds.
 - **fix(sync): a plan for an empty folder says it is empty.**
+- **feat(folders): an optional Output Folder on this PC** (ADR-095): empty is ComfyUI-Shared/output as before. Set in Default Configuration, Folders, or for one pod or import; every route that brings outputs down writes there, keeping the sub-folders, and the Outputs window, Publish and renders still find what is in the earlier folders. Nothing is moved or removed; a set folder that is not there gets nothing.
 
 ## v1.11.9 (2026-12-08)
 

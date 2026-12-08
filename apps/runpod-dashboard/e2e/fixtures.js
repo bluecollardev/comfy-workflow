@@ -472,6 +472,13 @@ export async function mockApi(page, state) {
       const links = (state.fsLinks || {})[p] || {}
       return json({ path: p, parent, home: '/Users/lucas', ...((state.fsReal || {})[p] ? { real: state.fsReal[p] } : {}), ...capped, dirs: names.map((n) => ({ name: n, path: `${p}/${n}`, ...(links[n] ? { link: true, target: links[n] } : {}) })) })
     }
+    // docs/ADR-095: what the Output Folder field asks (state.outputInfo = folder -> { free_bytes, problem })
+    if (method === 'GET' && path === '/fs/output-info') {
+      const folder = query.folder || ''
+      const shared = state.mounts.config.folders?.['comfy-shared'] || '', at = folder || (shared ? `${shared}/output` : null)
+      state.outputInfoCalls = (state.outputInfoCalls || []).concat(folder)
+      return json({ dir: at, custom: !!folder, problem: '', free_bytes: at ? 512 * 1024 ** 3 : null, default_dir: shared ? `${shared}/output` : null, ...(state.outputInfo?.[folder] || {}) })
+    }
     if (method === 'GET' && path === '/fs/volumes') {   // v1.5.1: state.volumes = [{ name, path, link, target?, size_bytes, free_bytes, readable, reason? }]; state.volumesOld answers like a core without the call
       if (state.volumesOld) return json({ detail: 'no core call mounts.volumes' }, 500)
       return json(state.fsVolumes || state.volumes || [])   // state.fsVolumes: the mounted disks (state.volumes is also the RunPod volumes map)

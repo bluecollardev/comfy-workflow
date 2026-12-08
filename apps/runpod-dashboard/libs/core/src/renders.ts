@@ -21,6 +21,7 @@ import * as jobsregistry from './jobsregistry.js'
 import * as failures from './failures.js'
 import * as journal from './journal.js'
 import * as mounts from './mounts.js'
+import * as outputroots from './outputroots.js'
 import * as podconfigs from './podconfigs.js'
 import * as podnames from './podnames.js'
 import * as podpull from './podpull.js'
@@ -265,10 +266,10 @@ const firstFrame = (s: Sequence): string => `${s.dir ? `${s.dir}/` : ''}${frameF
 export async function headerPass(where: 'pod' | 'local', podId: string, seqs: Sequence[], target?: { host: string; port: number }): Promise<(Uint8Array | null)[]> {
   const out: (Uint8Array | null)[] = seqs.map(() => null), now = deps.now()
   if (where === 'local') {
-    const root = deps.localRoot(podId); if (!root) return out
+    const at = outRoots(podId); if (!at.length) return out
     for (let i = 0; i < seqs.length; i += 8) {
       await Promise.all(seqs.slice(i, i + 8).map(async (s, k) => {
-        const path = join(root, 'output', firstFrame(s)), key = `local:${path}`
+        const path = outputroots.find(firstFrame(s), at), key = `local:${path}`
         try {
           const st = await fsStat(path), hit = hdrCache.get(key)
           if (hit && now - hit.at < HDR_TTL_MS && hit.size === st.size && hit.mtime === st.mtimeMs) { out[i + k] = hit.buf; return }
@@ -421,6 +422,8 @@ export interface Deps {
   pull(req: syncrun.SyncRequest, signal: AbortSignal): Promise<syncrun.SyncResult>
   outputDir(podId: string): string
   localRoot(podId: string): string | null
+  /** where this pod's outputs come down on this PC: its Output Folder, else <localRoot>/output (docs/ADR-095) */
+  localOutput(podId: string): string | null
   podName(podId: string): string
   volumeId(podId: string): string
   listing(volumeId: string, dir: string): Promise<{ name: string; bytes: number; modified: string }[] | null>
@@ -490,6 +493,7 @@ const defaults = (): Deps => ({
   pull: (req, signal) => syncrun.run(req, () => undefined, signal),
   outputDir: (podId) => `${(mounts.folderRows(cfgOf(podId)).find((r) => r.key === 'comfy-shared')?.container || '/workspace/comfy-shared/').replace(/\/+$/, '')}/output`,
   localRoot: (podId) => mounts.folderRows(cfgOf(podId)).find((r) => r.key === 'comfy-shared')?.local || null,
+  localOutput: (podId) => { const set = cfgOf(podId).output_folder || mounts.load().output_folder; if (set) return set; const r = deps.localRoot(podId); return r ? join(r, 'output') : null },
   podName: (id) => podnames.get(id) || id,
   volumeId: (podId) => syncrun.volumeIdFor(podId),
   listing: async (vol, dir) => { try { return (await changes.listRows(vol, `comfy-shared/output/${PROXIES}/${dir}`.replace(/\/$/, ''), false)).filter((r) => !r.key.endsWith('/')).map((r) => ({ name: r.key.split('/').pop()!, bytes: r.bytes, modified: r.modified ?? '' })) } catch { return null } },
@@ -508,8 +512,20 @@ export const setDeps = (d: Partial<Deps> | null) => { deps = d ? { ...deps, ...d
 
 // ----- local files -----
 
-/** The mapped local folder the proxies live in: ComfyUI-Shared/output/.proxies (null when ComfyUI-Shared is not mapped). */
-export const localProxyRoot = (podId = ''): string | null => { const r = deps.localRoot(podId); return r ? join(r, 'output', PROXIES) : null }
+/** Every folder this pod's outputs are read from on this PC (docs/ADR-095), the current one first. */
+const outRoots = (podId = ''): string[] => { const to = deps.localOutput(podId); return to || deps.localRoot(podId) ? outputroots.roots(to, deps.localRoot(podId) ?? '') : outputroots.roots(null, '') }
+/** The folder new proxies come down into: <output>/.proxies (null when nothing says where outputs go). */
+export const localProxyRoot = (podId = ''): string | null => { const r = deps.localOutput(podId); return r ? join(r, PROXIES) : null }
+/** Where proxies may be on this PC: the current folder and the ones used before. */
+export const localProxyRoots = (podId = ''): string[] => (localProxyRoot(podId) ? outRoots(podId).map((r) => join(r, PROXIES)) : [])
+const holding = async (list: string[], rel: string): Promise<string | null> => { for (const r of list) if (await exists(join(r, rel))) return r; return null }
+/** `localfile://p/...` and `localfile://d/...` from whichever folder has the file; the guard of resolveProxyFile applies to each. */
+export async function resolveLocalVideo(kind: 'p' | 'd', urlPath: string, podId = ''): ReturnType<typeof resolveProxyFile> {
+  const list = kind === 'd' ? localDeliverRoots(podId) : localProxyRoots(podId)
+  let first: Awaited<ReturnType<typeof resolveProxyFile>> | null = null
+  for (const root of list) { const r = await resolveProxyFile(root, urlPath); if (r.ok || r.status !== 404) return r; first ??= r }
+  return first ?? resolveProxyFile(null, urlPath)
+}
 
 /**
  * The guard behind the `localfile://` protocol and `clearLocal`, pure of Electron: a request path (the part after `localfile://p/`) may name ONLY a `.mp4` inside the proxies folder.
@@ -536,8 +552,10 @@ const localUrl = (rel: string) => `localfile://p/${rel.split('/').map(encodeURIC
 
 /** Delete the proxies cached on this PC, and ONLY them: files inside the mapped `output/.proxies/`. Nothing on the volume. A symlink is unlinked itself and never followed. */
 export async function clearLocal(podId = ''): Promise<{ removed: number; bytes: number }> {
-  const root = localProxyRoot(podId); if (!root) return { removed: 0, bytes: 0 }
-  const base = resolve(root); let removed = 0, bytes = 0
+  let removed = 0, bytes = 0
+  for (const root of localProxyRoots(podId)) {   // the app's own cache, wherever it has been (docs/ADR-095)
+  if (mounts.inMirror(root)) continue
+  const base = resolve(root)
   const walk = async (dir: string): Promise<void> => {
     let names: string[]; try { names = await readdir(dir) } catch { return }
     for (const n of names) {
@@ -549,6 +567,7 @@ export async function clearLocal(podId = ''): Promise<{ removed: number; bytes: 
     }
   }
   await walk(base)
+  }
   return { removed, bytes }
 }
 
@@ -598,7 +617,8 @@ export function assertNotMirror(p: string): void {
   const m = resolve(mirrorDir()), r = resolve(p)
   if (r === m || r.startsWith(m + sep)) throw bad(`Refused: ${p} is inside Binc's mirror (projects/desktop/), which this app never writes to`)
 }
-export const localDeliverRoot = (podId = ''): string | null => { const r = deps.localRoot(podId); return r ? join(r, 'output', 'deliver') : null }
+export const localDeliverRoot = (podId = ''): string | null => { const r = deps.localOutput(podId); return r ? join(r, 'deliver') : null }
+export const localDeliverRoots = (podId = ''): string[] => (localDeliverRoot(podId) ? outRoots(podId).map((r) => join(r, 'deliver')) : [])
 
 // ----- settings: the effective render settings (the pod's own configuration, else the Default Configuration, else the defaults) -----
 
@@ -731,8 +751,8 @@ export async function recordPass(where: 'pod' | 'local' | null, podId: string, s
   const text: (string | null)[] = seqs.map(() => null)
   try {
     if (where === 'local') {
-      const root = deps.localRoot(podId)
-      if (root) await Promise.all(seqs.map(async (s, i) => { try { const f = join(root, 'output', recordRel(s)); if ((await fsStat(f)).size <= OCIO_MAX_BYTES) text[i] = await readFile(f, 'utf8') } catch { /* none */ } }))
+      const at = outRoots(podId)
+      if (at.length) await Promise.all(seqs.map(async (s, i) => { try { const f = outputroots.find(recordRel(s), at); if ((await fsStat(f)).size <= OCIO_MAX_BYTES) text[i] = await readFile(f, 'utf8') } catch { /* none */ } }))
     } else if (where === 'pod' && target) {
       const outDir = deps.outputDir(podId)
       for (let b = 0; b < seqs.length; b += HDR_BATCH) {
@@ -781,7 +801,7 @@ export async function plan(o: PlanRequest): Promise<PlanResult> {
   const pod_cpu = podTarget && o.pod_id ? (await probePod(o.pod_id, podTarget)) ?? undefined : undefined
   const lroot = chosen === 'local' ? localProxyRoot(o.pod_id ?? '') : null, localFreeB = lroot ? await deps.localFree(lroot) : null
   void st2
-  const vol = o.pod_id ? deps.volumeId(o.pod_id) : '', root = localProxyRoot(o.pod_id ?? ''), out: PlannedSequence[] = []
+  const vol = o.pod_id ? deps.volumeId(o.pod_id) : '', proxies = localProxyRoots(o.pod_id ?? ''), out: PlannedSequence[] = []
   const notes = [slow(width), ...(kind === 'proxy' ? ['The quick proxy is always H.264 (this app cannot play ProRes); a review defaults to ProRes 422 HQ, and the .mov is for QuickTime, DJV or the conform.'] : []), ...(kind === 'review' && codecs.includes('prores422hq') ? [PRORES_NOTE] : [])]
   // one lookup of the existing review versions per SHOT, not per sequence: 46 sequences of a few shots no longer make 46 slow round trips to the pod and to S3
   const verCache = new Map<string, Promise<string[]>>()
@@ -805,7 +825,7 @@ export async function plan(o: PlanRequest): Promise<PlanResult> {
       if (colourNote.skip) asm.flags.push({ code: 'colour-not-stated', level: 'warn', message: colourNote.skip })
       else if (colourNote.guessed) asm.flags.push({ code: 'colour-guessed', level: 'warn', message: `colour guessed from the DPX header: ${colourNote.guessed}` })
     }
-    const base: PlannedSequence = { ...se, ...asmFields(asm), header_transfer: h ? `${TRANSFER_NAMES[h.transfer] ?? 'unknown'} (code ${h.transfer})` : null, ...(rec ? { colour_in: rec.colour_in, colour_source: 'ocio-record' as const, ocio: ocioView(rec, dis), ...(dis ? { header_disagrees: true } : {}) } : colourNote.colour_in ? { colour_in: colourNote.colour_in, colour_source: colourNote.guessed ? 'guess' as const : 'configuration' as const } : {}), ...(colourNote.guessed ? { colour_assumption: colourNote.guessed } : {}), clip_name: clipOf(s), out: proxyRel(s, width, partial), exists_remote: remote, exists_local: root ? await exists(join(root, proxyRel(s, width, partial).slice(`output/${PROXIES}/`.length))) : false, gaps: probe ? probe.gaps : Math.max(0, s.last - s.first + 1 - s.frames), where: chosen ?? 'pod', complete, missing: probe?.missing ?? [], partial,
+    const base: PlannedSequence = { ...se, ...asmFields(asm), header_transfer: h ? `${TRANSFER_NAMES[h.transfer] ?? 'unknown'} (code ${h.transfer})` : null, ...(rec ? { colour_in: rec.colour_in, colour_source: 'ocio-record' as const, ocio: ocioView(rec, dis), ...(dis ? { header_disagrees: true } : {}) } : colourNote.colour_in ? { colour_in: colourNote.colour_in, colour_source: colourNote.guessed ? 'guess' as const : 'configuration' as const } : {}), ...(colourNote.guessed ? { colour_assumption: colourNote.guessed } : {}), clip_name: clipOf(s), out: proxyRel(s, width, partial), exists_remote: remote, exists_local: !!(await holding(proxies, proxyRel(s, width, partial).slice(`output/${PROXIES}/`.length))), gaps: probe ? probe.gaps : Math.max(0, s.last - s.first + 1 - s.frames), where: chosen ?? 'pod', complete, missing: probe?.missing ?? [], partial,
       source: h ? { width: h.width, height: h.height, bits: h.bits } : null, colour, estimate: { frames: probe ? probe.run : s.frames, note: slow(width), output_gb: outputGb(probe ? probe.run : s.frames, Number(fpsOf(s.name, o.fps ?? s.fps ?? (typeof st.fps === 'number' ? st.fps : undefined))), codecs, kind, width === 'source' ? (h ? (h.width * h.height) / (3840 * 2160) : 1) : width === 'tunnel' ? (1920 / 3840) ** 2 : (width / 3840) ** 2) } }
     if (kind === 'review') { const shot = shotOf(clipOf(s), s.dir), existing = await versionsOf(shot); const v = nextVersion(existing), have = skipExisting ? await reviewVersionsOf(ad, vol, shot, clipOf(s), clipMemo) : []; out.push({ ...base, skip: have.length ? `already has review ${have[have.length - 1]}` : colourNote.skip ? 'colour not stated' : null, shot, next_version: v, out: reviewRel(shot, v, clipOf(s), codecs[0]), exists_remote: false, exists_local: false, colour_refusal: rec ? null : colourRefusal(h) }) }
     else out.push({ ...base, skip: asm.blocked ? null : skipExisting && (probe ? probe.skip : base.exists_local || base.exists_remote) ? 'already rendered' : null })
@@ -839,7 +859,7 @@ export async function proxies(o: { pod_id?: string; volume_id?: string; items: {
   if (!Array.isArray(o.items) || o.items.length > 500) throw bad('items is a list of { dir, name, clip_name? } (at most 500)')
   const wantWidth = o.width === undefined || o.width === null || o.width === '' || o.width === 0 ? null : validateWidth(o.width)
   const vol = o.volume_id || (o.pod_id ? deps.volumeId(o.pod_id) : '') || mounts.load().shared_volume_id || mounts.load().network_volume_id || ''
-  const root = localProxyRoot(o.pod_id ?? ''), droot = localDeliverRoot(o.pod_id ?? ''), out: (ProxyItem & { clip_name: string; deliverables: Deliverable[] })[] = []
+  const proots = localProxyRoots(o.pod_id ?? ''), droots = localDeliverRoots(o.pod_id ?? ''), out: (ProxyItem & { clip_name: string; deliverables: Deliverable[] })[] = []
   for (const it of o.items) {
     const s = validateSequence({ ...it, first: 0, last: 0, frames: 1, pad: 1 }), clip = clipOf(s)
     const rows = (await listed(vol, s.dir).catch(() => null)) ?? []
@@ -848,18 +868,18 @@ export async function proxies(o: { pod_id?: string; volume_id?: string; items: {
     const found = rows.map((r) => { const m = re.exec(r.name); return { r, w: m ? (m[1] ?? 'source') : '', partial: !!m?.[2] } }).filter((x) => x.w && (!wantWidth || x.w === String(wantWidth))).sort((a, b) => rank(b.w) - rank(a.w) || Number(a.partial) - Number(b.partial))[0]
     // nothing on the volume (or not listed): look at this PC's own proxies folder for the same clip
     let lw = '', lpartial = false
-    if (!found && root && !wantWidth) { try { const names = await deps.readdir(join(root, s.dir)); const best = names.map((n) => { const m = re.exec(n); return m ? { w: m[1] ?? 'source', partial: !!m[2] } : null }).filter(Boolean).sort((a, b) => rank(b!.w) - rank(a!.w) || Number(a!.partial) - Number(b!.partial))[0]; if (best) { lw = best.w; lpartial = best.partial } } catch { /* none */ } }
+    if (!found && !wantWidth) for (const root of proots) { if (lw) break; try { const names = await deps.readdir(join(root, s.dir)); const best = names.map((n) => { const m = re.exec(n); return m ? { w: m[1] ?? 'source', partial: !!m[2] } : null }).filter(Boolean).sort((a, b) => rank(b!.w) - rank(a!.w) || Number(a!.partial) - Number(b!.partial))[0]; if (best) { lw = best.w; lpartial = best.partial } } catch { /* none */ } }
     const wname = found?.w ?? (lw || (wantWidth ? String(wantWidth) : '')), partial = found?.partial ?? lpartial, rel = `${s.dir ? `${s.dir}/` : ''}${clip}${wname === 'source' ? '' : `_${wname}`}${partial ? '_partial' : ''}.mp4`
     let local = false, meta: Record<string, unknown> | null = null
-    if (root && wname) { local = await exists(join(root, rel)); if (local) meta = await readMeta(join(root, `${rel}.meta.json`)) }
+    if (wname) { const root = await holding(proots, rel); local = !!root; if (root) meta = await readMeta(join(root, `${rel}.meta.json`)) }
     const shot = shotOf(clip, s.dir), dl = new Map<string, Deliverable>()
     const slot = (v: string): Deliverable => { let d = dl.get(v); if (!d) { d = { clip_name: clip, shot, version: v, file: '', files: [], exists_local: false, exists_remote: false, bytes: 0, local_url: '' }; dl.set(v, d) } return d }
     const pick = (d: Deliverable) => { d.file = d.files.find((f) => f.endsWith('.mp4')) ?? d.files[0] ?? ''; return d }
     const remoteFiles = vol ? await deps.deliverFiles(vol, shot).catch(() => []) : []
     for (const f of remoteFiles) { const m = /^(v\d{3,})\/([^/]+)$/.exec(f.name); if (m && m[2].startsWith(`${clip}.`) && REVIEW_EXT.test(m[2]) && m[2] === `${clip}${m[2].slice(clip.length)}` && !m[2].endsWith('.meta.json')) { const d = slot(m[1]); d.files.push(m[2]); d.exists_remote = true; d.bytes += f.bytes } }
-    if (droot) { let vs: string[] = []; try { vs = (await deps.readdir(join(droot, shot))).filter((n) => /^v\d{3,}$/.test(n)) } catch { /* none */ }
+    for (const droot of droots) { let vs: string[] = []; try { vs = (await deps.readdir(join(droot, shot))).filter((n) => /^v\d{3,}$/.test(n)) } catch { /* none */ }
       for (const v of vs) { let names: string[] = []; try { names = await deps.readdir(join(droot, shot, v)) } catch { /* none */ }
-        const mine = names.filter((n) => n === `${clip}.mov` || n === `${clip}.mp4`); if (!mine.length) continue
+        const mine = names.filter((n) => n === `${clip}.mov` || n === `${clip}.mp4`); if (!mine.length || dl.get(v)?.exists_local) continue
         const d = slot(v); for (const n of mine) if (!d.files.includes(n)) d.files.push(n); d.exists_local = true; pick(d)
         const m = await readMeta(join(droot, shot, v, `${d.file}.meta.json`)); if (typeof m?.approved_by === 'string') d.approved_by = m.approved_by; if (typeof m?.rendered_at === 'string') d.rendered_at = m.rendered_at
         if (mine.includes(`${clip}.mp4`)) d.local_url = `localfile://d/${[shot, v, `${clip}.mp4`].map(encodeURIComponent).join('/')}` } }   // only the .mp4 plays in the app
@@ -973,7 +993,17 @@ async function readHead(file: string, n = 1700): Promise<Uint8Array | null> { tr
 
 /** The local adapter: frames from the mapped local ComfyUI-Shared output folder (same relative dir and name as on the pod), the same ffmpeg arguments with a local ffmpeg, the proxy written next to them under .proxies (a review under deliver/<shot>/v###/) via a .part file and a rename. */
 function localAdapter(podId = ''): RenderAdapter {
-  const outDir = () => { const r = deps.localRoot(podId); return r ? join(r, 'output') : null }
+  const outDir = () => deps.localOutput(podId)
+  // the frames of a sequence are rendered where they are (an Output Folder, or ComfyUI-Shared/output from before or from a local ComfyUI); the videos go beside them (docs/ADR-095)
+  const placeOf = async (q: Sequence): Promise<string> => {
+    for (const root of outRoots(podId)) { try { if ((await deps.readdir(join(root, q.dir))).some((n) => n.startsWith(framePrefix(q)) && n.endsWith(`.${extOf(q)}`))) return root } catch { /* not there */ } }
+    return outDir()!
+  }
+  const delivered = async (shot: string): Promise<{ root: string; version: string }[]> => {
+    const found: { root: string; version: string }[] = []
+    for (const root of outRoots(podId)) { try { for (const v of (await deps.readdir(join(root, 'deliver', shot))).filter((n) => /^v\d{3,}$/.test(n))) found.push({ root, version: v }) } catch { /* no deliver folder there */ } }
+    return found
+  }
   return {
     id: 'local', needsPull: false,
     async check() {
@@ -986,7 +1016,7 @@ function localAdapter(podId = ''): RenderAdapter {
       return { ok: true }
     },
     async plan(s, width) {
-      const out = outDir()!, dir = join(out, s.dir)
+      const out = await placeOf(s), dir = join(out, s.dir)
       const zero = { outM: 0, outS: 0, metS: 0, poutM: 0, poutS: 0, pmetS: 0, ffv: '' }
       let names: string[]; try { names = await deps.readdir(dir) } catch { return buildProbe([], 0, s, { ...zero, nodir: true }) }
       const re = new RegExp(`^${framePrefix(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+)\\.${extOf(s)}$`), frames: FrameFile[] = []; let odd = 0
@@ -1001,13 +1031,13 @@ function localAdapter(podId = ''): RenderAdapter {
     },
     async deliveredClips(shot) {
       const found: { version: string; clip: string }[] = []
-      try { for (const v of (await deps.readdir(join(outDir()!, 'deliver', shot))).filter((n) => /^v\d{3,}$/.test(n))) { for (const n of await deps.readdir(join(outDir()!, 'deliver', shot, v)).catch(() => [] as string[])) { const m = /^(.+)\.(?:mov|mp4)$/.exec(n); if (m) found.push({ version: v, clip: m[1] }) } } } catch { /* no deliver folder */ }
+      for (const { root, version } of await delivered(shot)) for (const n of await deps.readdir(join(root, 'deliver', shot, version)).catch(() => [] as string[])) { const m = /^(.+)\.(?:mov|mp4)$/.exec(n); if (m) found.push({ version, clip: m[1] }) }
       return found
     },
-    async versions(shot) { try { return (await deps.readdir(join(outDir()!, 'deliver', shot))).filter((n) => /^v\d{3,}$/.test(n)) } catch { return [] } },
+    async versions(shot) { return [...new Set((await delivered(shot)).map((d) => d.version))] },
     async render(s, o) {
       const ff = await ffmpegState(); if (!ff.path) throw new Error(NO_FFMPEG); if (ff.broken) throw new Error(`ffmpeg was found at ${ff.path} but did not run: ${ff.broken}`); const bin = ff.path
-      const out = outDir()!, review = isReview(o), base = resolve(out, review ? 'deliver' : PROXIES)
+      const out = await placeOf(s), review = isReview(o), base = resolve(out, review ? 'deliver' : PROXIES)
       assertNotMirror(out)
       const probeBin = review ? await deps.findFfprobe(bin) : null
       if (review && !probeBin) throw new Error('ffprobe was not found next to ffmpeg, so the frame count of the review cannot be verified: not rendered (brew install ffmpeg installs both)')
@@ -1072,7 +1102,7 @@ export function status(jobId?: string): { jobs: JobView[] } {
   return { jobs: (jobId ? all.filter((v) => v.job_id === jobId) : all).map(copy).map((v) => { const { request, ...rest } = v; return { ...rest, retryable: !!request } as JobView }).map((v) => explainJob(v)).map((v) => { const ids = v.publish?.job_ids?.length ? v.publish.job_ids : v.publish?.job_id ? [v.publish.job_id] : [], pjs = ids.map((i) => publish.status(i).jobs[0]).filter(Boolean), pj = pjs.length ? (pjs.find((x) => x.state === 'failed' || x.state === 'cancelled') ?? pjs.find((x) => !['done', 'done_with_warning'].includes(x.state)) ?? pjs[0]) : undefined; return pj && v.publish ? { ...v, publish: { ...v.publish, state: pj.state, ...(pj.error ? { error: pj.error } : {}) } } : v }) }
 }
 
-export interface StartRequest extends PlanRequest { /** storages that something else already sends these videos to (an import's Push To Storage, docs/ADR-095): the Generated rules leave them out */ skip_storages?: string[]; /** what started it: a person ('manual', the default) or Auto-publish's generation */ trigger?: 'manual' | 'auto-publish'; pull?: boolean; approved_by?: string; /** ADR-050: publish the finished files once they are on this PC. Per run only, never a stored default; needs approved_by (also for a proxy). */ publish?: { targets: publish.Target[]; message?: string; /** the BKK return: the round, and sequence stem -> clip name */ round?: string; clip_names?: Record<string, string>; /** a sequence stem -> true: deliver it although its frame count differs from the EDL cut */ edl_override?: Record<string, boolean> } }
+export interface StartRequest extends PlanRequest { /** a run's own folders on this PC: where its videos come down (docs/ADR-095) */ pull_to?: { shared?: string; output?: string }; /** storages that something else already sends these videos to (an import's Push To Storage, docs/ADR-095): the Generated rules leave them out */ skip_storages?: string[]; /** what started it: a person ('manual', the default) or Auto-publish's generation */ trigger?: 'manual' | 'auto-publish'; pull?: boolean; approved_by?: string; /** ADR-050: publish the finished files once they are on this PC. Per run only, never a stored default; needs approved_by (also for a proxy). */ publish?: { targets: publish.Target[]; message?: string; /** the BKK return: the round, and sequence stem -> clip name */ round?: string; clip_names?: Record<string, string>; /** a sequence stem -> true: deliver it although its frame count differs from the EDL cut */ edl_override?: Record<string, boolean> } }
 export async function start(o: StartRequest): Promise<{ job_id: string }> {
   await edl.ensure()
   const ov = overrides(o.edl_override)
@@ -1274,23 +1304,32 @@ async function publishSeq(job: Job, sv: SeqView, notPulled: boolean): Promise<vo
 async function pullOne(job: Job, sv: SeqView, paths: string[]): Promise<void> {
   const v = job.view; v.state = 'pulling'
   try {
-    const r = await deps.pull({ pod_id: v.pod_id, direction: 'pull', paths, ...(sv.bytes && paths.length === 1 ? { path_sizes: { [sv.out]: sv.bytes } } : {}), existing: job.skipExisting ? 'size' : 'replace', trigger: 'render:pull' }, job.abort.signal)
+    const to = pullToOf(job)
+    const r = await deps.pull({ pod_id: v.pod_id, direction: 'pull', ...(to?.asked ? { folders: { ...(to.output ? { output: to.output } : {}), ...(to.shared ? { local: { 'comfy-shared': to.shared } } : {}) } } : {}), paths, ...(sv.bytes && paths.length === 1 ? { path_sizes: { [sv.out]: sv.bytes } } : {}), existing: job.skipExisting ? 'size' : 'replace', trigger: 'render:pull' }, job.abort.signal)
     if (r.failed) throw new Error('The pull of the proxy failed')
     sv.state = 'pulled'; v.pulled_files++; v.pulled_bytes += sv.bytes
   } finally { if (v.state === 'pulling') v.state = 'rendering' }
 }
 
+/** Where this render's copies come down: the run's own folders (`asked`), else the pod's own configuration; undefined: the Default Configuration. */
+function pullToOf(job: Job): { shared?: string; output?: string; asked?: boolean } | undefined {
+  const asked = (job.view.request as StartRequest | undefined)?.pull_to
+  if (asked && (asked.shared || asked.output)) return { ...asked, asked: true }
+  const own = job.view.pod_id ? podconfigs.get(job.view.pod_id) : null
+  const to = { ...(own?.folders['comfy-shared'] ? { shared: own.folders['comfy-shared'] } : {}), ...(own?.output_folder ? { output: own.output_folder } : {}) }
+  return to.shared || to.output ? to : undefined
+}
 /** docs/ADR-064: what a render produced goes to the storage adapters that listen to this event. A sequence rendered ON A POD is sent by the pod itself (a signed link per file, nothing through this PC, whether or not it was pulled); a sequence rendered on this PC is sent from here. Best effort: never fails a render. */
 async function storageEvent(job: Job, seqs: SeqView[], ev: 'generated'): Promise<void> {
   try {
     const volId = (() => { try { return deps.volumeId(job.view.pod_id) } catch { return null } })()   // the volume this render belongs to: a storage can be limited to some volumes (docs/ADR-068)
     // docs/ADR-072: what a pod rendered also comes down when the rule names this PC (apart from any storage)
-    void localcopy.onEvent(ev, volId, seqs.filter((sv) => sv.where === 'pod' && ['rendered', 'pulled', 'done'].includes(sv.state)).map((sv) => `comfy-shared/${dirname(sv.out)}`))
+    void localcopy.onEvent(ev, volId, seqs.filter((sv) => sv.where === 'pod' && ['rendered', 'pulled', 'done'].includes(sv.state)).map((sv) => `comfy-shared/${dirname(sv.out)}`), pullToOf(job) ?? {})
     const listening = storage.forEvent(ev, volId)
     if (!listening.length) { if (ev === 'generated') history.record({ kind: 'change', area: 'configuration', action: 'storage upload on generated', what: job.view.job_id, detail: 'no storage listens to Generated' }); return }
     // docs/ADR-095: what the pod holds is not sent to a storage the import's push sends it to
     const skip = new Set((job.view.request as StartRequest | undefined)?.skip_storages ?? []), forPod = skip.size ? listening.map((m) => m.id).filter((id) => !skip.has(id)) : null
-    const root = publish.localOutputRoot(), v = job.view
+    const at = outRoots(job.view.pod_id), v = job.view, to = pullToOf(job)
     const strip = (rel: string) => rel.replace(/^output\//, ''), local: { abs: string; key: string }[] = [], remote: storage.PodFile[] = []
     let pod: publish.PodRef | null = null, podReason = ''
     for (const sv of seqs) {
@@ -1301,16 +1340,16 @@ async function storageEvent(job: Job, seqs: SeqView[], ev: 'generated'): Promise
         else remote.push({ source_key: `comfy-shared/${sv.out}`, key: strip(sv.out), bytes: sv.bytes })
         continue
       }
-      if (!root) continue
-      const rel = strip(job.kind === 'review' ? dirname(sv.out) : sv.out), abs = join(root, rel), st = await fsStat(abs).catch(() => null); if (!st) continue
+      if (!at.length) continue
+      const rel = strip(job.kind === 'review' ? dirname(sv.out) : sv.out), abs = outputroots.find(rel, at), st = await fsStat(abs).catch(() => null); if (!st) continue
       if (!st.isDirectory()) { local.push({ abs, key: rel }); continue }
       for (const d of await readdir(abs, { withFileTypes: true }).catch(() => [])) if (d.isFile()) local.push({ abs: join(abs, d.name), key: `${rel}/${d.name}` })
     }
     history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev}`, what: job.view.job_id, detail: `${remote.length} file(s) on the pod and ${local.length} on this PC to send${podReason ? `; pod: ${podReason}` : ''}` })
     const warns: string[] = []
     if (podReason) warns.push(`the pod was not reachable (${podReason})`)
-    if (remote.length && pod && (!forPod || forPod.length)) warns.push(...await storage.uploadFromPod(ev, pod, remote, job.abort.signal, volId, forPod ? { storages: forPod } : {}))
-    if (local.length) warns.push(...await storage.uploadOn(ev, local, job.abort.signal, volId))
+    if (remote.length && pod && (!forPod || forPod.length)) warns.push(...await storage.uploadFromPod(ev, pod, remote, job.abort.signal, volId, { ...(forPod ? { storages: forPod } : {}), ...(to ? { pullTo: to } : {}) }))
+    if (local.length) warns.push(...await storage.uploadOn(ev, local, job.abort.signal, volId, to ? { pullTo: to } : {}))
     if (warns.length) history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev}`, what: 'warnings', detail: warns.slice(0, 5).join('; ') })
   } catch (e) { try { history.record({ kind: 'change', area: 'configuration', action: `storage upload on ${ev} failed`, what: job.view.job_id, detail: publish.redact((e as Error).message) }) } catch { /* the record is a courtesy */ } }   // a storage copy never fails a render, and never fails silently
 }
