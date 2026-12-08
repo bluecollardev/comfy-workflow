@@ -135,7 +135,7 @@ export function appTools({ core, governance, text, json, plain = text }) {
         const refusal = yes(args, 'resize_volume'); if (refusal) return text(refusal, true)
         const v = await volumes.resize(args.volume_id, Number(args.size_gb))
         console.error(`resize_volume ${v.id} to ${v.size_gb} GB approved by ${String(args.approved_by).trim()}`)
-        return json({ ...v, approved_by: String(args.approved_by).trim() })
+        return json({ ...v, approved_by: String(args.approved_by || '').trim() || undefined })
       } },
 
     { name: 'volume_files', description: 'Explore a network volume: its folders to depth 3 with sizes (read-only). In a datacenter with the RunPod S3 API and with S3 keys set it goes through the S3 API from this PC (no pod, no cost); otherwise a short-lived pod of the cheapest card or your own pod on it does it (a few cents). Starts a job: poll it with volume_job. volume_plan says where it would run and what it costs. Spends a little: approved_by (only when the named-yes setting is on)',

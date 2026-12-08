@@ -164,3 +164,18 @@ describe('RunPod states a long wait in the body', () => {
     expect(rl.statedWait('{"retryAfter":999999999}')).toBe(0)
   })
 })
+
+describe('each RunPod API backs off alone', () => {
+  it('a refused pod query does not hold back the volume API, and the banner still says it', () => {
+    rl.reset(); rl.setClock(() => 1_000_000)
+    rl.noteLimited('{"error":"Too Many Requests","retryAfter":600}')
+    expect(() => rl.guard()).toThrow(/limiting/)
+    expect(() => rl.guard('rest')).not.toThrow()
+    expect(rl.isLimited('rest')).toBe(false)
+    rl.noteOk('rest')
+    expect(rl.status().limited).toBe(true)
+    rl.noteLimited('rate limit exceeded for the minute window', null, 'rest')
+    expect(() => rl.guard('rest')).toThrow(/limiting/)
+    rl.reset(); rl.setClock(null)
+  })
+})
