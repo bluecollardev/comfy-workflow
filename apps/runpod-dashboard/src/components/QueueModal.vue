@@ -90,6 +90,7 @@
                   <BButton v-if="t.events?.length" size="sm" variant="outline-light" :aria-expanded="open_.has(t.id)" data-testid="queue-details" @click="toggleDetails(t.id)"><i class="fa-solid" :class="open_.has(t.id) ? 'fa-chevron-up' : 'fa-list'"></i></BButton>
                   <BButton v-if="['waiting', 'running', 'held'].includes(t.state)" size="sm" variant="outline-light" data-testid="queue-cancel" @click="cancelTask(t)">{{ $t('queue.cancel') }}</BButton>
                   <BButton v-if="['failed', 'held', 'interrupted', 'cancelled'].includes(t.state)" size="sm" variant="outline-light" data-testid="queue-retry" @click="act(() => queueAPI.retryTask(t.id))">{{ $t('queue.retry') }}</BButton>
+                  <BButton v-if="wroteNothing(t)" size="sm" variant="outline-warning" :title="$t('queue.emptyFilesTitle')" :disabled="finding" data-testid="queue-empty-files" @click="emptyFiles">{{ $t('queue.emptyFiles') }}</BButton>
                   <template v-if="t.kind === 'run' && ['failed', 'held', 'interrupted', 'cancelled'].includes(t.state)">
                     <BButton v-for="n in [2, 4].filter((x) => x > (t.gpu_count || 1))" :key="n" size="sm" :variant="t.oom ? 'outline-warning' : 'outline-light'" data-testid="queue-retry-gpus" :data-gpus="n" @click="withGpus(t, n)">{{ $t('queue.retryGpus', { n }) }}</BButton>
                   </template>
@@ -121,7 +122,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { queueAPI } from '../api/queue'
 import { failuresAPI } from '../api/failures'
-import { errorText } from '../stores/toast'
+import { errorText, useToastStore } from '../stores/toast'
 import { useUiStore } from '../stores/ui'
 import { useI18n } from 'vue-i18n'
 import { useConfirmStore } from '../stores/confirm'
@@ -174,6 +175,22 @@ const tabCounts = computed(() => {
 })
 const { t } = useI18n()
 const confirm = useConfirmStore()
+const toasts = useToastStore()
+// docs/ADR-088: a write to a full volume leaves empty files; they are found, shown, and removed only on a yes
+const STORAGE_TROUBLE = /could not write to the volume|Failed to write pixel data|Failed OpenEXR write|Disk quota exceeded|No space left on device|ENOSPC|EDQUOT|Could not read header/i
+const wroteNothing = (t) => ['failed', 'held'].includes(t.state) && STORAGE_TROUBLE.test(`${t.error || ''} ${t.held_reason || ''}`)
+const finding = ref(false)
+async function emptyFiles() {
+  finding.value = true
+  try {
+    const found = await queueAPI.emptyFiles()
+    if (!found.files.length) { toasts.success(t('queue.noEmptyFiles')); return }
+    const shown = found.files.slice(0, 12).join('\n') + (found.files.length > 12 ? `\n${t('queue.moreFiles', { n: found.files.length - 12 })}` : '')
+    if (!(await confirm.ask(`${t('queue.confirmEmptyFiles', { n: found.files.length })}\n\n${shown}`, { okLabel: t('queue.removeEmptyFiles', { n: found.files.length }) }))) return
+    const r = await queueAPI.removeEmptyFiles(found.volume_id, found.files)
+    toasts.success(t('queue.removedEmptyFiles', { n: r.removed }))
+  } catch (e) { toasts.error(errorText(e)) } finally { finding.value = false }
+}
 const vjobs = useVolumeJobsStore()
 const renders = useRendersStore()
 const runjobs = useRunJobsStore()

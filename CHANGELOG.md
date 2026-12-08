@@ -3,6 +3,13 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.8 (2026-12-08)
+
+- **fix(queue): one process owns the queue** (ADR-088): the app window and an agent's MCP server no longer overwrite each other or schedule it twice.
+- **fix(queue): an error on one run no longer stops the others** being scheduled; a run held by the import's pod limit says so.
+- **fix(queue): pod names are unique.**
+- **feat(queue): Find Empty Files** after a run could not write to the volume (also `volume_empty_files`).
+
 ## v1.11.7 (2026-12-07)
 
 - **fix(queue): Use 1x / 2x on a waiting run keeps every chosen card** (it used to keep only the first).

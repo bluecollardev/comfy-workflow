@@ -4,7 +4,7 @@
  * run on a timer while the app (or MCP server) is up. Every outside effect goes through `Deps`, so the tests run it with fakes and no pod.
  */
 import { timedTick } from './ticks.js'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { CoreError } from './errors.js'
 import * as failures from './failures.js'
@@ -15,6 +15,7 @@ import * as autosyncstore from './autosyncstore.js'
 import * as autogenerate from './autogenerate.js'
 import * as mounts from './mounts.js'
 import { queueFile } from './paths.js'
+import * as queueowner from './queueowner.js'
 import * as panama from './panama.js'
 import * as podpull from './podpull.js'
 import * as podrounds from './podrounds.js'
@@ -52,6 +53,8 @@ export interface Task {
   /** the run failed on memory: more GPUs can help (any other failure would fail the same way) */ oom?: boolean
   /** The pod this task ran on before a person retried it: the retry takes it again (restarted if stopped) when it has the card the task wants, instead of paying for a second pod. */
   reuse_pod?: string
+  /** since when checking this task has been failing (docs/ADR-088) */
+  trouble_since?: string
   /** set by Retry on a task held for missing inputs: start it anyway, once */
   skip_input_guard?: boolean
   /** Generate Outputs / Publish after this run finished (Import Round options): the render on this pod, then the publish. Absent: not asked for or not reached. */
@@ -203,10 +206,29 @@ const load = (): QueueFile => {
   try { const q = JSON.parse(readFileSync(f, 'utf8')) as QueueFile; return { version: 1, imports: q.imports || [], tasks: q.tasks || [] } } catch { return { version: 1, imports: [], tasks: [] } }
 }
 let cache: QueueFile | null = null
-const state = (): QueueFile => (cache ??= (() => { const q = load(); for (const t of q.tasks) if (t.state === 'running') { t.state = 'interrupted'; t.error = 'The app stopped while this was running; Retry runs it again.' } return q })())
-const save = () => { const f = queueFile(); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, JSON.stringify(state(), null, 2)); for (const l of listeners) { try { l() } catch { /* never breaks a save */ } } }
-/** Forget the in-memory copy (tests use a fresh file per run). */
-export const forget = () => { cache = null; noCardSeen.clear() }
+// One owner (docs/ADR-088): only the process that owns the queue keeps it in memory, schedules it and writes it. Every other process reads the file and sends its actions to the owner.
+let ownKind: queueowner.OwnerKind = 'process'
+function ownIt(): boolean {
+  const c = queueowner.claim(ownKind)
+  if (c.fresh) { cache = null; noCardSeen.clear() }   // just became the owner: whatever was read before may be old
+  return c.owned
+}
+/** What was running when the last owner went away is not running any more. */
+const interruptLeft = (q: QueueFile): QueueFile => { for (const t of q.tasks) if (t.state === 'running') { t.state = 'interrupted'; t.error = 'The app stopped while this was running; Retry runs it again.' } return q }
+/** The queue to change: the owner's copy. Refused in a process that does not own it, so it can never overwrite the owner's. */
+const state = (): QueueFile => {
+  if (!ownIt()) throw new CoreError(409, `Another process runs the queue (pid ${queueowner.owner()?.pid}): this goes through it, and nothing was changed.`)
+  return (cache ??= interruptLeft(load()))
+}
+/** The queue to read, in any process; reading never takes the queue over. */
+const peek = (): QueueFile => (cache && queueowner.mine() ? cache : queueowner.other() ? load() : interruptLeft(load()))
+const save = () => {
+  const q = state(), f = queueFile(), tmp = `${f}.${process.pid}.tmp`
+  mkdirSync(dirname(f), { recursive: true }); writeFileSync(tmp, JSON.stringify(q, null, 2)); renameSync(tmp, f)   // never half a file for a reader
+  for (const l of listeners) { try { l() } catch { /* never breaks a save */ } }
+}
+/** Forget the in-memory copy and give up the queue (tests use a fresh file per run). */
+export const forget = () => { cache = null; noCardSeen.clear(); queueowner.release(); yieldedUntil = 0; askedAt = 0 }
 const listeners = new Set<() => void>()
 export function onChange(cb: () => void): () => void { listeners.add(cb); return () => { listeners.delete(cb) } }
 
@@ -215,7 +237,7 @@ const live = (t: Task) => !TERMINAL.includes(t.state)
 
 export interface QueueView { imports: (ImportRec & { counts: Record<string, number> })[]; tasks: Task[]; active: number }
 export function list(): QueueView {
-  const q = state()
+  const q = peek()
   const imports = q.imports.map((i) => ({ ...i, counts: q.tasks.filter((t) => t.import_id === i.id).reduce((c, t) => { c[t.state] = (c[t.state] || 0) + 1; return c }, {} as Record<string, number>) }))
   return { imports, tasks: q.tasks.map((t) => (t.error && (t.state === 'failed' || t.state === 'interrupted' || t.state === 'held') ? { ...t, failure: failures.explain(t.error, { stage: t.kind === 'pull' ? 'transfer' : undefined, log_tail: t.events?.slice(-5).map((e) => e.text) }) } : t)), active: q.tasks.filter((t) => t.state === 'waiting' || t.state === 'running' || t.state === 'held').length }
 }
@@ -522,16 +544,32 @@ export function storageGuard(tasks: Task[], t: Task): string {
   return `held: ${bad.length} runs could not write to the volume (${why}). No pod is started for this one; check how full the volume is, then Retry.`
 }
 
+/** A task whose check keeps failing for this long is failed, so it does not stay `running` and hold its pod and its place for ever. */
+export const TASK_TROUBLE_MS = 30 * 60_000
+/** One task's step went wrong: say so on that task, and let every other task go on. Returns whether anything changed. */
+function troubled(t: Task, imp: ImportRec, e: unknown): boolean {
+  const msg = String((e as Error)?.message ?? e).slice(0, 160), now = deps.now().getTime()
+  console.error(`queue: ${t.round} ${t.shot ?? t.kind}: ${msg}`)
+  if (/limiting requests|Too Many Requests/i.test(msg)) { t.trouble_since = undefined; return false }   // RunPod asks us to wait: not this task's fault
+  if (!t.trouble_since) { t.trouble_since = new Date(now).toISOString(); ev(t, `could not check this task: ${msg}. The other runs go on; this is tried again.`); return true }
+  if (t.state === 'running' && now - Date.parse(t.trouble_since) > TASK_TROUBLE_MS) { t.trouble_since = undefined; finish(t, imp, 'failed', `Could not be checked for ${Math.round(TASK_TROUBLE_MS / 60_000)} minutes: ${msg}`); return true }
+  return false
+}
+
 export async function tick(): Promise<void> {
   if (ticking) return
+  if (!ownIt()) { await askHandover(); return }
   ticking = true
   try {
     const q = state(); let dirty = false
+    const step = async (t: Task, imp: ImportRec, fn: () => Promise<boolean>) => {
+      try { if (await fn()) dirty = true; if (t.trouble_since) { t.trouble_since = undefined; dirty = true } } catch (e) { if (troubled(t, imp, e)) dirty = true }
+    }
     for (const imp of q.imports.filter((i) => i.state === 'active')) {
       const tasks = q.tasks.filter((t) => t.import_id === imp.id)
       // 1. running tasks: follow their jobs
-      for (const t of tasks.filter((x) => x.state === 'running')) { if (await follow(t, imp, tasks)) dirty = true }
-      for (const t of tasks.filter(postLive)) { if (await followPost(t, imp)) dirty = true }   // Generate Outputs / Publish of finished runs
+      for (const t of tasks.filter((x) => x.state === 'running')) await step(t, imp, () => follow(t, imp, tasks))
+      for (const t of tasks.filter(postLive)) await step(t, imp, () => followPost(t, imp))   // Generate Outputs / Publish of finished runs
       // 2. waiting tasks whose dependencies are done
       for (const t of tasks.filter((x) => x.state === 'waiting')) {
         const deps_ = t.depends_on.map((id) => q.tasks.find((x) => x.id === id))
@@ -539,7 +577,7 @@ export async function tick(): Promise<void> {
         if (!deps_.every((d) => !d || d.state === 'done')) continue
         const guard = inputGuard(tasks, t) || storageGuard(tasks, t)
         if (guard) { t.state = 'held'; t.held_reason = guard; ev(t, guard); dirty = true; continue }
-        if (await begin(t, imp, tasks)) dirty = true
+        await step(t, imp, () => begin(t, imp, tasks))
       }
       // 3. nothing left: the import is over. The pods it started are LEFT RUNNING (Lucas, 2026-11-15: stopping a pod the moment its run failed threw away a booted card that RunPod would not give back); the idle stop (30 quiet minutes) ends them.
       if (!tasks.some(live) && !tasks.some(postLive)) {
@@ -728,6 +766,14 @@ async function followPost(t: Task, imp: ImportRec): Promise<boolean> {
 }
 const postLive = (t: Task) => t.post?.state === 'rendering' || t.post?.state === 'publishing'
 
+/** `queue-<round>-`, short enough that the number always fits in RunPod's 60 characters. */
+const podPrefix = (round: string) => `${`queue-${round}`.slice(0, 55)}-`
+/** One more than the highest number any pod or task of this round has: counting tasks that hold a pod gave two running pods one name. */
+export const nextPodName = (round: string, taken: string[]) => {
+  const prefix = podPrefix(round)
+  return `${prefix}${1 + taken.reduce((n, name) => (name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length)) ? Math.max(n, Number(name.slice(prefix.length))) : n), 0)}`
+}
+
 async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
   if (t.kind === 'pull') {
     try { t.job_id = (await deps.pull(t.round, imp.shots)).id; t.state = 'running'; t.started_at = deps.now().toISOString(); t.phase = 'job'; ev(t, `pull of ${t.round} started (a short-lived pod of the cheapest free card, or a pod of yours)`) } catch (e) { finish(t, imp, 'failed', (e as Error).message) }
@@ -736,7 +782,12 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
   if (t.retry_at && new Date(t.retry_at).getTime() > deps.now().getTime()) return false   // waiting for a card to be free again
   // a run task needs a pod: within the import's pod limit and dollar cap
   const running = tasks.filter((x) => x.kind === 'run' && x.state === 'running').length
-  if (imp.max_pods != null && running >= imp.max_pods) return false   // wait for a pod to free up: not an error
+  if (imp.max_pods != null && running >= imp.max_pods) {   // wait for a pod to free up: not an error. A run that had been trying for a card says why it stopped asking
+    if (!t.retry_at && !t.stage) return false
+    const stage = `waiting: this import's pod limit (${running} of ${imp.max_pods} running)`
+    if (t.stage === stage && !t.retry_at) return false
+    t.stage = stage; t.retry_at = undefined; t.attempts = undefined; return true
+  }
   const rate = Math.max(imp.price_per_hour ?? 0, t.price ?? 0) || null   // a dearer card counts at its own price
   if (imp.cap_enabled && imp.cost_cap_usd != null && rate != null && imp.spent_usd + rate * RUN_ESTIMATE_H > imp.cost_cap_usd) {
     if (t.state !== 'held') { t.state = 'held'; t.held_reason = `cap: spent about $${imp.spent_usd} of $${imp.cost_cap_usd}`; return true }
@@ -752,10 +803,11 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
   }
   try {
     const busy = new Set(q().tasks.filter((x) => x.state === 'running' && x.pod_id).map((x) => x.pod_id))
-    const pool = (await deps.volumePods()).filter((p) => !busy.has(p.id) && (p.gpu_count ?? 1) >= need)   // a run that asks several GPUs never takes a smaller pod
+    const onVolume = await deps.volumePods()
+    const pool = onVolume.filter((p) => !busy.has(p.id) && (p.gpu_count ?? 1) >= need)   // a run that asks several GPUs never takes a smaller pod
     let pick = (t.gpus?.length || t.gpu) ? undefined : pool.find((p) => p.state === 'running') ?? pool.find((p) => p.state === 'starting') ?? pool.find((p) => p.state === 'off')
     if (!pick && (t.gpus?.length || t.gpu) && !t.reuse_pod) {   // an idle RUNNING pod this round made, with one of the chosen cards and enough GPUs, is billing already: use it before asking for another
-      const mine = pool.filter((p) => p.state === 'running' && p.gpu && p.name.startsWith(`queue-${imp.round}-`.slice(0, 60)))
+      const mine = pool.filter((p) => p.state === 'running' && p.gpu && p.name.startsWith(podPrefix(imp.round)))
       for (const want of t.gpus?.length ? t.gpus : [t.gpu!]) { pick = mine.find((p) => cards.nameOf(p.gpu) === cards.nameOf(want)); if (pick) break }
     }
     if (!pick && t.reuse_pod) {   // a retry: the pod this task had, when nobody else holds it and it is the card the task wants
@@ -777,7 +829,7 @@ async function begin(t: Task, imp: ImportRec, tasks: Task[]): Promise<boolean> {
       const asked = `${imp.round}|${order.join(',')}|${need}`, none = noCardSeen.get(asked)
       if (none && deps.now().getTime() - none.at < NO_CARD_MEMORY_MS) throw none.error   // the whole list had nothing a moment ago: this run waits without asking again
       for (const g of order) {
-        try { c = await deps.createPod(`queue-${imp.round}-${tasks.filter((x) => x.pod_id).length + 1}`.slice(0, 60), imp.round, g, t.gpu_count); got = g || poolGpu(); break } catch (e) {
+        try { c = await deps.createPod(nextPodName(imp.round, [...onVolume.map((p) => p.name), ...q().tasks.map((x) => x.pod_name ?? '')]), imp.round, g, t.gpu_count); got = g || poolGpu(); break } catch (e) {
           if ((e as { code?: string })?.code === 'no_card' && order.length === 1) noCardSeen.set(asked, { at: deps.now().getTime(), error: e })
           if ((e as { code?: string })?.code !== 'no_card' || order.length === 1) throw e
           noCard = e; ev(t, `no ${g} free: trying the next card`)
@@ -867,15 +919,15 @@ export function retryTask(id: string): Task {
 const GPU_CHANGE_STATES: TaskState[] = ['failed', 'held', 'interrupted', 'cancelled', 'waiting']
 /** The card a task ran on or asks for, as a key; null when it takes whatever the pool gives. */
 const taskCardKey = (t: Task) => cards.keyOf(t.card ?? t.gpu ?? '') ?? cards.keyOf(poolGpu())
-const runTaskOf = (id: string): Task => {
-  const t = state().tasks.find((x) => x.id === id); if (!t) throw new CoreError(404, `No such task: ${id}`)
+const runTaskOf = (id: string, from: () => QueueFile = state): Task => {
+  const t = from().tasks.find((x) => x.id === id); if (!t) throw new CoreError(404, `No such task: ${id}`)
   if (t.kind !== 'run') throw new CoreError(400, 'Only a run takes more GPUs: a pull needs none.')
   if (!GPU_CHANGE_STATES.includes(t.state)) throw new CoreError(409, `Task ${id} is ${t.state}: its GPUs cannot change now.`)
   return t
 }
 /** What a task can be run again with, and what each costs per hour (ADR-087). `oom`: it failed on memory, so more GPUs can help. */
 export async function gpuOptions(id: string): Promise<{ current: number; oom: boolean; card: string | null; options: { gpus: number; usd_per_hour: number | null }[] }> {
-  const t = runTaskOf(id), key = taskCardKey(t)
+  const t = runTaskOf(id, peek), key = taskCardKey(t)   // reading only: any process may ask
   const unit = await deps.cardPrice(key ?? poolGpu()).catch(() => null)
   return { current: t.gpu_count ?? 1, oom: !!t.oom, card: !t.card && (t.gpus?.length ?? 0) > 1 ? t.gpus!.map(cards.nameOf).join(' or ') : key ? cards.nameOf(key) : null, options: cards.GPU_COUNTS.map((n) => ({ gpus: n, usd_per_hour: unit == null ? null : Math.round(unit * n * 100) / 100 })) }
 }
@@ -916,6 +968,7 @@ export async function retryWithGpus(id: string, gpuCount: number): Promise<Task>
  * Only a run task that is `interrupted` (or still `running` on that old job) is taken back; anything else (a person already retried it) is left alone. Returns whether it was linked.
  */
 export function reattachTask(taskId: string, oldJobId: string, newJobId: string, text: string): boolean {
+  if (queueowner.other()) return false
   const t = state().tasks.find((x) => x.id === taskId)
   if (!t || t.kind !== 'run' || (t.state !== 'interrupted' && !(t.state === 'running' && t.job_id === oldJobId))) return false
   if (t.job_id && t.job_id !== oldJobId) return false
@@ -925,7 +978,49 @@ export function reattachTask(taskId: string, oldJobId: string, newJobId: string,
   save(); start(); return true
 }
 
+// ----- one owner: actions from other processes (docs/ADR-088) -----
+const ACTIONS = { importRound, importRounds, cancelTask, cancelImport, retryTask, retryWithGpus, purge, setImportLimits }
+export type Action = keyof typeof ACTIONS
+/** Do something to the queue from any process: here when this process owns it (or nobody does), otherwise by asking the owner. The app window and the MCP server use only this. */
+export async function send<K extends Action>(fn: K, ...args: Parameters<(typeof ACTIONS)[K]>): Promise<Awaited<ReturnType<(typeof ACTIONS)[K]>>> {
+  type R = Awaited<ReturnType<(typeof ACTIONS)[K]>>
+  if (queueowner.other()) return (await queueowner.ask(fn, args)) as R
+  state(); start()
+  return (await (ACTIONS[fn] as (...a: unknown[]) => unknown)(...args)) as R
+}
+let yieldedUntil = 0, askedAt = 0
+/** The app window takes the queue from a background process as soon as that one has nothing running. */
+async function askHandover(): Promise<void> {
+  if (ownKind !== 'window' || queueowner.other()?.kind !== 'process' || Date.now() - askedAt < 15_000) return
+  askedAt = Date.now()
+  try { await queueowner.ask('handover', [], 5000) } catch { /* it stays the owner; asked again later */ }
+}
+async function handle(fn: string, args: unknown[]): Promise<unknown> {
+  if (fn === 'handover') {
+    if (ticking || state().tasks.some((t) => t.state === 'running' || postLive(t))) return false
+    yieldedUntil = Date.now() + 30_000; cache = null; queueowner.release(); return true
+  }
+  if (!Object.hasOwn(ACTIONS, fn)) throw new CoreError(400, `Not a queue action: ${fn}`)
+  return await (ACTIONS[fn as Action] as (...a: unknown[]) => unknown)(...args)
+}
+let serving = false
+/** The owner carries out what other processes asked for. */
+export async function serveRequests(): Promise<void> {
+  if (serving) return
+  serving = true
+  try { await queueowner.serve(handle) } catch (e) { console.error(`queue requests failed: ${(e as Error).message}`) } finally { serving = false }
+}
+
 let timer: ReturnType<typeof setInterval> | null = null
-/** Run the scheduler every few seconds while this process is up (idempotent). */
-export function start(everyMs = 3000) { if (!timer) { timer = setInterval(() => { void timedTick('queue.tick', () => tick()) }, everyMs); if (typeof timer === 'object' && 'unref' in timer) timer.unref() } }
-export function stop() { if (timer) { clearInterval(timer); timer = null } }
+let requests: ReturnType<typeof setInterval> | null = null
+/** Run the scheduler every few seconds while this process is up (idempotent). It schedules only while this process owns the queue. */
+export function start(everyMs = 3000, kind?: queueowner.OwnerKind) {
+  if (kind) ownKind = kind
+  if (timer) return
+  if (Date.now() >= yieldedUntil) ownIt()
+  timer = setInterval(() => { if (Date.now() >= yieldedUntil) void timedTick('queue.tick', () => tick()) }, everyMs)
+  requests = setInterval(() => { void serveRequests() }, 300)
+  for (const i of [timer, requests]) if (typeof i === 'object' && 'unref' in i) i.unref()
+}
+export function stop() { if (timer) clearInterval(timer); if (requests) clearInterval(requests); timer = requests = null; ownKind = 'process' }
+process.on('exit', () => queueowner.release())

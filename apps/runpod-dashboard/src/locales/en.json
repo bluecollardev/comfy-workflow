@@ -1678,6 +1678,13 @@
   },
   "errorText": { "more": "Details", "title": "Error", "close": "Close", "copy": "Copy", "copied": "Copied" },
   "queue": {
+    "emptyFiles": "Find Empty Files",
+    "emptyFilesTitle": "A write to a full volume leaves empty files behind: list them",
+    "noEmptyFiles": "No empty output files on the volume.",
+    "confirmEmptyFiles": "Remove {n} empty (0-byte) output files from the volume? Files with anything in them are not touched.",
+    "moreFiles": "and {n} more",
+    "removeEmptyFiles": "Remove {n} Empty Files",
+    "removedEmptyFiles": "Removed {n} empty files.",
     "retryGpus": "Retry With {n}x GPUs",
     "useGpus": "Use {n}x Instead",
     "useOneAll": "Use 1x For All Waiting ({n})",
