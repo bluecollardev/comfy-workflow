@@ -1,6 +1,6 @@
 # ADR-096: Blocking MCP tools
 
-Status: accepted, being built. Date: 2026-12-08. Findings: [ISSUES-2026-12-08](ISSUES-2026-12-08-sync-and-mcp.md).
+Status: accepted, built (not yet released). Date: 2026-12-08. Findings: [ISSUES-2026-12-08](ISSUES-2026-12-08-sync-and-mcp.md).
 
 ## Context
 
@@ -29,3 +29,16 @@ off any endpoint from Connect > MCP.
 - This is not a sandbox: an agent with a shell as the same user can edit the file or call services
   directly. The guard is a heuristic. Real separation needs separate keys or accounts.
 - Resources (documentation, governance pages) stay readable.
+
+## As built
+
+- Core `libs/core/src/mcpblocks.ts`; the window's calls are `mcp.blocks` and `mcp.setBlocked`.
+- Over a damaged file the window starts from "everything blocked", so repairing one switch
+  allows nothing else. The damaged file is kept beside the new one.
+- `config_export` refuses to write over `mcp-blocks.json`. It was the one tool found that could
+  overwrite a file at any path.
+- The guard knows a pod by a `runpod.io` or `runpod.net` host name, or by the direct form
+  (`root@<address>`, a port of four or five digits and `/workspace`, all three). A direct
+  `ssh root@<address> -p <port>` that names no `/workspace` looks like any other server and is
+  let through, as are hosts held in shell variables or `~/.ssh/config` aliases.
+

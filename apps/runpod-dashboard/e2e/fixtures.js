@@ -114,6 +114,14 @@ export function defaultState() {
       failServe: null,   // an error message the next switch-on is refused with (a port in use)
       targets: [{ pod_id: 'pod-aaaaaaaa', name: 'ComfyUI-Dev', url: 'https://pod-aaaaaaaa-8188.proxy.runpod.net' }, { pod_id: null, name: 'This Mac', url: 'http://127.0.0.1:8188' }],
       delay: 0,   // ms the fake probe waits before it answers (to see the probing state)
+      // Blocked tools (docs/ADR-096): each server's whole list, what is blocked, why the file is damaged (or null), and the changes the page asked for.
+      tools: {
+        'pod-manager': [['list_pods', 'Every pod'], ['create_pod', 'Create a pod. Spends money'], ['delete_pod', 'Terminate a pod'], ['sync', 'Start a copy between this PC and the volume'], ['source_sync', 'Download to this PC']].map(([name, description]) => ({ name, description })),
+        'comfy-bridge': [['comfy_status', 'The target ComfyUI'], ['queue_prompt', 'Queue a graph']].map(([name, description]) => ({ name, description })),
+      },
+      blocked: { 'pod-manager': [], 'comfy-bridge': [] },
+      damaged: null,
+      blockCalls: [],
       probe: {
         'pod-manager': { ok: true, tools: POD_MANAGER_DEFS.map((d) => d.name), definitions: POD_MANAGER_DEFS, error: null, ms: 120 },
         'comfy-bridge': { ok: false, tools: [], definitions: [], error: 'The server exited (code 2) before answering\nNo ComfyUI answers at https://pod-aaaaaaaa-8188.proxy.runpod.net', ms: 340 },
@@ -1555,6 +1563,17 @@ export default {
       if (body.enabled && state.mcp.failServe) return json({ detail: state.mcp.failServe }, 409)
       state.mcp.http[body.id] = { enabled: !!body.enabled, port: body.port ?? h.port }
       return json(mcpEndpoints(state, '').find((e) => e.id === body.id))
+    }
+    if (path === '/mcp/blocks') {
+      const m = state.mcp
+      if (method === 'PUT') {
+        m.blockCalls.push(body)
+        if (m.damaged) { m.blocked = Object.fromEntries(Object.entries(m.tools).map(([id, list]) => [id, list.map((x) => x.name)])); m.damaged = null }   // repair starts from everything blocked, as the core does
+        const set = new Set(m.blocked[body.id])
+        for (const n of body.tools) { if (body.blocked) set.add(n); else set.delete(n) }
+        m.blocked[body.id] = [...set]
+      }
+      return json({ file: '/Users/me/.config/runpod-pod-manager/mcp-blocks.json', damaged: !!m.damaged, error: m.damaged, endpoints: Object.fromEntries(Object.entries(m.tools).map(([id, list]) => [id, { error: null, tools: list.map((x) => ({ ...x, blocked: !!m.damaged || m.blocked[id].includes(x.name) })) }])) })
     }
     if (method === 'POST' && path === '/mcp/probe') { if (state.mcp.delay) await new Promise((r) => setTimeout(r, state.mcp.delay)); const r = state.mcp.probe[body.id]; return r ? json(r) : json({ detail: `No MCP endpoint ${body.id}` }, 400) }
     // images

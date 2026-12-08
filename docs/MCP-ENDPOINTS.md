@@ -80,6 +80,33 @@ the result is structured); an error sets `isError` and says what to do; governan
 that spend or touch client material are gated as the policy says; in no-spend mode the
 pod manager acts on simulated pods and every answer says so.
 
+## Blocking tools
+
+A person can block any tool of either server in Connect › MCP
+([ADR-096](ADR-096-blocking-mcp-tools.md)).
+
+- A blocked tool is left out of `tools/list`, and `tools/call` on it answers `isError` with
+  "<tool> is blocked: a person blocked it in Connect > MCP in RunPod Manager." The tool does
+  not run. This holds over stdio, over `--http` and when the app serves the endpoint.
+- The list is read on every request, so a change needs no restart. A client may keep showing
+  its old tool list until it reconnects; the call is still refused.
+- It is `mcp-blocks.json` (0600) in the config folder:
+  `{ "version": 1, "blocked": { "pod-manager": [...], "comfy-bridge": [...] } }`. It is not
+  part of the Default Configuration: saving, importing, undoing or resetting the configuration
+  leaves it, and it is not exported.
+- No file means nothing is blocked. A file that cannot be read or understood blocks every
+  tool of both servers, and the refusal says so.
+- Only the window changes it. No MCP tool writes it, and `config_export` refuses to write its
+  file over it.
+- Each refused call is a History entry (area MCP) with the client and the tool. The client's
+  name is the one given at `initialize`; over HTTP, where each request stands alone, it is the
+  request's User-Agent.
+- Resources (documentation, governance pages) stay readable.
+- A newly added tool is allowed until someone blocks it, Block All included.
+- Blocking one tool does not block others that reach the same thing (`create_agent` also
+  makes a pod; `sync`, `source_sync`, `panama_pull` all copy files). `set_settings` and
+  `config_import_apply` can switch the shell guard off: block them too if that matters.
+
 ## 1. Pod manager — `mcp/server.mjs`
 
 An agent orchestrates RunPod the way the app does. Needs the RunPod key from the app's
@@ -370,7 +397,10 @@ Per endpoint: purpose, the command, the `claude mcp add` line and the JSON snipp
 other clients, Copy buttons, and **Check** (the app spawns the server, performs
 initialize and tools/list, shows the tool names, green or red). The bridge card has a
 target menu: the running pods whose ComfyUI answers, or a typed URL; the chosen target
-goes into the generated command.
+goes into the generated command. Each card also lists the server's tools with a block
+switch each, **Block All**, **Allow All** and a filter box (see "Blocking tools" above). The
+full list comes from the app (`mcp.blocks` over IPC), since `tools/list`, which Check and
+Docs use, leaves blocked tools out.
 
 ## Connectors: the clients
 
@@ -402,6 +432,11 @@ in no-spend mode, POSTing `initialize` and `tools/call list_pods` to the port fr
 process, creating a simulated pod in the UI and seeing it in `list_pods`, starting a `sync`
 over MCP and seeing the card's bar and the Sync modal follow the same job; the IPC table test
 gains `mcp.serve`. `npm run mcp:test` bundles first.
+
+Blocking: `libs/core/tests/mcpblocks.test.ts` (the file, damage, the configuration),
+`mcp/blocks.test.mjs` (both servers over stdio, HTTP and the app's host from sources and
+bundles), the IPC calls in `electron/core.test.mjs`, `e2e/mcp-blocks.spec.js` (the tab) and the
+guard's patterns in `libs/core/tests/agentguard.test.ts`.
 
 ## Failures in words (v1.7.0)
 A failed job is never just `failed` or `aws exited 1`. `get_comfy_runs` (`failure`), `get_comfy_logs` (`problems`), `run_workflows_job` and `chunked_job` (`failure_text`, `recovery`, `retryable`, `missing_models`, `node_type`), `queue_list` (`failure` on a failed task), `render_sequences` status and `publish` status (`failure` on a failed job, sequence or child), and the round preflight (`problems`) all carry: `stage` (load, validate, queue, execute, encode, transfer), `node_id`, `node_type`, `message` (500 characters, no credential or URL), `missing_models` (`name`, `where_on_volume`), `recovery`, `retryable` and a `text` that says "not obtained" for any field the failure does not give. Every graph failure is also one JSON line in `failures.jsonl` (the `failures` tool).

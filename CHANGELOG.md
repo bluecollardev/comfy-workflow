@@ -6,6 +6,8 @@ completed items move here. Commit hashes are on `develop`.
 ## v1.11.10 (unreleased)
 
 - **fix(outputs): an open viewer no longer closes while a render writes frames.** The list under an open viewer, and the pod cards under an open Outputs window, are held until it is closed; new frames show when it is opened again.
+- **feat(mcp): block any MCP tool from Connect > MCP** (ADR-096): a switch per tool, Block All, Allow All and a filter, for the pod manager and the ComfyUI bridge. A blocked tool is not listed and a call is refused and written to the History; both servers, stdio and HTTP, without a restart. Kept in `mcp-blocks.json`, which only the window changes; a damaged file blocks everything.
+- **feat(guard): the shell guard also refuses ssh, scp, sftp and rsync to a RunPod pod, and the CLI's sync and pull.** A guard already installed is updated when the app starts.
 
 ## v1.11.9 (2026-12-08)
 

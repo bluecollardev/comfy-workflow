@@ -109,6 +109,7 @@ export function appTools({ core, governance, text, json, plain = text }) {
       run: async ({ file, include_secrets }) => {
         if (!file) return json({ file: null, suggested_name: configio.suggestedName(), config: configio.exportConfig({ includeSecrets: false }) })
         absolutePath(file, 'file')
+        if (core.mcpblocks.isBlocksFile(file)) return text('Refused: that is the list of blocked MCP tools. Only a person changes it, in Connect > MCP (docs/ADR-096).', true)
         writeFileSync(file, JSON.stringify(configio.exportConfig({ includeSecrets: include_secrets !== false }), null, 2) + '\n', { mode: 0o600 })
         return json({ file, secrets_included: include_secrets !== false })
       } },

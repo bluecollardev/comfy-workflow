@@ -6,6 +6,9 @@
     <div v-if="store.loading && !store.endpoints.length" class="text-body-secondary py-3"><BSpinner small class="me-2" />{{ $t('mcp.loading') }}</div>
     <div v-else-if="!store.endpoints.length" class="text-body-secondary py-3">{{ $t('mcp.none') }}</div>
 
+    <BAlert v-if="store.blocks && store.blocks.damaged" :model-value="true" variant="danger" class="mb-3" data-testid="mcp-blocks-damaged"><i class="fa-solid fa-triangle-exclamation me-2"></i>{{ $t('mcp.blocksDamaged', { file: store.blocks.file, error: store.blocks.error }) }}</BAlert>
+    <BAlert v-if="store.blocksError" :model-value="true" variant="danger" class="mb-3" data-testid="mcp-blocks-error">{{ $t('mcp.blocksFailed', { error: store.blocksError }) }}</BAlert>
+
     <div v-for="ep in store.endpoints" :key="ep.id" class="card mb-3" data-testid="mcp-endpoint" :data-id="ep.id">
       <div class="card-body">
         <div class="d-flex align-items-start gap-3">
@@ -64,6 +67,8 @@
           <BBadge v-else variant="danger" class="fw-normal text-wrap text-start" data-testid="mcp-result-error"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ store.results[ep.id].error || $t('mcp.noAnswer') }}</BBadge>
         </div>
 
+        <McpTools :id="ep.id" />
+
         <div class="d-flex align-items-center gap-2 mt-3 mb-2">
           <h6 class="mb-0 small text-uppercase text-body-secondary">{{ $t('mcp.clients') }}</h6>
           <BFormSelect v-model="client" :options="CLIENTS.map((c) => ({ value: c.key, text: $t(c.label) }))" size="sm" style="max-width: 16rem" data-testid="mcp-client-select" />
@@ -89,7 +94,7 @@
 /**
  * McpPane — the MCP tab of the Connect modal: one card per endpoint (docs/MCP-ENDPOINTS.md) with its
  * purpose, the command (the app's own executable run as Node), a Serving :port badge and the Serve from the app switch with its port, a connection badge (the core spawns every server when the tab is shown and lists its tools), Check
- * (the same probe again, with a toast), Docs (a modal with the tools and their parameters) and a setup snippet per client with a Copy button. The bridge card has the target
+ * (the same probe again, with a toast), Docs (a modal with the tools and their parameters), the tools with a block switch each (McpTools, docs/ADR-096) and a setup snippet per client with a Copy button. The bridge card has the target
  * menu; the store re-asks the core for the snippets whenever it changes. Loads when its tab is shown.
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
@@ -100,6 +105,7 @@ import McpRemote from './McpRemote.vue'
 import McpShellGuard from './McpShellGuard.vue'
 import McpStatus from './McpStatus.vue'
 import McpTarget from './McpTarget.vue'
+import McpTools from './McpTools.vue'
 
 const props = defineProps({ active: { type: Boolean, default: false } })
 const store = useMcpStore()
@@ -151,6 +157,6 @@ function applyTyped() { if (typed.value) store.setTarget(typed.value) }
 watch(() => [store.target, store.targets], syncChoice, { deep: true })
 
 // Lazy tab: the pane mounts when its tab is shown, so load on mount; the `active` watch covers a re-show without a remount.
-onMounted(async () => { await store.load(); syncChoice(); store.checkAll() })
-watch(() => props.active, async (a) => { if (a) { await store.load(); store.checkAll() } })
+onMounted(async () => { store.loadBlocks(); await store.load(); syncChoice(); store.checkAll() })
+watch(() => props.active, async (a) => { if (a) { store.loadBlocks(); await store.load(); store.checkAll() } })
 </script>
