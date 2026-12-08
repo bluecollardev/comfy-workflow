@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.10 (unreleased)
+
+- **fix(outputs): an open viewer no longer closes while a render writes frames.** The list under an open viewer, and the pod cards under an open Outputs window, are held until it is closed; new frames show when it is opened again.
+
 ## v1.11.9 (2026-12-08)
 
 - **feat(reports): run reports** (ADR-092): after each pod run an analysis is rewritten; each import has a run report and each batch a summary. In Activity (Run Reports), History, the Queue (Batch Summary) and the pod card; Send To Slack shows the text and asks first; automatic posting is off by default; for rounds queued together it posts One Batch Summary (default), One Report Per Round or Both. MCP: `run_report`, `run_analysis`.

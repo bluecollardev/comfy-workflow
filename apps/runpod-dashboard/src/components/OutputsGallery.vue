@@ -387,6 +387,12 @@ const thumbHeader = ref({})   // DPX tile key -> the first frame's header colour
 const thumbState = ref({})   // DPX tile key -> its preview's state (ready and empty replace the film icon)
 const problemCounts = ref({})   // DPX tile key -> how many of its frames were found empty (once the viewer has loaded or cached them)
 const open = (t) => { if (props.offline) return; if (t.kind === 'dpx') { dpxReview.value = false; dpxStart.value = 0; dpx.value = t } else current.value = viewable.value.indexOf(t.file) }
+// An open viewer holds the list above it (PodOutputsModal): a refresh while a render writes frames must not swap the files under it, which would close it
+const holdList = inject('viewerHold', null)
+let releaseList = null
+const letGo = () => { releaseList?.(); releaseList = null }
+watch(() => current.value !== null || !!dpx.value || !!eyePair.value, (open) => { if (open) releaseList ||= holdList?.() || null; else letGo() })
+onBeforeUnmount(letGo)
 watch(() => props.files, () => { current.value = null; dpx.value = null; eyePair.value = null; picker.value = ''; problemCounts.value = {} })
 </script>
 

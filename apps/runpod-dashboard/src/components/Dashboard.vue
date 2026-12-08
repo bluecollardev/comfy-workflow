@@ -148,7 +148,7 @@
  * action live in the pods store; this component only lays them out and collapses the
  * create form when a pod has been created.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import PodCard from './PodCard.vue'
 import PodWaitGroup from './PodWaitGroup.vue'
 import PodForm from './PodForm.vue'
@@ -284,7 +284,7 @@ const waits = useQueueWaitStore()
 onMounted(() => waits.watch())
 onBeforeUnmount(() => waits.stop())
 const waitGroups = (list) => [...new Set(list.map((w) => w.round))].map((round) => ({ round, tasks: list.filter((w) => w.round === round) }))
-const sections = computed(() => {
+const liveSections = computed(() => {
   if (!byRound.value) return shownPods.value.length || shownWaits.value.length ? [{ key: '*', round: null, label: '', pods: shownPods.value, waiting: shownWaits.value }] : []
   const named = filtering.value ? roundNames.value.filter((r) => roundMatches.value(r.round, r.label)) : roundNames.value
   const out = named.map((r) => ({ key: r.round, round: r.round, label: r.label, pods: pods.pods.filter((p) => p.round === r.round), waiting: waits.forRound(r.round) })).filter((s) => s.pods.length || s.waiting.length || showEmpty.value)
@@ -361,10 +361,15 @@ const stacked = ref(localStorage.getItem('pods.stackRuns') !== '0')
 watch(stacked, (v) => localStorage.setItem('pods.stackRuns', v ? '1' : '0'))
 const openStack = ref('')
 const tiles = (list) => (stacked.value && !selecting.value ? stackPods(list) : list.map((p) => ({ key: p.id, pod: p })))
-const stackedPods = computed(() => (openStack.value ? shownPods.value.filter((p) => isRun(p.name) && runNameOf(p.name) === openStack.value).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : []))
+const liveStackedPods = computed(() => (openStack.value ? shownPods.value.filter((p) => isRun(p.name) && runNameOf(p.name) === openStack.value).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : []))
 const stackLogs = ref(null)
 const hostId = ref('')
-const hostPods = computed(() => pods.pods.filter((p) => p.id === hostId.value))
+const liveHostPods = computed(() => pods.pods.filter((p) => p.id === hostId.value))
+// What is on screen is held while a pod's Outputs window is open: a refresh that stacks, moves or drops a card would unmount it and close the window and its viewer
+const heldView = shallowRef(null)
+const sections = computed(() => heldView.value?.sections ?? liveSections.value)
+const stackedPods = computed(() => heldView.value?.stackedPods ?? liveStackedPods.value)
+const hostPods = computed(() => heldView.value?.hostPods ?? liveHostPods.value)
 // Asked for a pod that sits inside a closed stack (the stack's Outputs, or the Queue's Play): mount its card out of sight, then ask again so the card hears it
 const ui = useUiStore()
 const hostFor = async (key) => {
@@ -377,6 +382,7 @@ const hostFor = async (key) => {
   ui[key] = { ...r }
 }
 watch(() => ui.outputsFor, () => hostFor('outputsFor'))
+watch(() => ui.outputsHeld > 0, (on) => { heldView.value = on ? { sections: liveSections.value, stackedPods: liveStackedPods.value, hostPods: liveHostPods.value } : null })
 watch(() => ui.runFlowsFor, () => hostFor('runFlowsFor'))
 /** The stack's Outputs: through a running pod of it, else its latest run. */
 const stackOutputs = (list) => { const p = list.find((x) => x.status === 'running') || list[list.length - 1]; ui.outputsFor = { pod_id: p.id } }

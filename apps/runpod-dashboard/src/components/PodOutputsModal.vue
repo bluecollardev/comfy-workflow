@@ -138,7 +138,7 @@
       <div v-if="r.chunk_count > 1 && chunksOpen[r.prompt_id]" class="small text-body-secondary mb-2" data-testid="pod-outputs-chunk-list">
         <div v-for="c in r.chunks" :key="c.prompt_id" class="font-monospace" data-testid="pod-outputs-chunk-row" :data-prompt="c.prompt_id">{{ c.prompt_id.slice(0, 8) }} · {{ $t('outputs.chunkRow', { when: c.started_at ? new Date(c.started_at).toLocaleString() : '?', s: c.duration_s ?? '?', files: c.files.length }) }}</div>
       </div>
-      <OutputsGallery hide-incomplete :stereo="showStereo" :files="r.files" :total-files="r.totalFiles || 0" :base="baseFor(r)" :scope="volumeId || pod.id" :volume-name="volumeName" :offline="!baseFor(r)" :zip-name="`${runName(r) || pod.name}-${idOf(r)}.zip`" :pod-id="pod.id" :pod-running="podRunning" :savable="canSave" @save="(files) => saveFiles(files, runName(r) || pod.name)" />
+      <OutputsGallery hide-incomplete :stereo="showStereo" :files="r.files" :total-files="r.totalFiles || 0" :base="shownBase(r)" :scope="volumeId || pod.id" :volume-name="volumeName" :offline="!shownBase(r)" :zip-name="`${runName(r) || pod.name}-${idOf(r)}.zip`" :pod-id="pod.id" :pod-running="podRunning" :savable="canSave" @save="(files) => saveFiles(files, runName(r) || pod.name)" />
     </div>
       <div v-if="all.length > PAGE_SIZES[0]" class="d-flex align-items-center justify-content-end flex-wrap gap-3 mt-2 mb-3" data-testid="outputs-bottom-pager">
         <div class="d-flex align-items-center gap-2" data-testid="outputs-bottom-pager-nav">
@@ -664,7 +664,17 @@ provide('frameUnions', frameUnionsMap)
 watchEffect(() => { for (const r of chunked.value) for (const t of tilesOf((r.files || []).filter((f) => f.type !== 'temp'))) if (t.kind === 'dpx') ensureMatch(tileName(t)) })   // the EDL's answer for every sequence in the window, once per clip name
 const chunksOpen = reactive({})   // merged run (its prompt_id) -> whether its chunk runs are listed
 /** The list of runs and folders is paged (Previous / Next, 25, 50 or 100 a page): only the current page renders galleries, previews or media. The page goes back to 1 when the scope, the folder, the name filter, the shot filter or Show Temp Files changes. */
-const runsPage = computed(() => pageOfRuns(all.value))
+const livePage = computed(() => pageOfRuns(all.value))
+// Held while any viewer is open: the page, its runs and where each is served from stay as they were; the list catches up when the viewer closes
+const viewers = ref(0)
+const heldPage = shallowRef(null)
+const runsPage = computed(() => heldPage.value?.page ?? livePage.value)
+provide('viewerHold', () => {
+  if (!viewers.value++) heldPage.value = { page: livePage.value, bases: new Map(livePage.value.rows.map((r) => [r.prompt_id, baseFor(r)])) }
+  let done = false
+  return () => { if (!done) { done = true; if (!--viewers.value) heldPage.value = null } }
+})
+const shownBase = (r) => heldPage.value?.bases.get(r.prompt_id) ?? baseFor(r)
 // Preview images are fetched as many at once as there are elements on a page (the main process's pool; a browser run has no such pool)
 watch(() => runPaging.size, (n) => { try { window.core?.previews?.setConcurrency?.(n) } catch { /* no bridge */ } }, { immediate: true })
 watch([scope, () => vol.prefix, nameFilter, onlyShot, () => groupView.showTemp, () => runPaging.size], resetRunPage)
