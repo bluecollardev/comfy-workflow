@@ -838,3 +838,23 @@ test('run_report and run_analysis read, and a send is refused without a name, a 
   const none = await call('run_analysis', { action: 'get', job_id: 'nope' })
   assert.equal(none.result.isError, true); assert.match(textOf(none), /No analysis is kept/)
 })
+
+test('storage_adapters remove: a storage you added goes, with a named yes; the built-in and the default stay', async () => {
+  const rec = (id, name) => ({ id, name, endpoint: '', region: 'us-east-1', bucket: `${id}-bkt`, prefix: '', enabled: false, access_key_id: 'AKIATEST', secret_access_key: 'secret-test', events: [] })
+  writeFileSync(join(dir, 'storage-adapters.json'), JSON.stringify({ flags: {}, adapters: [rec('wasabi', 'Wasabi'), rec('extra-bucket', 'Extra bucket')], default: 'wasabi' }))
+  const noYes = await call('storage_adapters', { action: 'remove', id: 'extra-bucket' })
+  assert.equal(noYes.result.isError, true); assert.match(textOf(noYes), /approved_by is needed/)
+  const noId = await call('storage_adapters', { action: 'remove', approved_by: 'Lucas' })
+  assert.equal(noId.result.isError, true); assert.match(textOf(noId), /id is needed/)
+  const builtin = await call('storage_adapters', { action: 'remove', id: 'publish-s3', approved_by: 'Lucas' })
+  assert.equal(builtin.result.isError, true); assert.match(textOf(builtin), /built in/)
+  const dflt = await call('storage_adapters', { action: 'remove', id: 'wasabi', approved_by: 'Lucas' })
+  assert.equal(dflt.result.isError, true); assert.match(textOf(dflt), /default storage cannot be deleted/)
+  assert.ok(JSON.parse(readFileSync(join(dir, 'storage-adapters.json'), 'utf8')).adapters.some((a) => a.id === 'extra-bucket'))   // every refusal left the file alone
+  const gone = await call('storage_adapters', { action: 'remove', id: 'extra-bucket', approved_by: 'Lucas' })
+  assert.notEqual(gone.result.isError, true)
+  const after = JSON.parse(readFileSync(join(dir, 'storage-adapters.json'), 'utf8'))
+  assert.deepEqual(after.adapters.map((a) => a.id), ['wasabi']); assert.doesNotMatch(textOf(gone), /secret-test/)   // no key comes back
+  const again = await call('storage_adapters', { action: 'remove', id: 'extra-bucket', approved_by: 'Lucas' })
+  assert.equal(again.result.isError, true); assert.match(textOf(again), /no storage adapter/)
+})

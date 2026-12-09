@@ -49,3 +49,7 @@ Three places held the same parameters under different names (the Publishing S3 b
 ## Tests
 
 `libs/core/src/storage.test.ts` (the record, the Wasabi endpoint, redaction, enable/disable, the Panama gate, the mirror loop with a fake `aws`); `e2e/storage-adapters.spec.js` (the Storage tab, Adapters keeps the import adapters, Publishing has no cards, the three cards with the Panama and publish forms, enable/disable, Add Storage).
+
+## Amendment 2026-12-09: remove from the MCP tool
+
+`storage_adapters` gained `action: remove` (id, approved_by). It calls the same `storage.remove` as the window: a storage you added is deleted with its keys and dropped from every sync rule; the built-in publish and Panama storages and the default storage are refused. It needs the named yes because it deletes stored keys. Lucas asked for it on 2026-12-09 after the tool could not remove "Wasabi Models" (the earlier rule, "deleting a storage adapter is a person's act", is lifted). Adding a storage or entering keys stays in the window.
