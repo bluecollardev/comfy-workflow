@@ -29,6 +29,8 @@ import { folderShapes, shape } from './shape.js'
 export const SYNC_SHARED = ['input', 'models', 'node-packs', 'output', 'workflows'] as const
 export const SYNC_SHARED_DEFAULT = ['input', 'models', 'node-packs', 'workflows'] as const
 export const PULL_SHARED_DEFAULT = ['output'] as const
+/** Sync To Storage uploads at once (docs/ADR-066): the default and the most the setting accepts. */
+export const VOLUME_SYNC_WORKERS_DEFAULT = 12, VOLUME_SYNC_WORKERS_MAX = 32
 /** The pod image selected by default (ADR-020, ADR-024): ours, on GitHub's registry, built by Actions. A pod cannot pull a bare local name, so the default is the registry reference;
  *  COMFY_IMAGE overrides it, and an image saved in the Default Configuration wins over both. */
 /** Pinned by digest (ADR-020 amendment 2026-11-15): the contract-v26 tag is re-pushed on every rebuild, a digest is not. Bump it with a release when a new build is trusted. */
@@ -271,6 +273,8 @@ export interface MountsConfig {
   sync_parallel: number      // rsync streams at a time on a push (1..16); the uplink is the limit, streams keep it full across small files
   /** Fallback for RunPod's S3 API answering SignatureDoesNotMatch on CreateMultipartUpload: every file goes up as ONE request (the AWS CLI's multipart threshold raised to 5 GB); a file over 5 GB then fails. Default off. */
   s3_single_part: boolean
+  /** Files a Sync To Storage (volume_sync, ADR-066) uploads at once from the pod, 1..32. Each file costs a fixed second or two of overhead (an ssh exec on the pod and a signed link), so many small files need many in flight; absent in an older config = 12. */
+  volume_sync_workers: number
   /** Auto sync for each pod created under this configuration (default off; Pull on, Push off); enabled needs approved_by */
   auto_sync?: AutoSyncConfig
   /** Auto-publish (ADR-050), app-wide: the Default Configuration only */
@@ -363,6 +367,7 @@ export function defaults(): MountsConfig {
     idle_stop_minutes: 30,
     models: { vae: '', diffusion_model: '' },
     s3_single_part: false,
+    volume_sync_workers: VOLUME_SYNC_WORKERS_DEFAULT,   // uploads at once for Sync To Storage: small files are bound by per-file overhead, not bandwidth (ADR-066); was a fixed 3
     sync_parallel: 8,   // streams at a time: the uplink is the limit and more streams keep it full across many small files (was 4)
     sync_shared: [...SYNC_SHARED_DEFAULT],
     sync_folders: {},
@@ -426,6 +431,7 @@ export function normalize(data: Partial<MountsConfig>): MountsConfig {
     models: { vae: String(data.models?.vae ?? '').trim(), diffusion_model: String(data.models?.diffusion_model ?? '').trim() },
     sync_parallel: data.sync_parallel ?? d.sync_parallel,
     s3_single_part: data.s3_single_part === true,
+    volume_sync_workers: data.volume_sync_workers ?? d.volume_sync_workers,
     pull_shared: Array.isArray(data.pull_shared) ? SYNC_SHARED.filter((x) => data.pull_shared!.includes(x)) : d.pull_shared,
     sync_shared: Array.isArray(data.sync_shared) ? SYNC_SHARED.filter((x) => data.sync_shared!.includes(x)) : d.sync_shared,
     sync_folders: data.sync_folders && typeof data.sync_folders === 'object' && !Array.isArray(data.sync_folders) ? Object.fromEntries(Object.entries(data.sync_folders as Record<string, unknown>).filter(([k, v]) => k.trim() && typeof v === 'boolean').map(([k, v]) => [k.trim(), v as boolean])) : {},
@@ -887,6 +893,7 @@ export function validate(cfg: MountsConfig): MountsConfig {
   if (!Array.isArray(cfg.volume_order) || cfg.volume_order.length > MAX_VOLUME_ORDER || cfg.volume_order.some((x) => typeof x !== 'string' || !ORDER_ID.test(x)) || new Set(cfg.volume_order).size !== cfg.volume_order.length) throw bad('volume_order is a list of row ids (volume ids, storage ids, local, bh: 2 to 64 letters, digits, - or _), each once, at most 300')
   if (cfg.idle_stop_minutes < 0) throw bad('idle_stop_minutes is 0 (never) or a number of minutes')
   if (!Number.isInteger(cfg.sync_parallel) || cfg.sync_parallel < 1 || cfg.sync_parallel > 16) throw bad('sync_parallel is a whole number of parallel uploads, 1 to 16')
+  if (!Number.isInteger(cfg.volume_sync_workers) || cfg.volume_sync_workers < 1 || cfg.volume_sync_workers > VOLUME_SYNC_WORKERS_MAX) throw bad(`volume_sync_workers is a whole number of files uploaded at once by Sync To Storage, 1 to ${VOLUME_SYNC_WORKERS_MAX}`)
   if (cfg.render) validateRender(cfg.render)
   if (cfg.auto_publish) validateAutoPublish(cfg.auto_publish)
   if (cfg.outputs) validateOutputs(cfg.outputs)

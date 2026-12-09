@@ -182,6 +182,13 @@
           </BFormGroup>
         </BCol>
       </BRow>
+      <BRow v-if="!forPod" class="mb-2">
+        <BCol md="4">
+          <BFormGroup :label="$t('config.volumeSyncWorkers')" label-for="cfg-volume-sync-workers" :description="$t('config.volumeSyncWorkersHelp')">
+            <BFormInput id="cfg-volume-sync-workers" v-model.number="cfg.volume_sync_workers" type="number" min="1" max="32" data-testid="cfg-volume-sync-workers" />
+          </BFormGroup>
+        </BCol>
+      </BRow>
       <BFormCheckbox v-if="!forPod" v-model="cfg.s3_single_part" :value="true" :unchecked-value="false" switch class="mb-2" data-testid="cfg-s3-single-part">
         {{ $t('config.s3SinglePart') }} <span class="text-body-secondary">{{ $t('config.s3SinglePartHint') }}</span>
       </BFormCheckbox>

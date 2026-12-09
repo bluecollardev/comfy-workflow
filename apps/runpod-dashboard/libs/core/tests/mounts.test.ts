@@ -143,6 +143,19 @@ describe('the store', () => {
     expect(() => m.put({ ...cfg, sync_parallel: 0 })).toThrow(/sync_parallel/); expect(() => m.put({ ...cfg, sync_parallel: 2.5 })).toThrow(/sync_parallel/); expect(() => m.put({ ...cfg, sync_parallel: 17 })).toThrow(/sync_parallel/)
     expect(() => m.put({ ...cfg, sync_parallel: 12 })).not.toThrow(); expect(m.load().sync_parallel).toBe(12)
   })
+
+  it('volume_sync_workers: default 12, 1..32 whole numbers, and an old config without it reads as the default', () => {
+    expect(m.defaults().volume_sync_workers).toBe(12); expect(m.load().volume_sync_workers).toBe(12)
+    const cfg = m.load()
+    for (const bad of [0, 33, 2.5, -1, Number.NaN]) expect(() => m.put({ ...cfg, volume_sync_workers: bad })).toThrow(/volume_sync_workers/)
+    expect(() => m.put({ ...cfg, volume_sync_workers: 1 })).not.toThrow(); expect(m.load().volume_sync_workers).toBe(1)
+    expect(() => m.put({ ...cfg, volume_sync_workers: 32 })).not.toThrow(); expect(m.load().volume_sync_workers).toBe(32)
+    // a file saved before the setting existed
+    const old = JSON.parse(readFileSync(mountsFile(), 'utf8')); delete old.volume_sync_workers; writeFileSync(mountsFile(), JSON.stringify(old))
+    expect(m.load().volume_sync_workers).toBe(12)
+    // putting a config read from it keeps the default instead of dropping the field
+    m.put(m.load()); expect(m.load().volume_sync_workers).toBe(12)
+  })
 })
 
 describe('required folders by mode', () => {

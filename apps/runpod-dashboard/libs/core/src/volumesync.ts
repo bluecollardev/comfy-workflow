@@ -16,16 +16,20 @@ import * as rp from './runpod.js'
 import * as storage from './storage.js'
 import { configDir } from './paths.js'
 
-export const DEFAULT_PREFIX = 'comfy-shared/output/', RATE_MB_S = 11, PLAN_KEEP_MS = 3_600_000, KEEP_JOBS = 20, TOP_NAME = '(this folder)'
-const WORKERS = 3, BREAKER = 5, POD_RECHECK_MS = 10_000, MAX_FAILED_KEPT = 2000
+/** The plan's estimate is two assumed terms, not a measurement: bytes at RATE_MB_S, plus SECS_PER_FILE of fixed cost for each file (an ssh exec on the pod and a signed link; 23,000 small previews went at 0.7 files/s with 3 workers on 2026-12-09, about 4 s a file), shared by the workers. */
+export const DEFAULT_PREFIX = 'comfy-shared/output/', RATE_MB_S = 11, SECS_PER_FILE = 4, PLAN_KEEP_MS = 3_600_000, KEEP_JOBS = 20, TOP_NAME = '(this folder)'
+/** Worker starts are spread this far apart (ms): every new ssh to the pod is an unauthenticated connection to its sshd, whose MaxStartups (10:30:100 by default) starts refusing at 10 at once. */
+const STAGGER_MS = 150, REDIAL_MS = 750, BREAKER = 5, POD_RECHECK_MS = 10_000, MAX_FAILED_KEPT = 2000
 const NO_POD = 'No pod is running on this volume. Resume one (the app never starts a pod for this), then Start.'
 
 export interface Plan {
   plan_id: string; volume_id: string; storage_id: string; storage: { name: string; bucket: string; prefix: string; region: string }; prefix: string
   files: number; bytes: number; to_copy: { files: number; bytes: number }; already_there: { files: number; bytes: number }; too_big: { files: number; names: string[] }
   excluded_weights: number; folders: { name: string; files: number; bytes: number; skipped: boolean }[]
-  pod: { id: string; name: string; cost_per_hr: number | null } | null; estimate: { hours: number; usd: number; rate_mb_s: number }; can_start: boolean; reason?: string
+  pod: { id: string; name: string; cost_per_hr: number | null } | null; estimate: Estimate; can_start: boolean; reason?: string
 }
+/** An estimate, never a measurement: `seconds` = bytes at `rate_mb_s` plus `seconds_per_file` for each file divided by `workers`. Many small files make it long, a few big ones make it short. */
+export interface Estimate { hours: number; usd: number; rate_mb_s: number; seconds: number; seconds_per_file: number; workers: number; estimated: true; basis: string }
 export interface PlanStatus { state: 'listing' | 'done' | 'failed' | 'cancelled'; files_so_far: number; error?: string; plan?: Plan }
 export type JobState = 'uploading' | 'done' | 'done_with_warning' | 'failed' | 'cancelled'
 export interface Job {
@@ -35,9 +39,9 @@ export interface Job {
 export interface Req { volume_id: string; storage_id: string; prefix?: string; skip_folders?: string[]; pod_id?: string }
 interface Item { key: string; rel: string; bytes: number }
 
-export interface Deps { now(): number; /** the pod's hourly price, null when unknown */ podPrice(podId: string): Promise<number | null>; workers: number }
+export interface Deps { now(): number; /** the pod's hourly price, null when unknown */ podPrice(podId: string): Promise<number | null>; /** uploads at once; unset: the Default Configuration's volume_sync_workers */ workers?: number; /** ms between worker starts */ staggerMs: number; /** ms before the one retry of a dropped ssh connection */ redialMs: number }
 const defaults = (): Deps => ({
-  now: () => Date.now(), workers: WORKERS,
+  now: () => Date.now(), staggerMs: STAGGER_MS, redialMs: REDIAL_MS,
   podPrice: async (id) => { try { if (mounts.dryRun(mounts.load())) return 0; const r = await rp.getPod(id); return typeof r?.costPerHr === 'number' && r.costPerHr >= 0 ? r.costPerHr : null } catch { return null } },
 })
 let deps: Deps = defaults()
@@ -97,7 +101,13 @@ async function resolvePod(volumeId: string, wanted?: string): Promise<{ pod: Pla
   if (!p) return { pod: null, reason: wanted ? 'That pod is not running on this volume. Resume it or choose another, then Start.' : NO_POD }
   return { pod: { id: p.id, name: p.name, cost_per_hr: await deps.podPrice(p.id).catch(() => null) } }
 }
-const estimateOf = (bytes: number, perHr: number | null): Plan['estimate'] => { const hours = bytes / (RATE_MB_S * 1e6) / 3600; return { hours: round(hours, 2), usd: perHr ? round(hours * perHr, 2) : 0, rate_mb_s: RATE_MB_S } }
+/** How many files go up at once: a test's override, else the Default Configuration's volume_sync_workers (an old config without it gives 12), always 1..32. */
+export const workersNow = (): number => { const n = deps.workers ?? mounts.load().volume_sync_workers; return Number.isInteger(n) ? Math.max(1, Math.min(mounts.VOLUME_SYNC_WORKERS_MAX, n)) : mounts.VOLUME_SYNC_WORKERS_DEFAULT }
+const estimateOf = (bytes: number, files: number, perHr: number | null): Estimate => {
+  const workers = Math.max(1, Math.min(workersNow(), files || 1)), secs = bytes / (RATE_MB_S * 1e6) + (files * SECS_PER_FILE) / workers, hours = secs / 3600
+  return { hours: round(hours, 2), usd: perHr ? round(hours * perHr, 2) : 0, rate_mb_s: RATE_MB_S, seconds: Math.round(secs), seconds_per_file: SECS_PER_FILE, workers, estimated: true,
+    basis: `An estimate, not a measurement: ${RATE_MB_S} MB/s for the bytes, plus about ${SECS_PER_FILE} s of set-up for each of ${files} file(s) shared by ${workers} at once.` }
+}
 
 async function doPlan(rec: PlanRec): Promise<void> {
   const { volume_id, storage_id, prefix, skip } = rec.req, sig = rec.ac.signal
@@ -138,7 +148,7 @@ async function doPlan(rec: PlanRec): Promise<void> {
     plan_id: rec.id, volume_id, storage_id, storage: { name: st.name, bucket: st.bucket, prefix: st.prefix, region: st.region }, prefix, files, bytes,
     to_copy: { files: todo.length, bytes: copyB }, already_there: { files: thereF, bytes: thereB }, too_big: { files: bigFiles, names: big }, excluded_weights: weights,
     folders: [...folders].map(([name, v]) => ({ name, ...v, skipped: name !== TOP_NAME && skipSet.has(name) })).sort((a, b) => a.name.localeCompare(b.name)),
-    pod, estimate: estimateOf(copyB, pod?.cost_per_hr ?? null), can_start: false,
+    pod, estimate: estimateOf(copyB, todo.length, pod?.cost_per_hr ?? null), can_start: false,
   }
   setStart(p)
   if (reason && !pod) p.reason = reason
@@ -156,7 +166,7 @@ export async function planStatus(plan_id: string): Promise<PlanStatus> {
   if (rec.state === 'done' && rec.plan && !rec.plan.pod && deps.now() - rec.podCheckedAt > POD_RECHECK_MS) {   // a person may have resumed a pod since: look again (not more than every 10 s)
     rec.podCheckedAt = deps.now()
     const { pod, reason } = await resolvePod(rec.req.volume_id, rec.req.pod_id)
-    if (pod) { rec.plan.pod = pod; rec.plan.estimate = estimateOf(rec.plan.to_copy.bytes, pod.cost_per_hr); delete rec.plan.reason } else if (reason) rec.plan.reason = reason
+    if (pod) { rec.plan.pod = pod; rec.plan.estimate = estimateOf(rec.plan.to_copy.bytes, rec.plan.to_copy.files, pod.cost_per_hr); delete rec.plan.reason } else if (reason) rec.plan.reason = reason
     setStart(rec.plan)
   }
   return { state: rec.state, files_so_far: rec.seen, ...(rec.error ? { error: rec.error } : {}), ...(rec.plan ? { plan: structuredClone(rec.plan) } : {}) }
@@ -207,11 +217,15 @@ async function run(rec: JobRec, podRef: NonNullable<Plan['pod']>, onDone?: (rel:
   if (!pod) throw new Error('The pod stopped running before the copy began')
   const queue = [...rec.items], t0 = deps.now()
   let streak = 0, tripped = false
-  const worker = async () => {
+  const put = (it: Item) => publish.podPutTo(pod, it.key, it.bytes, st, `${st.prefix}${it.rel}`, sig).catch((e) => ({ ok: false, error: (e as Error).message }))
+  const worker = async (n: number) => {
+    if (n && deps.staggerMs > 0) await new Promise<void>((res) => { const t = setTimeout(res, n * deps.staggerMs), off = () => { clearTimeout(t); res() }; sig.addEventListener('abort', off, { once: true }) })
     while (!sig.aborted && !tripped) {
       const it = queue.shift(); if (!it) return
       v.current = basename(it.rel)
-      const r = await publish.podPutTo(pod, it.key, it.bytes, st, `${st.prefix}${it.rel}`, sig).catch((e) => ({ ok: false, error: (e as Error).message }))
+      let r = await put(it)
+      // a refused or dropped connection (sshd's MaxStartups under many parallel sessions) is tried once more: the upload is the same PUT to the same key
+      if (!r.ok && !sig.aborted && /connection to the pod dropped/.test(r.error)) { await new Promise((res) => setTimeout(res, deps.redialMs)); if (!sig.aborted) r = await put(it) }
       if (sig.aborted) { if (!r.ok) return }
       if (r.ok) { streak = 0; v.files_done++; v.bytes_done += it.bytes; onDone?.(it.rel) } else {
         streak++; v.files_failed++; rec.failed.push(it)
@@ -221,7 +235,7 @@ async function run(rec: JobRec, podRef: NonNullable<Plan['pod']>, onDone?: (rel:
       const secs = Math.max(1, (deps.now() - t0) / 1000); v.rate = Math.round(v.bytes_done / secs)
     }
   }
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(deps.workers, rec.items.length)) }, worker))
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(workersNow(), rec.items.length)) }, (_, n) => worker(n)))
   if (tripped) { for (const it of queue) { rec.failed.push(it); v.files_failed++ } queue.length = 0 }
   if (sig.aborted) { v.state = 'cancelled'; return }
   v.state = tripped ? 'failed' : v.files_failed || v.warnings.length ? 'done_with_warning' : 'done'

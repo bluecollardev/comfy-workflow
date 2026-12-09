@@ -6,6 +6,8 @@ completed items move here. Commit hashes are on `develop`.
 ## v1.11.12 (unreleased)
 
 - **feat(volume): Models Only volumes** (ADR-097). A switch on a volume's row marks it as holding model files and nothing else. A marked volume is left out of every destination list (Configure Sync, the Sync window's To list, Clone, a new pod, Import Round, Default Configuration) and the core and MCP refuse it as the target of a sync rule, push, Auto Sync push, import, clone, pod, workflow run or render, and refuse Delete Volume, Erase, empty-file removal, round removal, model deletion, depth-cache clearing and `rm` or `sync --delete` against it, saying it is Models Only. Reading it, fetching models onto it and growing it still work. The mark is its own 0600 file in the config folder (a damaged one falls back to its copy), is set from the window only (no MCP tool), and `list_volumes` and `get_volume_info` show `models_only`. Not built: pods fetching models from it.
+- **feat(volume-sync): Sync To Storage uploads 12 files at once, and it is a setting.** It was a fixed 3, and on 23,000 small preview files (each costing seconds of set-up on the pod) that was 0.7 files a second. Default Configuration `volume_sync_workers` (window: Uploads at once, MCP `set_configuration`), 1 to 32, default 12; an older saved configuration reads as 12. Worker starts are spread 150 ms apart and a dropped ssh connection is tried once more, so the pod's sshd does not refuse a burst (ADR-066).
+- **fix(volume-sync): the plan's estimate counts files, not only bytes.** `estimate` is bytes at 11 MB/s plus about 4 s per file shared by the workers, and is marked `estimated: true` with a `basis` sentence, so a folder of many small files shows a long time (ADR-066).
 
 ## v1.11.11 (2026-12-09)
 
