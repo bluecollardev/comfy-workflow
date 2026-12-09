@@ -308,6 +308,41 @@ test('Models Only (docs/ADR-097): list_volumes shows it, no tool sets it, and ev
   assert.match(textOf(ok(await call('delete_volume', { volume_id: models.id }))), new RegExp(`^✓ Volume deleted: ${models.id}`))
 })
 
+test('a models volume (docs/ADR-097): set_configuration takes models_volume_id, refuses the nonsense, and a pod made with it mounts both volumes (simulated, the request body shown)', async () => {
+  const tools = (await rpc('tools/list')).result.tools
+  assert.match(tools.find((t) => t.name === 'set_configuration').inputSchema.properties.patch.description, /models_volume_id \(ADR-097/)
+  assert.match(tools.find((t) => t.name === 'create_pod').description, /TWO network volumes/)
+  const work = jsonOf(ok(await call('create_volume', { name: 'work2', size_gb: 100, datacenter: 'EU-RO-1', approved_by: 'Lucas' })))
+  const models = jsonOf(ok(await call('create_volume', { name: 'models2', size_gb: 650, datacenter: 'EU-RO-1', approved_by: 'Lucas' })))
+  // no working volume yet: refused, and nothing is saved
+  assert.match(textOf(refused(await call('set_configuration', { patch: { models_volume_id: models.id } }))), /needs the working volume/)
+  assert.equal(jsonOf(ok(await call('get_configuration'))).models_volume, null)
+  ok(await call('set_default_volume', { volume_id: work.id }))
+  assert.match(textOf(refused(await call('set_configuration', { patch: { models_volume_id: work.id } }))), /same volume/)
+  assert.match(textOf(refused(await call('set_configuration', { patch: { models_volume_id: 'not an id' } }))), /network volume id/)
+  assert.match(textOf(refused(await call('set_configuration', { patch: { models_volume_id: models.id, mount_path: '/models-volume' } }))), /overlaps/)
+  // the volume as a Models Only one is allowed here, as the second mount
+  writeFileSync(join(dir, 'models-only.json'), JSON.stringify({ version: 1, volumes: [models.id] }), { mode: 0o600 })
+  const saved = jsonOf(ok(await call('set_configuration', { patch: { models_volume_id: models.id } })))
+  assert.equal(saved.configuration.models_volume, models.id)
+  const cfg = jsonOf(ok(await call('get_configuration')))
+  assert.equal(cfg.models_volume, models.id); assert.equal(cfg.pod_env.MODELS_VOLUME_PATH, '/models-volume')
+  const pod = jsonOf(ok(await call('create_pod', { name: 'ComfyUI-Two', approved_by: 'Lucas' })))
+  assert.equal(pod.models_volume_id, models.id); assert.equal(pod.models_volume_path, '/models-volume'); assert.equal(pod.volume_id, work.id)
+  assert.deepEqual(pod.simulated_request.mounts, { network: [{ volumeId: work.id, path: '/workspace' }, { volumeId: models.id, path: '/models-volume' }] })
+  assert.equal(pod.simulated_request.cloud, 'SECURE')
+  assert.equal(jsonOf(ok(await call('list_pods'))).find((p) => p.id === pod.id).models_volume_id, models.id)
+  // as the pod's PRIMARY volume the same volume is still refused
+  assert.match(textOf(refused(await call('set_default_volume', { volume_id: models.id }))), /is a Models Only volume/)
+  // clean up: the pod, then the setting, then the mark
+  ok(await call('delete_pod', { pod_id: pod.id }))
+  ok(await call('set_configuration', { patch: { models_volume_id: '' } }))
+  assert.equal(jsonOf(ok(await call('get_configuration'))).models_volume, null)
+  writeFileSync(join(dir, 'models-only.json'), JSON.stringify({ version: 1, volumes: [] }))
+  ok(await call('delete_volume', { volume_id: models.id }))
+  ok(await call('delete_volume', { volume_id: work.id }))
+})
+
 test('sync starts the (simulated) copy in this process and sync_status follows it to done', async () => {
   const p = jsonOf(ok(await call('create_pod', { name: 'ComfyUI-Sync', approved_by: 'Lucas' })))
   assert.match(textOf(ok(await call('sync_status', { pod_id: p.id }))), /No sync started/)

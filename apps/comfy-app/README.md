@@ -248,6 +248,17 @@ with their binc-PC paths unchanged. `COMFY_PORT`, `COMFY_SHARED` and
 `COMFY_ARGS` override the defaults (ComfyUI starts with `--cache-lru 1 --disable-smart-memory` so RAM is freed between nodes and runs; set `COMFY_ARGS` to replace it, e.g. `--lowvram`); arguments after the image name go to
 `main.py`. The image never contains models or plates.
 
+**Models volume as a second network volume (docs/ADR-097).** When the pod manager's Models Volume setting is on, the
+pod has two network volumes in one datacenter: the working volume at `/workspace` and the models volume at
+`/models-volume`, and the pod manager sets `MODELS_VOLUME_PATH=/models-volume`. `docker/entrypoint.sh` runs
+`docker/models-volume.sh`, which (when `$MODELS_VOLUME_PATH/comfy-shared/models` exists) writes
+`/tmp/extra_model_paths.models-volume.yaml`, a copy of `extra_model_paths.yaml` whose `base_path` is that folder, and the
+entrypoint passes it BEFORE the working volume's file in `--extra-model-paths-config`. ComfyUI searches a model folder's
+paths in the order they were registered, so the models volume is read first and `/workspace/comfy-shared/models` is the
+fallback. Read only: nothing under `/models-volume` is created or written, and there is no `is_default`, so ComfyUI never
+saves a model there. No mount, or no `comfy-shared/models` on it, and the pod starts on the working volume's models alone
+(the reason is on stderr). Needs an image built from this change (`docker/models-volume.test.sh` checks the script).
+
 On RunPod: the image is pushed to `registry.gitlab.com/bcdevlucas/comfy-workflow/comfy-app:contract-v26`
 (private; `./build.sh --remote --wait` builds and pushes it on GitLab CI next to the registry, so
 the 3 GB torch layer never leaves this Mac; `--push <reference>` after `docker login` is the slow

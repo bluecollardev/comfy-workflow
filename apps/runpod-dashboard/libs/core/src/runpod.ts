@@ -70,6 +70,8 @@ export interface CreatePodInput {
   gpuCount?: number; volumeInGb?: number; containerDiskInGb?: number; ports?: string; volumeMountPath?: string
   env?: Record<string, string>; networkVolumeId?: string; dataCenterId?: string; startSsh?: boolean; supportPublicIp?: boolean
   containerRegistryAuthId?: string
+  /** A second network volume, mounted at `path` besides the working one (docs/ADR-097, "Pods mount the models volume"): in the SAME datacenter. GraphQL's podFindAndDeployOnDemand takes ONE networkVolumeId, so a pod with this is created over REST v2 (`createPodV2`); without it nothing changes. */
+  modelsVolume?: { id: string; path: string }
   /** Hosts whose CUDA version is one of these (RunPod's allowedCudaVersions): a CUDA 13 image needs a host driver that offers it (docs/ADR-030). */
   allowedCudaVersions?: string[]
 }
@@ -90,6 +92,60 @@ export function deployMutation(i: CreatePodInput): string {
   if (i.containerRegistryAuthId) f.push(`containerRegistryAuthId: ${str(i.containerRegistryAuthId)}`)
   if (i.allowedCudaVersions?.length) f.push(`allowedCudaVersions: [${i.allowedCudaVersions.map(str).join(', ')}]`)
   return `mutation { podFindAndDeployOnDemand(input: { ${f.join(', ')} }) { id imageName env machineId machine { podHostId } } }`
+}
+
+/** The body of REST v2's POST /v2/pods (docs.runpod.io/api-reference-v2/pods/create-a-pod) for a pod with TWO network volumes: `mounts.network` is a list of up to 4 { volumeId, path }, every volume in the pod's datacenter, paths that do not overlap.
+ *  Pure, so a test can assert the exact request. Volumes are secure-cloud only, so `cloud` is SECURE; v2 has no `ALL`. The working volume is listed first. */
+export function createBodyV2(i: CreatePodInput): Record<string, unknown> {
+  if (!i.networkVolumeId || !i.modelsVolume) throw new CoreError(400, 'A two-volume pod needs a working volume and a models volume')
+  const ports = (i.ports || '').replace(/ /g, '').split(',').filter(Boolean)
+  const env = i.env && Object.keys(i.env).length ? Object.fromEntries(Object.entries(i.env).map(([k, v]) => [k, String(v)])) : undefined
+  return {
+    name: i.name, image: i.imageName, cloud: 'SECURE',
+    gpu: { id: i.gpuTypeId, count: i.gpuCount ?? 1, ...(i.allowedCudaVersions?.length ? { allowedCudaVersions: i.allowedCudaVersions } : {}) },
+    ...(i.dataCenterId ? { dataCenterIds: [i.dataCenterId] } : {}),
+    ...(i.containerDiskInGb != null ? { disk: i.containerDiskInGb } : {}),
+    ...(ports.length ? { ports } : {}),
+    ...(env ? { env } : {}),
+    startSsh: i.startSsh !== false,
+    ...(i.containerRegistryAuthId ? { registry: i.containerRegistryAuthId } : {}),
+    mounts: { network: [{ volumeId: i.networkVolumeId, path: i.volumeMountPath || '/workspace' }, { volumeId: i.modelsVolume.id, path: i.modelsVolume.path }] },
+  }
+}
+
+/** RFC 9457 problem answer of REST v2: the detail and the list of violations, in one sentence. */
+async function problemText(res: Response): Promise<string> {
+  try { const b = await res.json() as { detail?: string; title?: string; errors?: string[]; message?: string }; return [b.detail || b.message || b.title || '', ...(Array.isArray(b.errors) ? b.errors : [])].filter(Boolean).join('; ') } catch { return '' }
+}
+/** Create a pod over REST v2 (POST /v2/pods), the one way this app mounts two network volumes. 201 = created. v2 answers 400 both for a broken rule and for "no capacity" (docs: no machine-readable code), so a 400 carries the code `v2_400` and the caller may try the next card; 422 (the body does not match the contract) and anything else is a real error. Never repeated after a lost answer: a create must not run twice. */
+export async function createPodV2(input: CreatePodInput, client: RunPodClient = {}): Promise<{ id: string }> {
+  const apiKey = client.apiKey || process.env.RUNPOD_API_KEY
+  if (!apiKey) throw new CoreError(401, 'RUNPOD_API_KEY not set')
+  const base = client.baseUrl || process.env.RUNPOD_API_BASE_URL || 'https://api.runpod.io'
+  const body = createBodyV2(input)
+  const res = await fetchRetrying(() => (client.fetchFn || fetch)(`${base}/v2/pods`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${apiKey}`, 'User-Agent': 'comfy-workflow pod manager' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) }), true)
+  if (res.status === 429) { let t = ''; try { t = await res.text() } catch { /* no body */ } return limited(res, t || 'RunPod answered 429', 'rest') }
+  if (res.status === 401 || res.status === 403) throw new CoreError(res.status, res.status === 401 ? 'Unauthorized request, please check your API key.' : `RunPod refused this request: ${await problemText(res) || 'no access to this pool'}`)
+  if (res.status === 402) throw new CoreError(402, `RunPod: ${await problemText(res) || 'insufficient balance'}`)
+  if (res.status === 400) throw new CoreError(502, `RunPod could not place the pod with both volumes (a broken rule or no capacity on that card): ${await problemText(res) || 'no detail'}`, 'v2_400')
+  if (res.status === 422) throw new CoreError(400, `RunPod rejected the two-volume create request: ${await problemText(res) || 'the body does not match its contract'}`)
+  if (res.status !== 201 && res.status !== 200) throw new CoreError(502, `RunPod answered ${res.status} creating the pod${await problemText(res).then((t) => (t ? `: ${t}` : ''))}`)
+  rl.noteOk('rest'); rl.invalidate('|pod'); rl.invalidate('|volumes')
+  const pod = await res.json() as { id?: string }
+  if (!pod?.id) throw new CoreError(500, 'Failed to create pod')
+  return { id: pod.id }
+}
+
+/** The network volumes mounted on a pod, from REST v2's pod record (`mounts.network`): [] when RunPod lists none, null when the record has no mounts block at all (cannot tell). */
+export async function podNetworkMounts(id: string, client?: RunPodClient): Promise<{ volumeId: string; path: string }[] | null> {
+  const r = await rest<{ mounts?: { network?: { volumeId: string; path: string }[] } }>(`/pods/${encodeURIComponent(id)}`, client)
+  if (!r?.mounts) return null
+  return Array.isArray(r.mounts.network) ? r.mounts.network.map((m) => ({ volumeId: m.volumeId, path: m.path })) : []
+}
+/** Mount one more network volume on an existing pod (PATCH /v2/pods/{id} with `mounts.network`, docs: "Update a Pod"): the other mounts are left as they are. */
+export async function mountNetworkVolume(id: string, volumeId: string, path: string, client?: RunPodClient): Promise<void> {
+  await rest(`/pods/${encodeURIComponent(id)}`, client, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mounts: { network: [{ volumeId, path }] } }) })
+  rl.invalidate('|pod')
 }
 
 export interface RawPod {

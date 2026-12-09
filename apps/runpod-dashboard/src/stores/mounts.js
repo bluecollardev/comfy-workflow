@@ -28,7 +28,7 @@ export const useMountsStore = defineStore('mounts', () => {
     const c = config.value
     if (!c) return ''
     const mapped = folders.value.filter((f) => f.local).length
-    return (c.network_volume_id ? t('form.summaryVolume', { id: c.network_volume_id, path: c.mount_path }) : t('form.summaryNoVolume')) + ', ' + t('form.summaryMapped', { mapped, total: folders.value.length, links: links.value.length })
+    return (c.network_volume_id ? t('form.summaryVolume', { id: c.network_volume_id, path: c.mount_path }) : t('form.summaryNoVolume')) + (c.network_volume_id && c.models_volume_id ? ', ' + t('form.summaryModelsVolume', { id: c.models_volume_id }) : '') + ', ' + t('form.summaryMapped', { mapped, total: folders.value.length, links: links.value.length })
   })
 
   async function load() {

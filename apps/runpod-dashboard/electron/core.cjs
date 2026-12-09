@@ -75,7 +75,7 @@ async function toolBlocks(c, catalogs) {
 const TABLE = {
   mounts: {
     get: (c) => c.mounts.payload(c.mounts.load()),
-    put: (c, cfg) => c.mounts.put(cfg),
+    put: async (c, cfg) => { await c.modelsmount.verifyChange(cfg); return c.mounts.put(cfg) },   // docs/ADR-097: a new models volume is checked against RunPod (same datacenter as the working volume) before it is saved
     preview: (c, cfg) => c.mounts.preview(cfg),
     outputInfo: (c, typed) => c.mounts.outputInfo(typed === undefined || typed === null ? undefined : String(typed)),   // docs/ADR-095: a read: the folder, why not, free space
     reset: (c) => c.mounts.payload(c.mounts.reset()),
@@ -155,7 +155,7 @@ const TABLE = {
     dropInterrupted: (c, name) => c.podpull.dropInterrupted(name),
     reattach: (c, name) => c.podpull.reattach(name),   // follow a fetch the app lost (or could not reach) on its pod again (ADR-042 section 17)
     cancel: (c, id) => c.podpull.cancel(id),
-    changes: (c, o) => c.journal.list({ volume_id: (o && o.volume_id) || c.mounts.load().shared_volume_id || c.mounts.load().network_volume_id, since: o && o.since, prefix: o && o.prefix, limit: o && o.limit }),   // ADR-046: the volume's change feed (read-only, no pod)
+    changes: (c, o) => c.journal.list({ volume_id: (o && o.volume_id) || c.mounts.load().shared_volume_id || c.mounts.load().models_volume_id || c.mounts.load().network_volume_id, since: o && o.since, prefix: o && o.prefix, limit: o && o.limit }),   // ADR-046: the volume's change feed (read-only, no pod)
     erasable: (c) => Object.entries(c.podpull.ERASABLE).map(([key, e]) => ({ key, label: e.label, path: e.path })),
   },
   autosync: {   // docs/ADR-046: pull a volume's changes (and push this PC's) by themselves; all answers are plain JSON
@@ -387,10 +387,10 @@ const TABLE = {
   models: {   // docs/ADR-042: Hugging Face onto the Shared volume
     search: (c, q) => c.hf.search(String(q || '')),
     files: (c, repo, revision) => c.hf.files(String(repo || ''), revision || 'main'),
-    fetch: (c, volumeId, items) => c.podpull.fetchModels(volumeId || c.mounts.load().shared_volume_id || c.mounts.load().network_volume_id, items || [], {}),
-    status: (c, volumeId) => c.podpull.modelsOnVolume(volumeId || c.mounts.load().shared_volume_id || c.mounts.load().network_volume_id),
+    fetch: (c, volumeId, items) => c.podpull.fetchModels(volumeId || c.mounts.load().shared_volume_id || c.mounts.load().models_volume_id || c.mounts.load().network_volume_id, items || [], {}),
+    status: (c, volumeId) => c.podpull.modelsOnVolume(volumeId || c.mounts.load().shared_volume_id || c.mounts.load().models_volume_id || c.mounts.load().network_volume_id),
     folders: (c) => [...c.hf.FOLDERS],
-    delete: (c, volumeId, items, confirmed) => c.podpull.deleteModels(volumeId || c.mounts.load().shared_volume_id || c.mounts.load().network_volume_id, items || [], { confirmed: confirmed === true }),   // ADR-042 section 15: the window has asked first
+    delete: (c, volumeId, items, confirmed) => c.podpull.deleteModels(volumeId || c.mounts.load().shared_volume_id || c.mounts.load().models_volume_id || c.mounts.load().network_volume_id, items || [], { confirmed: confirmed === true }),   // ADR-042 section 15: the window has asked first
   },
   wanted: {   // docs/ADR-042 section 12: the wanted-models list (names, not weights), loadable onto a Shared volume anywhere
     list: (c) => c.wantedmodels.list(),

@@ -8,6 +8,8 @@
 #   COMFY_ARGS    arguments for main.py; default "--cache-lru 1 --disable-smart-memory" (frees node outputs and models, so RAM
 #                 does not grow until the container is OOM-killed). Set it to replace them, e.g. "--lowvram", or "" for none.
 #   COMFY_LINKS   "path=target;..." symlinks to make binc-PC paths resolve on the volume (see below)
+#   MODELS_VOLUME_PATH  where the pod manager mounted the models volume, the pod's second network volume (docs/ADR-097; empty = none). ComfyUI then reads models from
+#                 $MODELS_VOLUME_PATH/comfy-shared/models first and from the working volume's comfy-shared/models second (docker/models-volume.sh). Read only.
 #   S3_PULL       "bucket/prefix=/local/dir;..." pulled from S3 at start, in the background (see below)
 #   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, S3_ENDPOINT   credentials for S3_PULL (endpoint only for non-AWS)
 # Anything passed to the container after the image name is appended too.
@@ -55,6 +57,10 @@ fi
 # Node packs a round ships with its shots (<round>/<shot>/nodes/<pack>): linked into custom_nodes BEFORE ComfyUI starts, so a pod that starts after the
 # pull needs no restart. One the image already has, byte for byte, is skipped. Never stops the start (docker/round-nodes.sh, ADR-040).
 [ -x /opt/comfy-app/round-nodes.sh ] && /opt/comfy-app/round-nodes.sh || true
+# The models volume (ADR-097): a second extra-model-paths file, listed BEFORE the working volume's so its models win. Empty when there is no such mount.
+MODELS_YAML=""
+[ -x /opt/comfy-app/models-volume.sh ] && MODELS_YAML="$(/opt/comfy-app/models-volume.sh || true)"
+EMP="${MODELS_YAML:+$MODELS_YAML }/opt/comfy-app/extra_model_paths.yaml"
 TREE="${PROJECT_ROOT:-/workspace/project}"
 [ -e "$TREE" ] || echo "note: $TREE is not present; corrosion graphs will not find the project tree" >&2
 cd /opt/ComfyUI
@@ -71,7 +77,7 @@ for ((k = 1; k < INSTANCES; k++)); do
   CUDA_VISIBLE_DEVICES="$k" python main.py --listen 0.0.0.0 --port "$((PORT + k))" \
     --input-directory "$SHARED/input" --output-directory "$SHARED/output" \
     --temp-directory "/tmp/comfy-$k" --user-directory "/opt/ComfyUI/user-$k" \
-    --extra-model-paths-config /opt/comfy-app/extra_model_paths.yaml $EXTRA > "/var/log/comfy-$k.log" 2>&1 &
+    --extra-model-paths-config $EMP $EXTRA > "/var/log/comfy-$k.log" 2>&1 &
   echo "ComfyUI instance $((k + 1)) of $INSTANCES on GPU $k, port $((PORT + k))"
 done
 [ "$INSTANCES" -gt 1 ] && export CUDA_VISIBLE_DEVICES=0
@@ -79,5 +85,5 @@ done
 exec python main.py --listen 0.0.0.0 --port "$PORT" \
   --input-directory "$SHARED/input" \
   --output-directory "$SHARED/output" \
-  --extra-model-paths-config /opt/comfy-app/extra_model_paths.yaml \
+  --extra-model-paths-config $EMP \
   ${COMFY_ARGS-"--cache-lru 1 --disable-smart-memory"} "$@"

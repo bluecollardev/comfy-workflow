@@ -18,6 +18,7 @@ import * as foreignpaths from './foreignpaths.js'
 import * as modelsonly from './modelsonly.js'
 import * as podconfigs from './podconfigs.js'
 import * as podvolume from './podvolume.js'
+import * as modelsmount from './modelsmount.js'
 import * as nodecheck from './nodecheck.js'
 import * as shots from './shots.js'
 import * as outputruns from './outputruns.js'
@@ -377,7 +378,7 @@ async function runOne(i: Internal, r: RunResult, base: string, o: RunOpts, fetch
   note(i, 'Converting the graph to an API graph', r.path); r.stage = 'load'
   const { api, models, foreign, rewrites, ui } = await apiGraph(i.job.pod_id, r.path, base, o, fetchFn)
   for (const f of foreign ?? []) note(i, `Model path from another machine rewritten: ${f}`, r.path, 'warn')
-  const absent = await foreignpaths.missingOnVolume(podvolume.recall(i.job.pod_id), rewrites ?? [])   // the model is not there: say so now, not after the node fails on the pod
+  const absent = await foreignpaths.missingOnVolume(modelsmount.podVolumes(i.job.pod_id), rewrites ?? [])   // the model is not there: say so now, not after the node fails on the pod
   if (absent.length) { r.stage = 'load'; throw new CoreError(409, foreignpaths.missingText(absent)) }
   if (models) { r.models = models; note(i, `Pod models applied: ${models.join('; ')}`, r.path) }
   await checkNodes(i, r, base, api, o, fetchFn)

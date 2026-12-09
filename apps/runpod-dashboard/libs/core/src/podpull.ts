@@ -860,7 +860,7 @@ async function runTemporary(i: Internal, opts: Opts) {
     if (j.kind === 'pull' && !viaSsh) env.S3_PULL = s3PullFor(j.round); else delete env.S3_PULL   // a delete never carries a pull (or the keys podOverrides adds for one)
     // The cheapest free card can be taken between the plan and the create ("No card available"): try the next free card of the volume's datacenter, then the app's own choice.
     const onVol = opts.volumeId && p.volume ? { network_volume_id: p.volume.id, ...(p.volume.datacenter ? { data_center_id: p.volume.datacenter } : {}) } : {}   // a job on another volume than the default one
-    const base = { name, round: j.round, image: 'configured', cuda_match: false, idle_stop_minutes: p.ceiling_minutes, config: { ...cfg, ...onVol, env } } as const
+    const base = { name, round: j.round, image: 'configured', cuda_match: false, idle_stop_minutes: p.ceiling_minutes, config: { ...cfg, ...onVol, models_volume_id: '', env } } as const   // a short-lived service pod works on one volume: never the models volume as a second mount (docs/ADR-097)
     let created: Awaited<ReturnType<typeof pods.create>> | null = adopted ? ({ id: adopted.id, name: adopted.name } as Awaited<ReturnType<typeof pods.create>>) : null
     if (adopted) j.lines.push(`taking over the pod ${adopted.name} (${adopted.id}) that was already pulling this round`)
     if (!created) created = await createTempPod(p, base, opts, cfg)
@@ -1030,7 +1030,7 @@ async function runCloneRsync(i: Internal, opts: Opts) {
     const p = await plan(label, { ...opts, volumeId: vol.id, route: 'temporary', sizeOf: () => ({ files: 0, bytes: 0 }) })
     const name = `${POD_PREFIX}clone-${side}-${vol.id}-${String(new Date().getMonth() + 1).padStart(2, '0')}${String(new Date().getDate()).padStart(2, '0')}`.slice(0, 60)
     const env: Record<string, string> = { ...cfg.env }; delete env.S3_PULL
-    const base = { name, image: 'configured', cuda_match: false, idle_stop_minutes: Math.max(120, p.ceiling_minutes), config: { ...cfg, network_volume_id: vol.id, ...(vol.datacenter ? { data_center_id: vol.datacenter } : {}), env } }
+    const base = { name, image: 'configured', cuda_match: false, idle_stop_minutes: Math.max(120, p.ceiling_minutes), config: { ...cfg, network_volume_id: vol.id, models_volume_id: '', ...(vol.datacenter ? { data_center_id: vol.datacenter } : {}), env } }   // one volume only (docs/ADR-097)
     tempAdd({ round: label, kind: 'clone', name, pod_id: null, volume: vol.id, created_at: new Date().toISOString(), approved_by: APPROVED_BY })
     const created = await createTempPod(p, base, opts, cfg)
     tempSetId(name, created.id); made.push({ id: created.id, name }); j.lines.push(`${side === 'src' ? 'source' : 'target'} pod ${created.id} on ${vol.name}`)

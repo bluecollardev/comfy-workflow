@@ -6,6 +6,7 @@
 import { bad } from './errors.js'
 import * as hf from './hf.js'
 import * as mounts from './mounts.js'
+import * as modelsmount from './modelsmount.js'
 import * as podpull from './podpull.js'
 import * as pods from './pods.js'
 import * as wanted from './wanted.js'
@@ -44,7 +45,7 @@ export function remove(keys: string[], all = false) {
 export async function addPullList(o: { csv?: string; volume_id?: string }, opts: PullOpts = {}) {
   let text = o.csv
   if (text === undefined || text === '') {
-    const vol = (o.volume_id || mounts.load().shared_volume_id || mounts.load().network_volume_id || '').trim()
+    const vol = (o.volume_id || modelsmount.modelsTarget(mounts.load())).trim()
     if (!vol) throw bad('No volume: pass volume_id, choose the Shared volume, or paste the CSV.')
     text = (await podpull.readVolumeText(vol, BINC_LIST, opts)) ?? undefined
     if (text === undefined) throw bad('The volume cannot be read over S3 from here (no S3 keys, or its datacenter has no S3 API): paste the CSV text instead.')
@@ -54,7 +55,7 @@ export async function addPullList(o: { csv?: string; volume_id?: string }, opts:
   return { ...add(entries), skipped }
 }
 
-const VOLUME = (v?: string) => (v || mounts.load().shared_volume_id || mounts.load().network_volume_id || '').trim()
+const VOLUME = (v?: string) => (v || modelsmount.modelsTarget(mounts.load())).trim()   // the Shared volume, else the pods' models volume (docs/ADR-097), else the default one
 const WEIGHT = /\.(safetensors|gguf|pth)$/i
 /** Record what a volume holds under models/ (S3, no cost): weight files over 1 MB, with the repo and path of an entry already in the list kept, else with no repo. */
 export async function saveInstalled(volumeId?: string, opts: PullOpts = {}) {

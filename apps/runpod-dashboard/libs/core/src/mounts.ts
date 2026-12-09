@@ -241,6 +241,8 @@ export interface MountsConfig {
   /** The model files wanted on a Shared volume, as Hugging Face coordinates (ADR-042 section 12); travels in the export, tied to no volume */
   wanted_models: wanted.WantedModel[]
   network_volume_id: string
+  /** docs/ADR-097, "Pods mount the models volume": a second network volume, mounted on every pod made under this configuration at /models-volume, from which ComfyUI reads the shared models first (the working volume's comfy-shared/models is the fallback). '' = off. Must be in the SAME datacenter as `network_volume_id` (checked when a pod is made and when the setting is saved from the window or MCP); normally a Models Only volume. */
+  models_volume_id: string
   mount_path: string
   data_center_id: string
   links: Link[]
@@ -349,6 +351,7 @@ export function defaults(): MountsConfig {
     volume_order: [],
     wanted_models: [],
     network_volume_id: '',
+    models_volume_id: '',
     mount_path: '/workspace',
     data_center_id: '',
     links: [],
@@ -425,6 +428,7 @@ export function normalize(data: Partial<MountsConfig>): MountsConfig {
     required: { ...d.required, ...(data.required || {}) },
     image: data.image ?? d.image,
     registry_auth_id: (data.registry_auth_id ?? '').trim(),
+    models_volume_id: typeof data.models_volume_id === 'string' ? data.models_volume_id.trim() : '',   // an older saved configuration has none: off
     idle_stop_minutes: data.idle_stop_minutes ?? d.idle_stop_minutes,
     wanted_models: wanted.normalizeList(data.wanted_models),
     volume_order: normalizeVolumeOrder(data.volume_order),
@@ -826,7 +830,12 @@ export function linksEnv(links: Link[]): string {
   return links.map((l) => `${l.path}=${l.target}`).join(';')
 }
 
-export interface PodOverrides { env: Record<string, string>; network_volume_id?: string; volume_mount_path?: string; data_center_id?: string; registry_auth_id?: string }
+export interface PodOverrides { env: Record<string, string>; network_volume_id?: string; volume_mount_path?: string; data_center_id?: string; registry_auth_id?: string; models_volume_id?: string; models_volume_path?: string }
+
+/** Where the second (models) network volume is mounted on a pod, and where the image looks for the models on it (docs/ADR-097). A top-level folder of its own: RunPod rejects mounts whose paths overlap, so it cannot sit under /workspace. */
+export const MODELS_VOLUME_PATH = '/models-volume'
+export const MODELS_VOLUME_MODELS = `${MODELS_VOLUME_PATH}/comfy-shared/models`
+const VOLUME_ID_SHAPE = /^[A-Za-z0-9_-]{3,64}$/
 
 /** ComfyUI's memory flags for every pod: free each node's output once it is used and unload models after a run, so system RAM
  *  does not climb until the container is OOM-killed (exit 137). A pod's own COMFY_ARGS (even empty) replaces it; add --lowvram there. */
@@ -846,6 +855,7 @@ export function podOverrides(cfg: MountsConfig): PodOverrides {
   const out: PodOverrides = { env }
   if (cfg.network_volume_id) { out.network_volume_id = cfg.network_volume_id; out.volume_mount_path = cfg.mount_path || '/workspace' }
   if (cfg.data_center_id) out.data_center_id = cfg.data_center_id
+  if (cfg.network_volume_id && cfg.models_volume_id) { out.models_volume_id = cfg.models_volume_id; out.models_volume_path = MODELS_VOLUME_PATH; env.MODELS_VOLUME_PATH ??= MODELS_VOLUME_PATH }
   if (cfg.registry_auth_id) out.registry_auth_id = cfg.registry_auth_id
   return out
 }
@@ -885,6 +895,7 @@ export function validate(cfg: MountsConfig): MountsConfig {
     if (c.container && !c.container.startsWith('/')) throw bad(`${c.name}: the pod path is absolute, not ${JSON.stringify(c.container)}`)
   }
   validateContainers(cfg)
+  validateModelsVolume(cfg)
   if (cfg.output_folder) { const no = outputFolderProblem(cfg.output_folder, cfg); if (no) throw bad(no) }
   linksEnv(allLinks(cfg))
   if (cfg.default_gpu !== gpus.AUTO && !(cfg.default_gpu in gpus.GPUS)) throw bad(`default_gpu is auto or one of ${Object.keys(gpus.GPUS).join(', ')}, not ${JSON.stringify(cfg.default_gpu)}`)
@@ -909,6 +920,17 @@ export function validate(cfg: MountsConfig): MountsConfig {
     ports.add(e.port)
   }
   return cfg
+}
+
+/** The shape of the second volume (docs/ADR-097): an id, not the working volume, with a working volume beside it, and a working mount path that does not run into /models-volume. Its datacenter and Models Only mark need RunPod and are checked when a pod is made (modelsmount.check). */
+function validateModelsVolume(cfg: MountsConfig): void {
+  const id = cfg.models_volume_id
+  if (!id) return
+  if (!VOLUME_ID_SHAPE.test(id)) throw bad(`models_volume_id is a RunPod network volume id (letters, digits, - and _), not ${JSON.stringify(id)}; empty turns it off`)
+  if (!cfg.network_volume_id) throw bad('models_volume_id needs the working volume too: set network_volume_id (the Volume ID) first, in the same datacenter')
+  if (id === cfg.network_volume_id) throw bad('models_volume_id is the same volume as network_volume_id: a pod mounts the working volume at its mount path and the models volume as a second, different volume')
+  const base = (cfg.mount_path || '/workspace').replace(/\/+$/, '') || '/'
+  if (base === MODELS_VOLUME_PATH || base.startsWith(`${MODELS_VOLUME_PATH}/`) || MODELS_VOLUME_PATH.startsWith(`${base}/`) || base === '/') throw bad(`mount_path ${base} overlaps ${MODELS_VOLUME_PATH}, where the models volume is mounted: RunPod refuses mounts that overlap`)
 }
 
 /** The changed pod paths of the built-in folders (docs/ADR-095): under the mount path, and not on top of another folder. */
