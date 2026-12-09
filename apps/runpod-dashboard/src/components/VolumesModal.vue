@@ -91,7 +91,7 @@
           </div>
         </div>
         <div v-if="v.models_only" v-show="!collapsed[v.id]" class="form-text mt-2 mb-0" data-testid="volume-models-only-note"><i class="fa-solid fa-lock me-1"></i>{{ $t('volumes.modelsOnlyNoRules') }}</div>
-        <VolumeSyncRules v-else-if="volForms[v.id]" v-show="!collapsed[v.id]" :volume="v" :volumes="store.targets" :storages="sendStorages" :settings="volAuto[v.id] || null" :rules="rules" :form="volForms[v.id]" @changed="refreshRules" />
+        <VolumeSyncRules v-else-if="volForms[v.id]" v-show="!collapsed[v.id]" :volume="v" :storages="sendStorages" :settings="volAuto[v.id] || null" :rules="rules" :form="volForms[v.id]" @changed="refreshRules" />
       </div>
       </template>
       <template v-if="r.kind === 'storage'"><div v-for="s in [r.item]" :key="s.id" class="list-group-item" :class="{ 'vol-over': overId === s.id && dragId !== s.id, 'opacity-50': dragId === s.id }" data-testid="volume-storage" :data-id="s.id" @dragover="dragOver($event, s.id)" @drop.prevent="dropRow(s.id)">   <!-- an S3-compatible storage adapter: laid out like a volume row, read-only here -->

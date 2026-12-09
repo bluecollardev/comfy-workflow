@@ -26,9 +26,6 @@
           <div class="d-flex align-items-center gap-2 small py-1 text-body-secondary" data-testid="volume-pull-notbuilt" data-kind="local" :data-event="ev">
             <input type="checkbox" class="form-check-input mt-0" disabled /><span>{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</span><span class="badge text-bg-secondary fw-normal">{{ $t('syncTargets.notBuilt') }}</span>
           </div>
-          <div v-for="v in otherVolumes" :key="v.id" class="d-flex align-items-center gap-2 small py-1 text-body-secondary" data-testid="volume-pull-notbuilt" data-kind="volume" :data-id="v.id" :data-event="ev">
-            <input type="checkbox" class="form-check-input mt-0" disabled /><span>{{ $t('volumes.rulesSendsVolume', { name: v.name || v.id }) }}</span><span class="badge text-bg-secondary fw-normal">{{ $t('syncTargets.notBuilt') }}</span>
-          </div>
         </div>
       </div>
       <div class="col-12 col-xl-6" data-testid="sync-push">
@@ -57,9 +54,6 @@
             <input :id="`ve-${volume.id}-${ev}-local`" type="checkbox" class="form-check-input mt-0" :checked="hasLocal(ev)" :disabled="busy" data-testid="volume-event-local-tick" :data-event="ev" @change="tickLocal(ev, $event.target)" />
             <label class="mb-0" :for="`ve-${volume.id}-${ev}-local`">{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</label>
           </div>
-          <div v-for="v in otherVolumes" :key="v.id" class="d-flex align-items-center gap-2 small py-1 text-body-secondary" data-testid="volume-event-notbuilt" data-kind="volume" :data-id="v.id" :data-event="ev">
-            <input type="checkbox" class="form-check-input mt-0" disabled /><span>{{ $t('volumes.rulesSendsVolume', { name: v.name || v.id }) }}</span><span class="badge text-bg-secondary fw-normal">{{ $t('syncTargets.notBuilt') }}</span>
-          </div>
         </div>
       </div>
     </div>
@@ -80,7 +74,7 @@
 <script setup>
 /**
  * VolumeSyncRules: a RunPod volume's Configure Sync in two blocks (docs/ADR-069 amendment). Push (leaves this volume): Generated, Approved, Published -> storages (syncrules, built), and On Change -> This PC
- * (Auto Sync's pull flag). Pull (arrives at this volume): On Change from This PC (Auto Sync's push flag); Generated, Approved, Pod Started from storages, volumes, This PC: not built, disabled.
+ * (Auto Sync's pull flag). Pull (arrives at this volume): On Change from This PC (Auto Sync's push flag); Generated, Approved, Pod Started from storages and This PC: not built, disabled. Volume to volume copy is not built and is not listed (v1.11.14).
  */
 import { computed, onMounted, ref } from 'vue'
 import CollapsibleSection from './CollapsibleSection.vue'
@@ -90,7 +84,7 @@ import { setFlag } from '../utils/volumeautosync'
 import { errorText } from '../stores/toast'
 import { t } from '../i18n'
 
-const props = defineProps({ volume: { type: Object, required: true }, volumes: { type: Array, default: () => [] }, storages: { type: Array, default: () => [] }, settings: { type: Object, default: null }, /** this volume's Auto Sync form, owned by the window (its one Save writes it) */ form: { type: Object, required: true }, rules: { type: Object, default: () => ({}) } })
+const props = defineProps({ volume: { type: Object, required: true }, storages: { type: Array, default: () => [] }, settings: { type: Object, default: null }, /** this volume's Auto Sync form, owned by the window (its one Save writes it) */ form: { type: Object, required: true }, rules: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['changed'])
 const PUSH = ['generated', 'approved', 'published'], PULL = ['generated', 'approved', 'pod_started']
 const busy = ref(false), error = ref(''), newest = ref(null)
@@ -108,7 +102,6 @@ async function tickLocal(ev, box) {
 const has = (ev, id) => list(ev).some((d) => d.id === id)
 // no rule of its own for an event: the All Volumes rules (volume '*') apply, said once
 const inherited = (ev) => !(own.value?.[ev] || []).length && (props.rules['*']?.[ev] || []).length > 0
-const otherVolumes = computed(() => props.volumes.filter((v) => v.id !== props.volume.id && !v.models_only))   // a Models Only volume is never a destination (docs/ADR-097)
 const destinations = computed(() => PUSH.some((ev) => effective(ev).some((d) => d.type === 'storage' || d.type === 'local')))
 const count = computed(() => PUSH.reduce((n, ev) => n + list(ev).length + (hasLocal(ev) ? 1 : 0), 0))
 const summary = computed(() => `${t(props.settings?.enabled ? 'volumes.rulesAutoOn' : 'volumes.rulesAutoOff')}${newest.value ? ` (${newest.value.state})` : ''} · ${t('volumes.rulesRulesCount', { n: count.value })}`)

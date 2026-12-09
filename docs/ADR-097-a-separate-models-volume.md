@@ -120,3 +120,30 @@ that), and making it larger. RunPod's own console can still delete it: the mark 
 - Protection against deletion outside this app (RunPod's console, another PC with its own config folder,
   the RunPod API with the key). The mark file is per PC: marking on one Mac does not mark on another.
 - The Wasabi bucket `bincvfx-models` is untouched and unused.
+
+## Amendment 2026-12-09 (v1.11.14): nothing is pulled from it by Auto Sync, and no "Copy to volume" rows
+
+Owner: "Pull from models-eu-ro-1" must not be offered under Auto Sync (When a Volume Changes).
+
+**No standing pull.** This PC's Configure Sync (`LocalSyncRules`) takes its volume list from the destination
+list, so a marked volume already had no Pull from, Push to, Mapped Folders Too or event-tick row; the panel now
+filters `models_only` itself, and the browser specs cover both panels, marked and unmarked. The core now also
+refuses and skips: `autosyncstore.write` throws the 409 `models_only` "Models Only: nothing is pulled from it"
+when a volume's entry (or a pod known to be on it) is saved with Auto Sync on and Pull on (turning it off, or
+on with Pull and Push off, is allowed; the MCP `auto_sync set_volume` and `set` go through it, and so does a
+configuration's `auto_sync`). A pull saved before the mark, or arriving later, is **kept as saved and
+skipped**: `autosync.ts` does not read the volume's journal or listing for a pull of a marked volume (the
+pod tick, the catch-up when Auto Sync is turned on, the fast path after a run, the volume-to-storage change feed
+and the reconciler's volume list), shows "Models Only: nothing is pulled from it" on the item, and writes one
+History line (`auto sync pull skipped`) per volume until it is unmarked. Unmarking resumes it. Still allowed, as
+one-off jobs and reads: the Sync window from it, Browse, Clone from it, Fetch onto it, and a person's Sync Now.
+
+**Not built, not listed.** Volume to volume copy is not built, so the disabled "Copy to volume: {name} / Not
+built yet" rows (Configure Sync's Push and Pull lists on a volume, the Sync window's To list) are removed for every
+volume (locale `volumes.rulesSendsVolume` deleted). The To list keeps this volume as the route's own target and
+as "This is the source". Everything else marked Not Built Yet stays (see ADR-067 and ADR-069, whose "volume
+shown disabled" is superseded for volumes).
+
+**Gaps.** The per-event rules (Generated, Approved, Published to This PC or a storage, `syncrules`) are not
+refused for a marked volume: it never receives outputs, so they cannot fire. A person's Sync Now on a pod whose
+volume is marked still pulls.

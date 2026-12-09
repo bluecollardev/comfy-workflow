@@ -258,6 +258,18 @@ const outputPath = (f: string | { filename?: string; subfolder?: string; type?: 
 }
 const underDirs = (p: string, dirs: string[]) => dirs.includes(p.split('/')[0])
 
+/**
+ * docs/ADR-097 (v1.11.14): a standing Auto Sync pull never reads a Models Only volume. A pull saved for a volume that was marked afterwards is skipped here (the saved setting stays, nothing is deleted),
+ * with ONE History line per volume for as long as it stays marked. Returns whether this volume is marked.
+ */
+const modelsOnlyNoted = new Set<string>()
+function skipsModelsOnly(volumeId: string): boolean {
+  if (!volumeId) return false
+  if (!modelsonly.is(volumeId)) { modelsOnlyNoted.delete(volumeId); return false }
+  if (!modelsOnlyNoted.has(volumeId)) { modelsOnlyNoted.add(volumeId); history.record({ kind: 'change', area: 'volume', action: 'auto sync pull skipped', what: volumeId, detail: 'Models Only: nothing is pulled from it. The saved Auto Sync setting is kept and does nothing while the volume is marked.' }) }
+  return true
+}
+
 async function cycle(podId: string, mode: Mode): Promise<void> {
   if (isGone(podId)) { noteGone(podId); return }
   const rt = rtOf(podId), st = store.get(podId), s = store.loadState()
@@ -275,6 +287,7 @@ async function cycle(podId: string, mode: Mode): Promise<void> {
       fail(rt, 'This pod has no network volume to follow: set one in its configuration.'); return
     }
     rt.item.volume_id = vol; rt.item.pod_name = deps.podName(podId)
+    if (mode !== 'now' && skipsModelsOnly(vol)) { Object.assign(rt.item, { state: 'idle', error: '', summary: 'Models Only: nothing is pulled from it' }); return }   // a person's Sync Now is a one-off and still reads it
     // a pod following its volume brings files here only when This PC is one of the volume's Push destinations (a person's Sync Now still does)
     if (mode !== 'now' && store.via(podId) === 'volume' && !deps.sendsTo(vol).local) { Object.assign(rt.item, { state: 'idle', error: '', summary: "This PC is not ticked in the volume's Push" }); return }
     const root = deps.localRoot(podId) ?? '', to = deps.localOutput(podId), dirs = deps.pullDirs(podId)
@@ -484,7 +497,7 @@ export async function catchUp(podId: string, o: { baselineOnly?: boolean } = {})
   rt.busy = true
   try {
     const vol = await deps.volumeOf(podId)
-    if (!vol) return
+    if (!vol || skipsModelsOnly(vol)) return
     const key = `${vol}:${podId}`
     if (!store.loadState().cursors[key]) { const t = await withDeadline(deps.tail(vol), PLAN_TIMEOUT_MS, 'The change journal'); store.updateState((x) => { x.cursors[key] = t }) }
     await withDeadline(deps.reconcile(vol, extraDirs(podId)), PLAN_TIMEOUT_MS, 'The volume listing').catch(() => undefined)
@@ -511,6 +524,7 @@ export function notifyOutputs(podId: string, _volumeId: string | null | undefine
     if (_volumeId) store.setPodVolume(podId, _volumeId); else noteSeen(podId)   // the output event names the volume: a pod on an enabled volume works from the first file
     const st = store.get(podId)
     if (!st.enabled || !st.pull || store.loadState().paused) return false
+    if (skipsModelsOnly(store.podVolumeOf(podId))) return false
     const paths = (files ?? []).map(outputPath).filter((p): p is string => !!p).filter((p) => { try { journal.sharedPath(p); return true } catch { return false } })
     if (!paths.length || !underDirs(paths[0], deps.pullDirs(podId))) return false
     const rt = rtOf(podId)
@@ -647,7 +661,7 @@ let ticking = false
 const storageBusy = new Set<string>(), storageRetry = new Map<string, number>()
 /** The volumes whose Push switch is on and whose Push names a storage. */
 const storageVolumes = (): { volume_id: string; storages: string[] }[] =>
-  Object.entries(store.volumeEntries()).filter(([, s]) => s.enabled && s.pull).map(([volume_id]) => ({ volume_id, storages: deps.sendsTo(volume_id).storages })).filter((v) => v.storages.length)
+  Object.entries(store.volumeEntries()).filter(([id, s]) => s.enabled && s.pull && !skipsModelsOnly(id)).map(([volume_id]) => ({ volume_id, storages: deps.sendsTo(volume_id).storages })).filter((v) => v.storages.length)
 /** What changed under output/ since the last look goes to the volume's storages. Only changes after it was switched on; additive; the cursor moves when everything landed. */
 export async function storageCycle(volumeId: string, storages: string[]): Promise<void> {
   if (storageBusy.has(volumeId) || store.loadState().paused || deps.now() < (storageRetry.get(volumeId) ?? 0)) return
@@ -705,7 +719,7 @@ let timer: ReturnType<typeof setInterval> | null = null
 export function start(everyMs = TICK_MS): void {
   changes.start(() => {
     const by = new Map<string, Set<string>>()
-    for (const { pod_id } of store.enabledPods()) { const v = syncrun.volumeIdFor(pod_id); if (v) { const s = by.get(v) ?? new Set(); extraDirs(pod_id).forEach((d) => s.add(d)); by.set(v, s) } }
+    for (const { pod_id } of store.enabledPods()) { const v = syncrun.volumeIdFor(pod_id); if (v && !modelsonly.is(v)) { const s = by.get(v) ?? new Set(); extraDirs(pod_id).forEach((d) => s.add(d)); by.set(v, s) } }
     for (const v of storageVolumes()) if (!by.has(v.volume_id)) by.set(v.volume_id, new Set())   // looked at even with no pod
     return [...by].map(([volume_id, s]) => ({ volume_id, extra: [...s] }))
   })
@@ -762,7 +776,7 @@ export function volumeStatus(volumeId: string): { paused: boolean; volume_id: st
 /** Forget the live pod list and the items (tests). */
 export function forgetLive(): void { rts.clear(); live.clear(); liveAt = 0; liveTried = 0; goneLogged.clear(); volTried = 0; volLooking.clear(); volMissed.clear() }
 /** Forget the runtime memory (tests). */
-export function reset(): void { stop(); rts.clear(); live.clear(); liveAt = 0; liveTried = 0; goneLogged.clear(); feedRing.length = 0; feedSeen.clear(); volTried = 0; volLooking.clear(); volMissed.clear(); store.resetMemory(); setDeps(null) }
+export function reset(): void { stop(); rts.clear(); live.clear(); liveAt = 0; liveTried = 0; goneLogged.clear(); modelsOnlyNoted.clear(); feedRing.length = 0; feedSeen.clear(); volTried = 0; volLooking.clear(); volMissed.clear(); store.resetMemory(); setDeps(null) }
 
 // ----- the sync explorer's view of the watchers (docs/ADR-046, "Sync explorer and logs") -----
 

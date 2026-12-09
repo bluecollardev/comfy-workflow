@@ -6,6 +6,8 @@
  *   reset cannot change it. Only the window writes it (`set`): no MCP tool may call that.
  * - Such a volume is never a DESTINATION: outputs, event copies, auto sync, publishing, pushes, imports and pods never target it (`assertNotTarget`, and the
  *   lists in the window leave it out).
+ * - Nothing is ever PULLED from it by a standing Auto Sync (v1.11.14): enabling a pull on it is refused (`assertNotPulledFrom`) and a pull saved earlier is skipped, never deleted
+ *   (autosync.ts). A one-off read of it (a Sync window run, a clone, Browse, Fetch) is not a standing pull and stays.
  * - Nothing is ever DELETED from it from here: not the volume, not an erase, not empty files, not a round, not a model (`assertNotDeletable`).
  * - Reading is unchanged, and so is putting models onto it (Fetch), and growing it.
  * - `awsRefusal` is the last line: the one place every `aws` call from this app passes, which refuses a write or a removal on such a bucket.
@@ -85,6 +87,12 @@ export function targetRefusal(id: unknown, what: string, name?: string): string 
   return v && is(v) ? `${label(v, name)} is a Models Only volume: it is for model files and nothing else, so ${what} cannot target it. Nothing was changed.` : null
 }
 export function assertNotTarget(id: unknown, what: string, name?: string): void { const r = targetRefusal(id, what, name); if (r) throw new CoreError(409, r, 'models_only') }
+/** The words for a refused standing Auto Sync pull, or null when the volume may be one. */
+export function pullRefusal(id: unknown, name?: string): string | null {
+  const v = typeof id === 'string' ? id.trim() : ''
+  return v && is(v) ? `Models Only: nothing is pulled from it. ${label(v, name)} is a Models Only volume, so Auto Sync cannot pull from it. Nothing was changed.` : null
+}
+export function assertNotPulledFrom(id: unknown, name?: string): void { const r = pullRefusal(id, name); if (r) throw new CoreError(409, r, 'models_only') }
 /** The words for a refused removal, or null. */
 export function deleteRefusal(id: unknown, what: string, name?: string): string | null {
   const v = typeof id === 'string' ? id.trim() : ''
