@@ -10,6 +10,7 @@
 import { CoreError, bad } from './errors.js'
 import * as edl from './edl.js'
 import * as history from './history.js'
+import * as jobsregistry from './jobsregistry.js'
 import * as mounts from './mounts.js'
 import * as podconfigs from './podconfigs.js'
 import * as podpull from './podpull.js'
@@ -207,6 +208,11 @@ function checkItems(items: unknown, round: unknown): { round: string; items: Nor
 
 /** Unpack the masters on the pod. One item at a time; a failure stops that item only. */
 export async function run(o: { pod_id?: string; items?: MakeItem[]; round?: string; approved_by?: string; onLine?: (l: string) => void; signal?: AbortSignal }): Promise<{ results: MakeResult[]; out_root: string }> {
+  const held = String(o.pod_id ?? '').trim()   // the pod is working over ssh for the whole run, with nothing in its ComfyUI queue: the idle stop must leave it alone
+  const release = held ? jobsregistry.holdPods([held], 'DPX make') : () => undefined
+  try { return await runHeld(o) } finally { release() }
+}
+async function runHeld(o: { pod_id?: string; items?: MakeItem[]; round?: string; approved_by?: string; onLine?: (l: string) => void; signal?: AbortSignal }): Promise<{ results: MakeResult[]; out_root: string }> {
   const who = String(o.approved_by ?? '').trim(); if (!who) throw bad('Writing DPX frames on the volume needs the name of who says yes (approved_by)')
   const podId = String(o.pod_id ?? '').trim(); if (!podId) throw bad('Give the pod (pod_id): the frames are written on a pod that has the volume')
   const { round, items } = checkItems(o.items, o.round)

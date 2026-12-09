@@ -35,6 +35,10 @@ Measured on a real run (57,079 files, 859 GB): 23,000 preview JPEGs of about 10 
 
 Lucas: "for wasabi try to show details same as [the volume row]". A storage row shows what a volume row shows: the bucket as the id line, badges, "<size> in <region> · about $<month> a month", and "Used by" (the events it listens to). The size comes from `storage.usage(id)` (`libs/core/src/storageusage.ts`): a read-only listing of the bucket under its directory in the background, counted as lines arrive, kept 10 minutes; the answer is `{ bytes, objects, as_of, state: 'done' | 'listing' | 'failed', objects_so_far?, error?, price_per_tb_month }`. The price is Wasabi's pay-as-you-go list price, 7.99 USD per TB a month (wasabi.com/pricing, checked 2026-11-28; older pages say 6.99; a 1 TB minimum applies and is not modelled), and null for other storages. The publish destination and the Panama exchange are one bucket and are listed whole. MCP: `storage_adapters` action `usage`.
 
+## The idle stop and a running sync (2026-12-09 note)
+
+The first long run (a resumed pod, 30 minutes) failed with "SSH connection dropped": the pod had been stopped by its idle stop, which saw only ComfyUI's empty queue while the app's own uploads were running over ssh. A sync job now publishes its pod (`pods: () => [pod.id]` on its `jobsregistry.track`), and the idle watch never stops a pod on `jobsregistry.podsInUse()` while the job is not over; when the job ends (done, failed or cancelled) the pod's quiet clock restarts and it is stopped after the full idle period. One History line says when a stop was skipped for it. The same holds for Bucket Sync, models fetch and load, clone, pulls, Sync (Auto Sync pushes), publish, storage uploads from a pod and DPX make and fix. See ADR-005, amendment 2026-12-09.
+
 ## Not done here
 
 - Pulling from a storage to a volume, and sync on change (the ADR-064 notes): a later ADR.

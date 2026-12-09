@@ -122,6 +122,7 @@ export async function start(req: SplitRequest): Promise<SplitJob> {
   const stopTrack = jobsregistry.track({
     id, kind: 'render', trigger: 'manual', origin: 'mcp', label: `split run ${req.path} (${ranges.length} ranges)`, started_at: job.started_at,
     view: () => ({ state: job.state === 'running' ? 'running' : job.state === 'done' ? 'done' : 'failed', terminal: job.state !== 'running', progress: { done: job.ranges.filter((r) => r.state === 'done').length, total: job.ranges.length, unit: 'ranges' } }),
+    pods: () => job.ranges.map((r) => r.pod_id).filter(Boolean),
     cancel: () => cancel(id),
   })
   void (async () => {

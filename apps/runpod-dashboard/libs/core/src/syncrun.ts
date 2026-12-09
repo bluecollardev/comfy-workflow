@@ -885,7 +885,7 @@ export async function run(request: SyncRequest, send: (e: SyncEvent) => void, si
   // visible to the other processes while it runs (the Queue shows an MCP-started sync), and cancellable from them
   const ac = new AbortController(), fwd = () => ac.abort(); if (signal.aborted) ac.abort(); else signal.addEventListener('abort', fwd, { once: true })
   const who = history.currentOrigin(), origin: jobsregistry.Origin = auto ? 'auto-publish' : who?.source === 'mcp' ? 'mcp' : 'window'
-  const stopTrack = jobsregistry.track({ id: `sync-${request.pod_id ?? 'local'}-${Date.parse(started).toString(36)}`, kind: 'sync', trigger: request.trigger ?? 'manual', origin: origin === 'auto-publish' ? 'script' : origin, ...(origin === 'mcp' && who?.client ? { client: who.client } : {}), label: what, started_at: started, view: () => ({ state: 'syncing' }), cancel: () => ac.abort() })
+  const stopTrack = jobsregistry.track({ id: `sync-${request.pod_id ?? 'local'}-${Date.parse(started).toString(36)}`, kind: 'sync', trigger: request.trigger ?? 'manual', origin: origin === 'auto-publish' ? 'script' : origin, ...(origin === 'mcp' && who?.client ? { client: who.client } : {}), label: what, started_at: started, view: () => ({ state: 'syncing' }), pods: () => request.pod_id ? [request.pod_id] : [], cancel: () => ac.abort() })
   try {
     const r = await runSync(request, seen, ac.signal, client, exec); stopTrack(); signal.removeEventListener('abort', fwd)
     reg.end(r, r.message)

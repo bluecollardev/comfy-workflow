@@ -22,6 +22,7 @@ export interface RunningJob {
   /** what ComfyUI on the pod says it is doing right now (its websocket events): node, step, percent; small, no secrets */ live?: Live
   /** a render run's own facts for the other processes' Queue: the pod, the element, frames done and in all, chunk k of n, the current frame range */ run?: RunFacts
   /** a frame-previews job's counters per kind (frames, thumbnails, posters) for the other processes' Queue */ previews?: PreviewFacts
+  /** the ids of the pods the job is using right now (ssh, a temporary pod it made, a pod it holds); the idle stop never stops one of them while the job lives (`podsInUse`) */ pod_ids?: string[]
 }
 export interface Live { state: 'live' | 'waiting' | 'none'; node?: string; /** epoch ms when ComfyUI started this node (a Write or a decode has no steps to count: the time in the node is what shows it is alive) */ node_since?: number; node_class?: string; node_title?: string; step?: number; max?: number; percent?: number; prompt_id?: string; started_at?: string; ts: number; queue_remaining?: number; reason?: string }
 export interface RunFacts { pod_id: string; pod_name: string; element: string; path: string; frames_done?: number; frames_total?: number; chunk?: number; chunks?: number; rate_spf?: number }
@@ -69,12 +70,14 @@ function mutate(fn: (jobs: Record<string, RunningJob>) => void): Promise<void> {
   lock = run.catch(() => undefined); return run
 }
 
-interface Tracked { stop: () => void }
+interface Tracked { stop: () => void; entry: () => RunningJob; ended: () => boolean }
 const tracked = new Map<string, Tracked>()
 /** Start publishing a job of this process. `view()` is read at each heartbeat; `cancel` is called when another process asked for it. Returns `stop`. */
-export function track(o: { id: string; kind: RunningJob['kind']; trigger: string; origin: Origin; client?: string; label: string; approved_by?: string; started_at?: string; view: () => { state: string; /** the job is over: stop publishing it */ terminal?: boolean; progress?: RunningJob['progress']; transfer?: Transfer; live?: Live; run?: RunFacts; previews?: PreviewFacts; render?: RenderFacts }; cancel: () => void }): () => void {
+export function track(o: { id: string; kind: RunningJob['kind']; trigger: string; origin: Origin; client?: string; label: string; approved_by?: string; started_at?: string; view: () => { state: string; /** the job is over: stop publishing it */ terminal?: boolean; progress?: RunningJob['progress']; transfer?: Transfer; live?: Live; run?: RunFacts; previews?: PreviewFacts; render?: RenderFacts }; cancel: () => void
+  /** the ids of the pods the job is using right now, read at each look (a temporary pod appears after the job starts); the render, run and previews facts name their pod too and need no entry here */ pods?: () => string[] }): () => void {
   const ownerPid = deps.pid()
-  const entry = (): RunningJob => { const v = o.view(); return { id: o.id, kind: o.kind, pid: ownerPid, host: hostname(), trigger: o.trigger, origin: o.origin, ...(o.client ? { mcp_client: o.client } : {}), started_at: o.started_at ?? iso(deps.now()), heartbeat_at: iso(deps.now()), state: v.state, ...(v.progress ? { progress: v.progress } : {}), ...(v.transfer ? { transfer: cleanTransfer(v.transfer) } : {}), ...(v.live ? { live: cleanLive(v.live) } : {}), ...(v.run ? { run: cleanRun(v.run) } : {}), ...(v.previews ? { previews: cleanPreviews(v.previews) } : {}), ...(v.render ? { render: v.render } : {}), label: o.label, ...(o.approved_by ? { approved_by: o.approved_by } : {}) } }
+  const podIds = (): string[] => { try { return [...new Set((o.pods?.() ?? []).filter((x) => typeof x === 'string' && x))].slice(0, 16) } catch { return [] } }
+  const entry = (): RunningJob => { const v = o.view(); return { id: o.id, kind: o.kind, pid: ownerPid, host: hostname(), trigger: o.trigger, origin: o.origin, ...(o.client ? { mcp_client: o.client } : {}), started_at: o.started_at ?? iso(deps.now()), heartbeat_at: iso(deps.now()), state: v.state, ...(v.progress ? { progress: v.progress } : {}), ...(v.transfer ? { transfer: cleanTransfer(v.transfer) } : {}), ...(v.live ? { live: cleanLive(v.live) } : {}), ...(v.run ? { run: cleanRun(v.run) } : {}), ...(v.previews ? { previews: cleanPreviews(v.previews) } : {}), ...(v.render ? { render: v.render } : {}), ...(podIds().length ? { pod_ids: podIds() } : {}), label: o.label, ...(o.approved_by ? { approved_by: o.approved_by } : {}) } }
   let stopped = false, busy = false
   const beat = async () => {
     if (stopped || busy) return; busy = true
@@ -88,7 +91,7 @@ export function track(o: { id: string; kind: RunningJob['kind']; trigger: string
   void beat()
   const timer = setInterval(() => { void beat() }, deps.heartbeatMs); timer.unref?.()
   const stop = () => { if (stopped) return; stopped = true; clearInterval(timer); tracked.delete(o.id); void mutate((jobs) => { delete jobs[o.id] }).catch(() => undefined) }
-  tracked.set(o.id, { stop })
+  tracked.set(o.id, { stop, entry, ended: () => stopped || !!o.view().terminal })
   history.announce({ kind: o.kind, what: o.label, trigger: o.trigger })
   return stop
 }
@@ -124,5 +127,26 @@ export async function requestCancel(id: string): Promise<boolean> {
   await mutate((jobs) => { const j = jobs[id]; if (j && j.pid !== deps.pid()) { j.cancel_requested = true; found = true } })
   return found
 }
+/** What is using a pod: the job (id, kind, label) and who owns it. */
+export interface PodUse { job_id: string; kind: RunningJob['kind'] | 'hold'; label: string; external?: boolean }
+const podsOf = (j: RunningJob): string[] => [...new Set([...(j.pod_ids ?? []), j.render?.pod_id, j.run?.pod_id, j.previews?.pod_id].filter((x): x is string => typeof x === 'string' && !!x))]
+const holds = new Map<symbol, { pods: string[]; label: string }>()
+/** For work that has no job of its own but uses a pod over ssh (a DPX fix, a frame count): the pods are in use until the returned `release` is called (call it in a `finally`; calling it twice is harmless). */
+export function holdPods(podIds: string[], label: string): () => void {
+  const k = Symbol(label); holds.set(k, { pods: podIds.filter(Boolean), label })
+  return () => { holds.delete(k) }
+}
+/** THE answer to "may the idle stop take this pod": every pod an app job is using right now, with the jobs that use it. Local jobs (this process, read live), the other processes' live jobs (the app, the tool server, a script; from the shared file, re-read first) and held pods. A job that is over (its own `terminal`, or stopped) uses nothing, so a finished, failed or cancelled job releases its pods at once. */
+export async function podsInUse(): Promise<Map<string, PodUse[]>> {
+  await refresh().catch(() => undefined)
+  const out = new Map<string, PodUse[]>()
+  const add = (pod: string, u: PodUse) => { const l = out.get(pod) ?? []; l.push(u); out.set(pod, l) }
+  for (const t of tracked.values()) {
+    try { if (t.ended()) continue; const j = t.entry(); for (const p of podsOf(j)) add(p, { job_id: j.id, kind: j.kind, label: j.label }) } catch { /* a job that cannot be read is not counted: the registry is best effort */ }
+  }
+  for (const j of cache) { if (j.pid === deps.pid() || j.interrupted) continue; for (const p of podsOf(j)) add(p, { job_id: j.id, kind: j.kind, label: j.label, external: true }) }
+  for (const [k, h] of holds) for (const p of h.pods) add(p, { job_id: String(k.description), kind: 'hold', label: h.label })
+  return out
+}
 export const knows = (id: string): boolean => cache.some((j) => j.id === id)
-export function reset(): void { for (const t of [...tracked.values()]) t.stop(); tracked.clear(); cache = []; refreshing = null; refreshedAt = 0; setDeps(null) }
+export function reset(): void { for (const t of [...tracked.values()]) t.stop(); tracked.clear(); holds.clear(); cache = []; refreshing = null; refreshedAt = 0; setDeps(null) }

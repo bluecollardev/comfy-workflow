@@ -6,6 +6,7 @@ import * as dry from '../src/dry.js'
 import * as gpus from '../src/gpus.js'
 import * as history from '../src/history.js'
 import * as idle from '../src/idle.js'
+import * as jobsregistry from '../src/jobsregistry.js'
 import * as modelsonly from '../src/modelsonly.js'
 import * as mounts from '../src/mounts.js'
 import * as panama from '../src/panama.js'
@@ -731,6 +732,19 @@ describe('models from Hugging Face onto a volume (ADR-042)', () => {
     expect(sc).toContain('curl -fL --proto-redir =https --retry 5'); expect(sc).toContain('-C -'); expect(sc).toContain('b'.repeat(64) + '  $f.part'); expect(sc).toContain('sha256sum -c -')
     expect(sc).toContain('stat -c %s'); expect(sc).toContain('echo "FETCH-DONE"')
     expect(rp.calls.terminated).toEqual(['newpod1'])
+  })
+  it('the temporary pod is in use while the fetch runs (the idle stop leaves it alone), and free once it has ended', async () => {
+    jobsregistry.reset()
+    const rp = fakeRunPod(); const seen: string[][] = []
+    const fp = detachedPod(async (_s, push) => { seen.push([...(await jobsregistry.podsInUse()).keys()]); push('FETCHED seedvr2_ema_vae_fp16.safetensors 501324814'); push('FETCH-DONE') })
+    const job = await done((await podpull.fetchModels('vol1', items.slice(0, 1), {}, { ...base({ client: rp.client, ssh: fp.ssh }), fetchFn: hfFetch })).id)
+    expect(job.state).toBe('done'); expect(seen).toEqual([['newpod1']])
+    expect((await jobsregistry.podsInUse()).size).toBe(0)
+    // a fetch that fails releases the pod too
+    const fp2 = detachedPod(async (_s, push) => { push('FETCH-FAIL x') ; return 1 })
+    const j2 = await done((await podpull.fetchModels('vol1', items.slice(0, 1), {}, { ...base({ client: fakeRunPod().client, ssh: fp2.ssh }), fetchFn: hfFetch })).id)
+    expect(j2.state).not.toBe('done'); expect((await jobsregistry.podsInUse()).size).toBe(0)
+    jobsregistry.reset()
   })
   it('with a Hugging Face token the script reads it from a RAM file, sends it only with -L (never --location-trusted), and no job line, record or event ever holds it', async () => {
     const TOKEN = 'hf_PODPULL_SECRET_TOKEN_5555'
