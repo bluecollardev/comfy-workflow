@@ -22,6 +22,16 @@ test('the This PC row is built in, present even with no volumes (after the volum
   await expect(row.getByTestId('volume-local-facts')).not.toContainText('$')   // no price, no datacenter
 })
 
+test('the This PC Sync is an icon button like the volumes\' (no text, a name, the same square), close to Explore', async ({ page, api }) => {
+  mapped(api)
+  await page.goto('/'); await openVolumes(page)
+  const row = modalOf(page).getByTestId('volume-local'), sync = row.getByTestId('volume-local-sync'), ex = row.getByTestId('volume-local-explore')
+  await expect(sync).toHaveText(''); await expect(sync).toHaveAttribute('aria-label', t('volumes.localSync')); await expect(sync.locator('i.fa-arrows-rotate')).toHaveCount(1)
+  const a = await sync.boundingBox(), b = await ex.boundingBox()
+  expect(Math.round(a.width)).toBe(Math.round(b.width))   // the same square as the other icons
+  expect(Math.round(b.x - (a.x + a.width))).toBeLessThanOrEqual(6)   // the volumes' rows keep their icons 0.25rem apart
+})
+
 test('Explore lists the folders and files of this PC read-only with a note, a breadcrumb and folders to open', async ({ page, api }) => {
   mapped(api)
   await page.goto('/'); await openVolumes(page)

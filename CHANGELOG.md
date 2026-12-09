@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.15 (unreleased)
+
+- **fix(volumes): the Local PC row's Sync is an icon button like the volumes'** (VolumesModal): no text, the same square, and its two icons sit as close as on the volume rows (they were a full row gap apart). Its name stays as the tooltip and the accessible label. `e2e/volumes-local.spec.js` guards it.
+
 ## v1.11.14 (2026-12-09)
 
 - **fix(idle): the idle stop never stops a pod an app job is using** (ADR-005 amendment, ADR-066 note). It looked only at ComfyUI's queue, so a Sync To Storage upload on a resumed pod and a models fetch's temporary pod (ssh work, empty queue) were stopped after the idle minutes and the jobs failed ("SSH connection dropped"). One helper, `jobsregistry.podsInUse()`, now lists every pod any app job uses (volume sync, bucket sync, models fetch and load, clone, pulls, Sync and Auto Sync pushes, publish, uploads from a pod, split runs, DPX make and fix, plus renders, runs and previews as before, and the other processes' live jobs), and a pod on it is not stopped. When its last job ends (done, failed or cancelled) the quiet clock restarts, so the pod is stopped after the full idle period, not a tick after the job. A skipped stop is one History line per job. Truly idle pods are stopped as before. A new job that uses a pod passes `pods` to `jobsregistry.track` or takes `holdPods`.
