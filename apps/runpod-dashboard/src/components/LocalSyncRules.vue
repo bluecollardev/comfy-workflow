@@ -77,8 +77,9 @@ import { syncrulesAPI, EVENTS } from '../api/syncrules'
 import { errorText } from '../stores/toast'
 import { t } from '../i18n'
 
-const props = defineProps({ volumes: { type: Array, default: () => [] }, auto: { type: Object, default: () => ({}) }, /** volume id -> its Auto Sync form, owned by the window */ forms: { type: Object, default: () => ({}) }, rules: { type: Object, default: () => ({}) }, /** the S3 storages (Wasabi, your own): pulled from on demand */ storages: { type: Array, default: () => [] }, storageReason: { type: Function, default: () => '' } })
+const props = defineProps({ /** the destination volumes: a Models Only one is never listed, whoever passes it (docs/ADR-097) */ volumes: { type: Array, default: () => [] }, auto: { type: Object, default: () => ({}) }, /** volume id -> its Auto Sync form, owned by the window */ forms: { type: Object, default: () => ({}) }, rules: { type: Object, default: () => ({}) }, /** the S3 storages (Wasabi, your own): pulled from on demand */ storages: { type: Array, default: () => [] }, storageReason: { type: Function, default: () => '' } })
 const emit = defineEmits(['changed', 'pull'])
+const volumes = computed(() => props.volumes.filter((v) => !v.models_only))   // no Pull from, Push to, Mapped Folders Too or event row for a Models Only volume: nothing is pulled from it or pushed to it
 const busy = ref(false), error = ref('')
 // a volume with no list of its own for an event follows All Volumes: its first change starts from that list, so no storage is dropped
 const effective = (vol, ev) => props.rules[vol]?.[ev] ?? props.rules['*']?.[ev] ?? []
@@ -96,6 +97,6 @@ async function tickStorage(id, ev, box) {
   busy.value = true; error.value = ''
   try { await syncrulesAPI.set(id, ev, on ? [{ type: 'local' }] : []) } catch (e) { box.checked = !on; error.value = errorText(e) } finally { busy.value = false; emit('changed') }
 }
-const count = computed(() => props.volumes.reduce((n, v) => n + EVENTS.filter((ev) => has(v.id, ev)).length, 0) + props.storages.reduce((n, s) => n + EVENTS.filter((ev) => storageHas(s.id, ev)).length, 0))
+const count = computed(() => volumes.value.reduce((n, v) => n + EVENTS.filter((ev) => has(v.id, ev)).length, 0) + props.storages.reduce((n, s) => n + EVENTS.filter((ev) => storageHas(s.id, ev)).length, 0))
 const summary = computed(() => (count.value ? t('volumes.rulesRulesCount', { n: count.value }) : t('volumes.rulesNoneOn')))
 </script>

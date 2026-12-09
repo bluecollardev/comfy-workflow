@@ -75,11 +75,14 @@ test.describe('Models Only: the switch on the volume row', () => {
 })
 
 test.describe('Models Only: absent from every destination list, present again when unmarked', () => {
-  test('Configure Sync on a volume: the other volume is listed under Not Built Yet; marked, it is not listed at all (pull and push lists)', async ({ page, api }) => {
+  test('Configure Sync on a volume: no other volume is listed in the pull or push lists, marked or not (volume to volume copy is not built); This PC and the storages stay', async ({ page, api }) => {
     await page.goto('/'); await openVolumes(page)
     let sec = await openRules(page, 'vol1')
-    for (const ev of ['generated', 'approved', 'published']) await expect(sec.locator(`[data-testid="volume-event-notbuilt"][data-kind="volume"][data-id="vol2"][data-event="${ev}"]`)).toHaveCount(1)
-    await expect(sec.locator('[data-testid="volume-pull-notbuilt"][data-kind="volume"][data-id="vol2"]').first()).toBeAttached()
+    for (const kind of ['event', 'pull']) await expect(sec.locator(`[data-testid="volume-${kind}-notbuilt"][data-kind="volume"]`)).toHaveCount(0)
+    await expect(sec.locator('[data-id="vol2"]')).toHaveCount(0)
+    await expect(sec.getByText('Copy to volume')).toHaveCount(0)
+    await expect(sec.locator('[data-testid="volume-pull-notbuilt"][data-kind="local"]').first()).toBeAttached()   // This PC rows stay
+    await expect(sec.locator('[data-testid="volume-event-local"]').first()).toBeVisible()
     await vrow(page, 'vol2').getByTestId('volume-models-only').check()
     await expect(vrow(page, 'vol2').getByTestId('volume-models-only-badge')).toBeVisible()
     sec = vrow(page, 'vol1').getByTestId('volume-sync-rules')
@@ -87,7 +90,7 @@ test.describe('Models Only: absent from every destination list, present again wh
     await expect(sec.locator('[data-testid="volume-pull-notbuilt"][data-kind="volume"]')).toHaveCount(0)
     await expect(sec.locator('[data-id="vol2"]')).toHaveCount(0)
     await vrow(page, 'vol2').getByTestId('volume-models-only').uncheck()
-    await expect(sec.locator('[data-testid="volume-event-notbuilt"][data-kind="volume"][data-id="vol2"]')).toHaveCount(3)
+    await expect(sec.locator('[data-testid="volume-event-notbuilt"][data-kind="volume"]')).toHaveCount(0)   // unmarked: still not listed, for any volume
   })
 
   test('a Models Only volume has no sync rules of its own: a note takes their place', async ({ page, api }) => {
@@ -99,26 +102,40 @@ test.describe('Models Only: absent from every destination list, present again wh
     await expect(vrow(page, 'vol1').getByTestId('volume-models-only-note')).toHaveCount(0)
   })
 
-  test('This PC rules (Pull and Push per volume): the marked volume has no row, and returns when unmarked', async ({ page, api }) => {
+  test('This PC rules, Auto Sync (When a Volume Changes): Pull from, Push to and Mapped Folders Too rows and the event ticks exist for an unmarked volume and are all absent for a marked one', async ({ page, api }) => {
     await page.goto('/'); await openVolumes(page)
     const local = page.getByTestId('local-sync-rules')
     await local.getByTestId('collapsible-toggle').first().click()
-    await expect(local.locator('[data-testid="local-receives"][data-id="vol2"]')).toHaveCount(1)
-    await expect(local.locator('[data-testid="local-sends"][data-id="vol2"]')).toHaveCount(1)
+    const rows = (id) => ({ pull: local.locator(`[data-testid="local-onchange-pull"][data-id="${id}"]`), events: local.locator(`[data-testid="local-receives"][data-id="${id}"]`), push: local.locator(`[data-testid="local-sends"][data-id="${id}"]`) })
+    for (const id of ['vol1', 'vol2']) { const r = rows(id); await expect(r.pull).toHaveCount(1); await expect(r.events).toHaveCount(1); await expect(r.push).toHaveCount(1); await expect(r.push.getByTestId('volume-autosync-push')).toHaveCount(1); await expect(r.push.getByTestId('volume-autosync-folders')).toHaveCount(1) }
+    await expect(rows('vol2').pull).toContainText('Pull from scratch'); await expect(rows('vol2').push).toContainText('Push to scratch'); await expect(rows('vol2').push.getByTestId('volume-autosync-folders')).toBeVisible()
     await vrow(page, 'vol2').getByTestId('volume-models-only').check()
     await expect(vrow(page, 'vol2').getByTestId('volume-models-only-badge')).toBeVisible()
-    await expect(local.locator('[data-testid="local-receives"][data-id="vol2"]')).toHaveCount(0)
-    await expect(local.locator('[data-testid="local-sends"][data-id="vol2"]')).toHaveCount(0)
-    await expect(local.locator('[data-testid="local-receives"][data-id="vol1"]')).toHaveCount(1)
+    const m = rows('vol2')
+    await expect(m.pull).toHaveCount(0); await expect(m.events).toHaveCount(0); await expect(m.push).toHaveCount(0)   // Pull from, the event ticks, Push to
+    await expect(local.locator('[data-id="vol2"]')).toHaveCount(0)
+    await expect(local.getByText('Pull from scratch')).toHaveCount(0); await expect(local.getByText('Push to scratch')).toHaveCount(0)
+    await expect(local.locator('[data-testid="volume-autosync-folders"]')).toHaveCount(1)   // only vol1's Mapped Folders Too is left
+    for (const k of ['pull', 'events', 'push']) await expect(rows('vol1')[k]).toHaveCount(1)
     await vrow(page, 'vol2').getByTestId('volume-models-only').uncheck()
-    await expect(local.locator('[data-testid="local-receives"][data-id="vol2"]')).toHaveCount(1)
-    await expect(local.locator('[data-testid="local-sends"][data-id="vol2"]')).toHaveCount(1)
+    for (const k of ['pull', 'events', 'push']) await expect(rows('vol2')[k]).toHaveCount(1)
+    await expect(local.locator('[data-testid="volume-autosync-folders"]')).toHaveCount(2)
   })
 
-  test('the Sync window: the To list offers the other volume, not a marked one', async ({ page, api }) => {
+  test('a volume that is already marked when the window opens has no Pull from row, and the other volume\'s row stays', async ({ page, api }) => {
+    api.state.modelsOnly = ['vol2']
+    await page.goto('/'); await openVolumes(page)
+    const local = page.getByTestId('local-sync-rules')
+    await local.getByTestId('collapsible-toggle').first().click()
+    await expect(local.locator('[data-testid="local-onchange-pull"]')).toHaveCount(1)
+    await expect(local.locator('[data-testid="local-onchange-pull"][data-id="vol1"]').getByTestId('volume-autosync-pull')).toBeVisible()
+    await expect(local.locator('[data-testid="local-pull-on_change"]')).not.toContainText('scratch')
+  })
+
+  test('the Sync window: no other volume in the To list, marked or not (volume to volume is not built); this volume stays as the source', async ({ page, api }) => {
     const win = await openSync(page, api)
     await expect(win.locator('[data-testid="sync-to-item"][data-kind="storage"]').first()).toBeVisible()
-    await expect(win.locator('[data-testid="sync-to-item"][data-kind="volume"][data-id="vol2"]')).toHaveCount(1)
+    await expect(win.locator('[data-testid="sync-to-item"][data-kind="volume"][data-id="vol2"]')).toHaveCount(0)
     await expect(win.locator('[data-testid="sync-to-item"][data-kind="volume"][data-id="vol1"]')).toHaveCount(1)
   })
 

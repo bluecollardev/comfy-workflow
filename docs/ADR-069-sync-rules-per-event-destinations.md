@@ -64,3 +64,5 @@ A direction toggle per destination is dropped. Every row's **Configure Sync** ha
 ## Tests
 
 Core: migration from old events and volumes, `forEvent` with a volume rule, with only the `*` rule, with both (the volume's own wins), a switched-off storage skipped with a warning, delete cleans rules, `set` validation. Browser: a volume row's three events each with their own storage ticks, the storage row's per-volume tick boxes editing the same rule, 'All Volumes', volume destinations disabled with "Not built yet", BH row with Auto-publish only. Real: one rule `(volume, Generated) -> bincvfx` and one render.
+
+**Amendment 2026-12-09 (v1.11.14):** the disabled "Copy to volume" rows are no longer shown on a volume's Configure Sync (Push and Pull lists); only storages and This PC are listed, and the other Not Built Yet pulls stay. See ADR-097.

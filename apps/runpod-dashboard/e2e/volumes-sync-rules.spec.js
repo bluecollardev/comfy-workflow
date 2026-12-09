@@ -32,7 +32,7 @@ test('every volume row has a Configure Sync section, collapsed by default, with 
   await expect(bh.getByTestId('storage-events')).toHaveCount(0)   // Auto-publish is under Publishing there
 })
 
-test('a volume row: each event has its own destination list: the storages (default first, with its badge), then This PC, and the other volumes disabled with Not built yet', async ({ page, api }) => {
+test('a volume row: each event has its own destination list: the storages (default first, with its badge), then This PC; no other volume is listed (volume to volume copy is not built)', async ({ page, api }) => {
   await open(page, api, [MINE])
   const sec = await vsec(page, 'vol1')
   for (const ev of EVS) await expect(sec.getByTestId(`sync-push-${ev}`)).toBeVisible()
@@ -43,11 +43,10 @@ test('a volume row: each event has its own destination list: the storages (defau
     expect(ids).toEqual(['mine', 'wasabi'])
     await expect(box.locator('[data-testid="volume-event-dest"][data-id="mine"]').getByTestId('volume-event-default')).toHaveText('Default')
     await expect(box.locator('[data-testid="volume-event-dest"][data-id="wasabi"]').getByTestId('volume-event-default')).toHaveCount(0)
-    const nb = box.getByTestId('volume-event-notbuilt')
-    await expect(nb).toHaveCount(1)   // vol2
+    await expect(box.getByTestId('volume-event-notbuilt')).toHaveCount(0)   // vol2 (scratch) is not listed: no "Copy to volume" row
+    await expect(box.locator('[data-id="vol2"]')).toHaveCount(0)
+    await expect(box.getByText('Copy to volume')).toHaveCount(0)
     await expect(box.getByTestId('volume-event-local-tick')).toBeEnabled()
-    for (const n of await nb.all()) { await expect(n).toContainText('Not built yet'); await expect(n.locator('input')).toBeDisabled() }
-    await expect(box.locator('[data-testid="volume-event-notbuilt"][data-id="vol2"]')).toContainText('scratch')
   }
   await expect(sec.locator('[data-testid="sync-push-generated"]').getByTestId('volume-event-help')).toHaveText('Generated: when a render on this volume finishes')
   await expect(sec.locator('[data-testid="sync-push-approved"]').getByTestId('volume-event-help')).toHaveText('Approved: when a shot version is approved')
@@ -131,7 +130,7 @@ test('a storage row has the same icon-only buttons as a volume row: Explore, Syn
   await expect(w).toHaveCount(0)
 })
 
-test('volume and This PC rows have Push and Pull blocks; storage rows have no Configure Sync; volume Pull events are disabled Not built yet; a storage only receives', async ({ page, api }) => {
+test('volume and This PC rows have Push and Pull blocks; storage rows have no Configure Sync; volume Pull events from a storage or This PC are disabled Not built yet and no volume is listed; a storage only receives', async ({ page, api }) => {
   const { w, bh } = await open(page, api)
   const v = await vsec(page, 'vol1')
   await expect(v.getByTestId('sync-push').locator('.fw-semibold').first()).toHaveText('Push'); await expect(v.getByTestId('sync-pull').locator('.fw-semibold').first()).toHaveText('Pull')
@@ -140,7 +139,7 @@ test('volume and This PC rows have Push and Pull blocks; storage rows have no Co
     const box = v.getByTestId(`sync-pull-${ev}`)
     await expect(box.locator('[data-testid="volume-pull-notbuilt"][data-kind="storage"][data-id="wasabi"]')).toContainText('Not built yet')
     await expect(box.locator('[data-testid="volume-pull-notbuilt"][data-kind="local"]')).toBeVisible()
-    await expect(box.locator('[data-testid="volume-pull-notbuilt"][data-kind="volume"][data-id="vol2"] input')).toBeDisabled()
+    await expect(box.locator('[data-testid="volume-pull-notbuilt"][data-kind="volume"]')).toHaveCount(0)
   }
   await expect(w.getByTestId('storage-events')).toHaveCount(0)
   await expect(bh.getByTestId('storage-events')).toHaveCount(0)

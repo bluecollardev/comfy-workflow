@@ -54,7 +54,7 @@
 <script setup>
 /**
  * SyncRoute: the top of the Sync window (docs/ADR-067). One From (a pod on the volume, the volume over S3, another volume, a storage) and the To tick boxes (this PC, storages, volumes).
- * Pairs that are not built are listed disabled with "Not built yet"; the source itself can never be its own target. The default storage is first everywhere.
+ * Volume to volume pairs are not built and not listed; a storage pair that needs a pod says so; the source itself can never be its own target. The default storage is first everywhere.
  */
 import { computed, onMounted, ref } from 'vue'
 import { storageAPI } from '../api/storage'
@@ -67,7 +67,8 @@ const storages = ref([]), loadError = ref('')
 const BH = 'panama-s3'   // the BH exchange bucket: a source only (docs/ADR-067 amendment)
 const otherVolumes = computed(() => props.volumes.filter((v) => v.id !== props.volumeId))
 // A Models Only volume (docs/ADR-097) can be read from, never copied to: it is left out of every To list, and when the window is about one, the pod and This-PC-to-volume routes are not offered
-const targetVolumes = computed(() => props.volumes.filter((v) => !v.models_only))
+// Volume to volume copy is not built (v1.11.14): another volume is not listed as a To entry at all. Only the rows that mean something stay: this volume as the route's own target (This PC to the volume over S3) and the source itself ("This is the source").
+const targetVolumes = computed(() => props.volumes.filter((v) => !v.models_only && volumeRow(v.id)))
 const hereModelsOnly = computed(() => !!props.volumes.find((v) => v.id === props.volumeId)?.models_only)
 const DIRECT = 'volume:'   // a pod id of this form is "this PC and this volume over S3, no pod" (core: syncrun.VOLUME_ONLY)
 const direct = (f) => f.type === 'pod' && String(f.id || '').startsWith(DIRECT)
@@ -82,8 +83,10 @@ function reason(kind, id) {
   if (kind === 'storage' && direct(f)) return ''   // this PC straight to a storage over S3, no pod (docs/ADR-080)
   if (kind === 'volume' && direct(f) && id === props.volumeId) return ''   // this PC to this volume over S3: the route's own push
   if (kind === 'storage') return f.type === 'storage' && f.id === id ? t('syncTargets.sameSource') : (f.type === 'pod' && !direct(f)) || props.carryPods.length ? '' : t('syncTargets.needsPod')   // bucket to bucket needs a running pod to carry it
-  return (f.type === 'volume' && f.id === id) || (f.type === 'pod' && !direct(f) && id === props.volumeId) ? t('syncTargets.sameSource') : t('syncTargets.notBuilt')
+  return t('syncTargets.sameSource')   // a volume row that is listed and not the route's own target is the source itself (volumeRow)
 }
+/** Whether a volume is listed under To: this volume when it is the route's own target or the source, or the volume the source is; every other pairing is not built and not shown. */
+const volumeRow = (id) => (direct(props.from) && id === props.volumeId) || (props.from.type === 'volume' && props.from.id === id) || (props.from.type === 'pod' && !direct(props.from) && id === props.volumeId)
 const keep = (to, from) => ({ pc: to.pc, storages: direct(from) ? to.storages.slice(0, 1) : to.storages.filter((id) => !(from.type === 'storage' && from.id === id) && ((from.type === 'pod' && !direct(from)) || props.carryPods.length)), volumes: [] })
 function pickFrom(v) {
   const from = v === 'direct' ? { type: 'pod', id: `${DIRECT}${props.volumeId}` } : v === 'pod' ? { type: 'pod', id: props.pods[0]?.id || '' } : { type: v.slice(0, v.indexOf(':')), id: v.slice(v.indexOf(':') + 1) }

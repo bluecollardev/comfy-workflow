@@ -3,9 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## v1.11.14 (unreleased)
+## v1.11.14 (2026-12-09)
 
 - **fix(idle): the idle stop never stops a pod an app job is using** (ADR-005 amendment, ADR-066 note). It looked only at ComfyUI's queue, so a Sync To Storage upload on a resumed pod and a models fetch's temporary pod (ssh work, empty queue) were stopped after the idle minutes and the jobs failed ("SSH connection dropped"). One helper, `jobsregistry.podsInUse()`, now lists every pod any app job uses (volume sync, bucket sync, models fetch and load, clone, pulls, Sync and Auto Sync pushes, publish, uploads from a pod, split runs, DPX make and fix, plus renders, runs and previews as before, and the other processes' live jobs), and a pod on it is not stopped. When its last job ends (done, failed or cancelled) the quiet clock restarts, so the pod is stopped after the full idle period, not a tick after the job. A skipped stop is one History line per job. Truly idle pods are stopped as before. A new job that uses a pod passes `pods` to `jobsregistry.track` or takes `holdPods`.
+- **fix(volume): nothing is pulled from a Models Only volume by Auto Sync** (ADR-097). The core refuses to turn Auto Sync's pull on for a marked volume (the window, MCP `auto_sync set_volume`, a configuration, a pod known to be on it): "Models Only: nothing is pulled from it". A pull saved before the volume was marked stays as saved and is skipped (pod pulls, the catch-up, the fast path after a run, the change feed to storages and the volume reconciler), with one History line per volume. A one-off read of it (the Sync window, Browse, Clone from it, Fetch, Sync Now) is unchanged. This PC's Configure Sync already left a marked volume out of Pull from, Push to, Mapped Folders Too and the event ticks; the panel now enforces that itself and the specs cover both panels.
+- **fix(sync): the disabled "Copy to volume: {name} / Not built yet" rows are gone, for every volume.** Volume to volume copy is not built, so Configure Sync on a volume (Push and Pull lists) and the Sync window's To list no longer list other volumes. This volume still shows as the route's own target (This PC to the volume) and as "This is the source"; storage and This PC rows, and the other Not Built Yet items (a storage's Erase, pulls from a storage or This PC), are unchanged.
 
 ## v1.11.13 (unreleased)
 

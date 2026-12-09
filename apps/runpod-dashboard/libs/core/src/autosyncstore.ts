@@ -120,6 +120,8 @@ function write(key: string, before: Settings, input: Partial<Settings>, now: () 
   const stamp = now().toISOString()
   const next = save(key, before, input)
   if (area === 'volume' && next.push) modelsonly.assertNotTarget(key.slice(VOLUME_PREFIX.length), 'Auto Sync push (This PC to the volume)')   // docs/ADR-097
+  // docs/ADR-097 (v1.11.14): nothing is pulled from a Models Only volume. Turning Auto Sync off is always allowed; a pull saved earlier stays saved and is skipped by the controller.
+  if (next.enabled && next.pull) { const vol = area === 'volume' ? key.slice(VOLUME_PREFIX.length) : podVolume.get(key) ?? ''; if (vol) modelsonly.assertNotPulledFrom(vol) }
   if (next.enabled && input.approved_by && typeof input.approved_by === 'string' && input.approved_by.trim()) next.approved_at = stamp
   const file = all(); file[key] = norm(next); writeJson(autosyncFile(), file)
   const changed = before.enabled !== next.enabled || (next.enabled && (before.pull !== next.pull || before.push !== next.push || before.folders !== next.folders))

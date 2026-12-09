@@ -271,11 +271,10 @@ describe('never a destination', () => {
   it('pulling FROM it is not a push: the guard leaves a pull alone', () => {
     expect(() => syncrun.planFor({ direction: 'pull', pod_id: `volume:${M}` })).not.toThrow(/Models Only/)
   })
-  it('Auto Sync push cannot be set on it; pull and the rest still can', () => {
+  it('Auto Sync push cannot be set on it', () => {
     expect(() => autosyncstore.setVolume(M, { enabled: true, push: true, approved_by: 'Lucas' })).toThrow(/Models Only.*Auto Sync push/)
     expect(() => autosync.setVolumeSettings(M, { push: true })).toThrow(/Models Only/)
     expect(autosyncstore.getVolume(M).push).toBe(false)
-    expect(autosyncstore.setVolume(M, { enabled: true, pull: true, push: false, approved_by: 'Lucas' })).toMatchObject({ enabled: true, pull: true, push: false })
     expect(autosyncstore.setVolume(W, { enabled: true, push: true, approved_by: 'Lucas' })).toMatchObject({ enabled: true, push: true })
   })
   it('a push left on in an imported file cannot be switched on afterwards', () => {
@@ -336,6 +335,69 @@ describe('never a destination', () => {
 })
 
 // ----- never deleted -----
+// v1.11.14: no standing Auto Sync pull from it (the window's "Pull from {volume}"); a one-off read of it stays.
+describe('never pulled from by Auto Sync', () => {
+  beforeEach(() => { modelsonly.set(M, true) })
+  it('enabling a pull on it is refused with the words, from the store, the controller and the MCP path (setVolumeSettings); nothing is written', () => {
+    const re = /Models Only: nothing is pulled from it/
+    const was = existsSync(process.env.AUTOSYNC_FILE!) ? readFileSync(process.env.AUTOSYNC_FILE!, 'utf8') : ''
+    expect(() => autosyncstore.setVolume(M, { enabled: true, pull: true, approved_by: 'Lucas' })).toThrow(re)
+    expect(() => autosyncstore.setVolume(M, { enabled: true, approved_by: 'Lucas' })).toThrow(re)   // the default is Pull on
+    expect(() => autosync.setVolumeSettings(M, { enabled: true, pull: true, approved_by: 'Lucas' })).toThrow(re)
+    const e = (() => { try { autosyncstore.setVolume(M, { enabled: true, pull: true, approved_by: 'Lucas' }) } catch (x) { return x as CoreError } })()!
+    expect(e).toBeInstanceOf(CoreError); expect(e.status).toBe(409); expect(e.code).toBe('models_only')
+    expect(autosyncstore.getVolume(M).enabled).toBe(false)
+    expect(existsSync(process.env.AUTOSYNC_FILE!) ? readFileSync(process.env.AUTOSYNC_FILE!, 'utf8') : '').toBe(was)
+  })
+  it('a pod known to be on it cannot turn a pull on either; with Pull off, or Auto Sync off, it is allowed', () => {
+    autosyncstore.setPodVolume('pod-m', M)
+    expect(() => autosyncstore.set('pod-m', { enabled: true, pull: true, approved_by: 'Lucas' })).toThrow(/Models Only: nothing is pulled from it/)
+    expect(autosyncstore.set('pod-m', { enabled: false })).toMatchObject({ enabled: false })
+    expect(autosyncstore.setVolume(M, { enabled: false, pull: true, approved_by: 'Lucas' })).toMatchObject({ enabled: false })   // off is always allowed
+    expect(autosyncstore.setVolume(M, { enabled: true, pull: false, push: false, approved_by: 'Lucas' })).toMatchObject({ enabled: true, pull: false })   // nothing to pull: allowed
+  })
+  it('another volume is not touched by this, and it works again after unmarking', () => {
+    expect(autosyncstore.setVolume(W, { enabled: true, pull: true, approved_by: 'Lucas' })).toMatchObject({ enabled: true, pull: true })
+    modelsonly.set(M, false)
+    expect(autosyncstore.setVolume(M, { enabled: true, pull: true, approved_by: 'Lucas' })).toMatchObject({ enabled: true, pull: true })
+  })
+  it('a pull saved before the volume was marked is skipped, kept as saved, with ONE History line per volume; the owner can still ask Sync Now', async () => {
+    modelsonly.set(M, false)
+    const read: string[] = []
+    autosync.setDeps({ now: () => Date.now(), podName: (id) => id, tail: async (v) => { read.push(`tail:${v}`); return 'k0' }, reconcile: async (v) => { read.push(`reconcile:${v}`) }, parallel: () => 4, localRoot: () => join(dir, 'shared'),
+      listPods: async () => [{ id: 'pod-m', name: 'pod-m', status: 'RUNNING' }], volumeOf: async () => M, feed: async (v, since) => { read.push(`feed:${v}`); return { volume_id: v, cursor: since, events: [] } }, sendsTo: () => ({ local: true, storages: [] }) })
+    autosyncstore.setVolume(M, { enabled: true, pull: true, approved_by: 'Lucas' })   // saved while unmarked
+    autosyncstore.setPodVolume('pod-m', M)
+    modelsonly.set(M, true)
+    const saved = readFileSync(process.env.AUTOSYNC_FILE!, 'utf8')
+    for (let i = 0; i < 3; i++) { await autosync.tick(); await autosync.settle() }
+    expect(read).toEqual([])   // the volume's journal and listing are never read for a pull
+    expect(autosync.notifyOutputs('pod-m', M, ['output/a.exr'])).toBe(false)
+    await autosync.catchUp('pod-m')
+    const lines = events().filter((x) => x.action === 'auto sync pull skipped')
+    expect(lines).toHaveLength(1); expect(lines[0]).toMatchObject({ what: M, area: 'volume' }); expect(lines[0].detail).toMatch(/Models Only: nothing is pulled from it/)
+    expect(autosync.status().items.find((i) => i.pod_id === 'pod-m')?.summary).toMatch(/Models Only: nothing is pulled/)
+    expect(readFileSync(process.env.AUTOSYNC_FILE!, 'utf8')).toBe(saved)   // the setting is not deleted or changed
+    expect(autosyncstore.getVolume(M)).toMatchObject({ enabled: true, pull: true })
+    modelsonly.set(M, false); await autosync.tick(); await autosync.settle()   // unmarked: it pulls again
+    expect(read.length).toBeGreaterThan(0)
+  })
+  it('the volume-to-storage change feed skips it too', async () => {
+    modelsonly.set(M, false)
+    autosyncstore.setVolume(M, { enabled: true, pull: true, approved_by: 'Lucas' })
+    syncrules.set(M, 'generated', [{ type: 'local' }])
+    modelsonly.set(M, true)
+    const tails: string[] = []
+    autosync.setDeps({ now: () => Date.now(), podName: (id) => id, tail: async (v) => { tails.push(v); return 'k0' }, reconcile: async () => undefined, listPods: async () => [], volumeOf: async () => '', feed: async (v, s) => ({ volume_id: v, cursor: s, events: [] }), sendsTo: () => ({ local: false, storages: ['wasabi'] }) } as never)
+    await autosync.tick(); await autosync.settle()
+    expect(tails).not.toContain(M)
+    expect(events().filter((x) => x.action === 'auto sync pull skipped')).toHaveLength(1)
+  })
+  it('reading it stays: a pull sync of it (the Sync window, a one-off job) is not an Auto Sync pull', () => {
+    expect(() => syncrun.planFor({ direction: 'pull', pod_id: `volume:${M}` })).not.toThrow(/Models Only/)
+  })
+})
+
 describe('never deleted from', () => {
   beforeEach(() => { modelsonly.set(M, true) })
   const calls: string[][] = []

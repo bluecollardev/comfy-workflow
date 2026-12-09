@@ -45,3 +45,5 @@ Each pair moves bytes a different way and costs differently: pod to PC is rsync 
 ## Tests (when built)
 
 Core: each phase-1 pair against fakes (plan counts, same-size skip, weights skipped, one failure is a warning, Cancel, Retry Failed, two targets at once with one failing). Browser: From and To in the window, the disabled pairs with reasons, several targets ticked starting several Queue jobs. Real: one small folder from a storage to this PC, then from the pod to `bincvfx`.
+
+**Amendment 2026-12-09 (v1.11.14):** a volume that is not the source is no longer listed under To as a disabled "Not built yet" row; volume to volume copy is not built. The route's own volume (This PC to the volume) and the source itself still show. See ADR-097.

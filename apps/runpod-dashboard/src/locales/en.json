@@ -2699,7 +2699,6 @@
     "rulesRulesCount": "{n} rule(s)",
     "eventInherited": "No rule of its own for this event: the All Volumes rule applies until one is ticked here.",
     "eventWhen": { "generated": "Generated: when a render on this volume finishes", "approved": "Approved: when a shot version is approved", "published": "Published: after a publish that sent files from this volume" },
-    "rulesSendsVolume": "Copy to volume: {name}",
     "rulesReceives": "Receives From",
     "rulesReceivesCount": "Receives From {n}",
     "rulesPlanned": "Planned rules",

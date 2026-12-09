@@ -54,7 +54,7 @@ test('From offers this pod, the volumes and the storages with the default storag
   await expect(startBtn(d)).toHaveText(t('sync.startPush'))
 })
 
-test('a volume as the source: This PC and the storages (a pod carries them, docs/ADR-067); the volumes are Not built yet and the source itself cannot be ticked', async ({ page, api }) => {
+test('a volume as the source: This PC and the storages (a pod carries them, docs/ADR-067); another volume is not listed and the source itself cannot be ticked', async ({ page, api }) => {
   const d = await openSync(page, api)
   await item(d, 'storage', 'wasabi').getByTestId('sync-to-check').check()
   await d.getByTestId('sync-from').selectOption('volume:vol1')
@@ -62,12 +62,11 @@ test('a volume as the source: This PC and the storages (a pod carries them, docs
   await expect(d.getByTestId('sync-run-on')).toBeVisible()
   for (const id of ['mine', 'wasabi', 'other']) { await expect(item(d, 'storage', id).getByTestId('sync-to-check')).toBeEnabled(); await expect(item(d, 'storage', id).getByTestId('sync-to-reason')).toHaveCount(0) }   // a running pod carries volume to storage
   await expect(item(d, 'volume', 'vol1').getByTestId('sync-to-reason')).toHaveText('This is the source')
-  await expect(item(d, 'volume', 'vol2').getByTestId('sync-to-reason')).toHaveText('Not built yet')
-  await expect(item(d, 'volume', 'vol2').getByTestId('sync-to-check')).toBeDisabled()
+  await expect(item(d, 'volume', 'vol2')).toHaveCount(0)   // volume to volume is not built: no disabled row
   await expect(item(d, 'pc').getByTestId('sync-to-check')).toBeEnabled()
   await d.getByTestId('sync-from').selectOption('pod')
   await expect(item(d, 'storage', 'wasabi').getByTestId('sync-to-check')).toBeEnabled()
-  await expect(item(d, 'volume', 'vol2').getByTestId('sync-to-reason')).toHaveText('Not built yet')
+  await expect(item(d, 'volume', 'vol2')).toHaveCount(0)
 })
 
 test('the same storage cannot be both From and To; the default storage is first in the From list too', async ({ page, api }) => {

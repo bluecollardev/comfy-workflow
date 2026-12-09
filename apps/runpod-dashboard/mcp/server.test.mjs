@@ -298,6 +298,12 @@ test('Models Only (docs/ADR-097): list_volumes shows it, no tool sets it, and ev
   assert.match(textOf(refused(await call('volume_empty_files', { volume_id: models.id, remove: true, confirmed: true, files: ['comfy-shared/output/a.dpx'], approved_by: 'Lucas' }))), only)
   assert.match(textOf(refused(await call('volume_clone', { volume_id: work.id, to_volume_id: models.id, approved_by: 'Lucas' }))), only)
   assert.match(textOf(refused(await call('import_round', { round: 'brynley-comfy-2026-10-20', volume_id: models.id, approved_by: 'Lucas' }))), only)
+  // v1.11.14: nothing is pulled from it by a standing Auto Sync: set_volume with a pull is refused, with Auto Sync off or no pull it is not; the other volume can pull
+  assert.match(textOf(refused(await call('auto_sync', { action: 'set_volume', volume_id: models.id, enabled: true, pull: true, approved_by: 'Lucas' }))), /Models Only: nothing is pulled from it/)
+  assert.match(textOf(refused(await call('auto_sync', { action: 'set_volume', volume_id: models.id, enabled: true, approved_by: 'Lucas' }))), /Models Only: nothing is pulled from it/)   // the default is Pull on
+  assert.equal(jsonOf(ok(await call('auto_sync', { action: 'get_volume', volume_id: models.id }))).enabled, false)
+  assert.equal(jsonOf(ok(await call('auto_sync', { action: 'set_volume', volume_id: work.id, enabled: true, pull: true, approved_by: 'Lucas' }))).pull, true)
+  jsonOf(ok(await call('auto_sync', { action: 'set_volume', volume_id: work.id, enabled: false })))
   // reading and growing stay open; the other volume is untouched by all of it
   assert.equal(jsonOf(ok(await call('get_volume_info', { volume_id: models.id }))).models_only, true)
   assert.equal(jsonOf(ok(await call('resize_volume', { volume_id: models.id, size_gb: 700, approved_by: 'Lucas' }))).size_gb, 700)
