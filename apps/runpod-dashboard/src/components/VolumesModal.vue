@@ -55,7 +55,7 @@
               <BBadge v-if="v.is_default" variant="primary" text-indicator data-testid="volume-default">{{ $t('volumes.isDefault') }}</BBadge>
               <BBadge v-if="v.is_shared" variant="success" :title="$t('volumes.sharedBadgeTitle')" data-testid="volume-shared-badge"><i class="fa-solid fa-share-nodes me-1"></i>{{ $t('volumes.sharedBadge') }}</BBadge>
               <BBadge v-if="v.s3" variant="info" text-indicator :title="$t('volumes.s3Title')" data-testid="volume-s3">S3</BBadge>
-              <BBadge v-if="v.models_only" variant="warning" :title="$t('volumes.modelsOnlyBadgeTitle')" data-testid="volume-models-only-badge"><i class="fa-solid fa-lock me-1"></i>{{ $t('volumes.modelsOnlyLabel') }}</BBadge>
+              <BBadge v-if="v.models_only" variant="warning" :title="$t('volumes.modelsOnlyBadgeTitle')" data-testid="volume-models-only-badge"><i class="fa-solid fa-cubes me-1"></i>{{ $t('volumes.modelsOnlyLabel') }}</BBadge>
             </div>
             <small class="text-body-secondary d-block" data-testid="volume-facts">{{ $t('volumes.facts', { size: v.size_gb, dc: v.datacenter, cost: v.cost_per_month.toFixed(2) }) }}</small>
             <div v-show="!collapsed[v.id]" class="small mt-1" data-testid="volume-pods">
@@ -75,7 +75,7 @@
               <BButton size="sm" variant="outline-light" @click="resizing = null">{{ $t('picker.cancel') }}</BButton>
             </template>
             <template v-else>
-              <span v-tip="v.is_default && !v.models_only ? $t('volumes.modelsOnlyDefault') : $t(v.models_only ? 'volumes.modelsOnlyOffTitle' : 'volumes.modelsOnlyTitle')" class="tipwrap"><BButton size="sm" class="vol-icon" :variant="v.models_only ? 'warning' : 'outline-light'" :disabled="store.busyId === v.id || (v.is_default && !v.models_only)" :aria-pressed="v.models_only ? 'true' : 'false'" :aria-label="$t('volumes.modelsOnlyLabel')" data-testid="volume-models-only" @click="store.setModelsOnly(v, !v.models_only)"><i class="fa-solid fa-lock"></i></BButton></span>
+              <span v-tip="v.is_default && !v.models_only ? $t('volumes.modelsOnlyDefault') : $t(v.models_only ? 'volumes.modelsOnlyOffTitle' : 'volumes.modelsOnlyTitle')" class="tipwrap"><BButton size="sm" class="vol-icon" :variant="v.models_only ? 'warning' : 'outline-light'" :disabled="store.busyId === v.id || (v.is_default && !v.models_only)" :aria-pressed="v.models_only ? 'true' : 'false'" :aria-label="$t('volumes.modelsOnlyLabel')" data-testid="volume-models-only" @click="store.setModelsOnly(v, !v.models_only)"><i class="fa-solid fa-cubes"></i></BButton></span>
               <span v-if="!v.is_default && !v.models_only" v-tip="$t('volumes.useAsDefault')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.useAsDefault')" data-testid="volume-use-default" @click="store.useAsDefault(v)"><i class="fa-regular fa-star"></i></BButton></span>
               <span v-tip="v.is_shared ? $t('volumes.notShared') : $t('volumes.makeShared')" class="tipwrap"><BButton size="sm" class="vol-icon" :variant="v.is_shared ? 'success' : 'outline-light'" :disabled="store.busyId === v.id" :aria-label="v.is_shared ? $t('volumes.notShared') : $t('volumes.makeShared')" data-testid="volume-set-shared" @click="store.setShared(v.is_shared ? null : v)"><i class="fa-solid fa-share-nodes"></i></BButton></span>
               <BButton size="sm" :variant="BTN[volumeState(v.id)]" class="text-nowrap px-2" :disabled="store.busyId === v.id" :title="syncTitle(volumeState(v.id), $t('volumes.syncTitle'))" :data-sync="volumeState(v.id)" :aria-label="$t('volumes.sync')" data-testid="volume-sync-btn" @click="ui.syncFor = { volumeId: v.id, volumeName: v.name }"><i class="fa-solid fa-arrows-rotate"></i></BButton>
@@ -87,7 +87,7 @@
             </template>
           </div>
         </div>
-        <div v-if="v.models_only" v-show="!collapsed[v.id]" class="form-text mt-2 mb-0" data-testid="volume-models-only-note"><i class="fa-solid fa-lock me-1"></i>{{ $t('volumes.modelsOnlyNoRules') }}</div>
+        <div v-if="v.models_only" v-show="!collapsed[v.id]" class="form-text mt-2 mb-0" data-testid="volume-models-only-note"><i class="fa-solid fa-cubes me-1"></i>{{ $t('volumes.modelsOnlyNoRules') }}</div>
         <VolumeSyncRules v-else-if="volForms[v.id]" v-show="!collapsed[v.id]" :volume="v" :storages="sendStorages" :settings="volAuto[v.id] || null" :rules="rules" :form="volForms[v.id]" @changed="refreshRules" />
       </div>
       </template>
