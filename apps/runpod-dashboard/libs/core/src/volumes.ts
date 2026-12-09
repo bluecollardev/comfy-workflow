@@ -83,7 +83,7 @@ export async function list(client?: rp.RunPodClient): Promise<Volume[]> {
 export async function create(input: { name: string; size_gb: number; datacenter: string }, client?: rp.RunPodClient): Promise<Volume> {
   validate(input.name, input.size_gb, input.datacenter)
   let v: rp.NetworkVolume
-  if (isDry()) { v = { id: `dry-vol-${Date.now().toString(36)}`, name: input.name.trim(), size: input.size_gb, dataCenterId: input.datacenter }; drySave([...dryLoad(), v]) }
+  if (isDry()) { v = { id: `dry-vol-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: input.name.trim(), size: input.size_gb, dataCenterId: input.datacenter }; drySave([...dryLoad(), v]) }
   else v = await rp.createNetworkVolume({ name: input.name.trim(), size: input.size_gb, dataCenterId: input.datacenter }, client)
   history.record({ kind: 'change', area: 'volume', action: 'created', what: input.name.trim(), detail: `${input.size_gb} GB in ${input.datacenter}` })
   return (await list(client)).find((x) => x.id === v.id) || { id: v.id, name: v.name, size_gb: v.size, datacenter: v.dataCenterId, cost_per_month: volumeCostPerMonth(v.size), s3: S3_DATACENTERS.has(v.dataCenterId), is_default: false, is_shared: false, models_only: false, pods: [] }
