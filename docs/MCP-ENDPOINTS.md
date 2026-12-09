@@ -102,7 +102,7 @@ A person can block any tool of either server in Connect › MCP
   name is the one given at `initialize`; over HTTP, where each request stands alone, it is the
   request's User-Agent.
 - Resources (documentation, governance pages) stay readable.
-- A newly added tool is allowed until someone blocks it, Block All included.
+- A newly added tool is allowed until someone blocks it, Disable All included.
 - Blocking one tool does not block others that reach the same thing (`create_agent` also
   makes a pod; `sync`, `source_sync`, `panama_pull` all copy files). `set_settings` and
   `config_import_apply` can switch the shell guard off: block them too if that matters.
@@ -323,7 +323,7 @@ target it asks the core for the first running pod whose ComfyUI answers. It neve
 creates, stops or bills a pod: that stays with the pod manager. Calls are the ones in
 `docs/COMFY-API.md`.
 
-Tools are grouped by the tag that leads each description (`[server]`, `[nodes]`, `[queue]`, `[files]`, `[workflows]`, `[manager]`). The last line of every description is `ComfyUI: <METHOD> <path>`, the upstream call(s), and every argument carries a description, type and where applicable default, enum and range: the app's Docs modal parses both. Destructive tools (`clear_queue`, `delete_queue_items`, `clear_history`, `delete_history_items`, `free_memory`, `delete_workflow`) refuse without `confirm: true` and say what they would do. ComfyUI-Manager tools are read-only: the bridge never installs, updates or removes a pack.
+Tools are grouped by the tag that leads each description (`[server]`, `[nodes]`, `[queue]`, `[files]`, `[workflows]`, `[manager]`). The last line of every description is `ComfyUI: <METHOD> <path>`, the upstream call(s), and every argument carries a description, type and where applicable default, enum and range: the app's MCP Tools modal parses both. Destructive tools (`clear_queue`, `delete_queue_items`, `clear_history`, `delete_history_items`, `free_memory`, `delete_workflow`) refuse without `confirm: true` and say what they would do. ComfyUI-Manager tools are read-only: the bridge never installs, updates or removes a pack.
 
 **server**
 
@@ -401,10 +401,15 @@ Per endpoint: purpose, the command, the `claude mcp add` line and the JSON snipp
 other clients, Copy buttons, and **Check** (the app spawns the server, performs
 initialize and tools/list, shows the tool names, green or red). The bridge card has a
 target menu: the running pods whose ComfyUI answers, or a typed URL; the chosen target
-goes into the generated command. Each card also lists the server's tools with a block
-switch each, **Block All**, **Allow All** and a filter box (see "Blocking tools" above). The
-full list comes from the app (`mcp.blocks` over IPC), since `tools/list`, which Check and
-Docs use, leaves blocked tools out.
+goes into the generated command. Each card has an **MCP Tools** button (renamed from Docs in
+v1.11.13) with an "n of m tools enabled" badge beside it. The modal it opens is where tools are
+switched (see "Blocking tools" above): an Enabled switch per tool (on = allowed), a switch per
+group (mixed when some are off) with an enabled/total count, **Enable All** and **Disable All**
+for the endpoint, a search over names and descriptions, and each tool's parameters. A disabled
+tool is dimmed with a Blocked badge. The full list, with each tool's input schema, comes from the
+app (`mcp.blocks` over IPC), since `tools/list`, which Check uses, leaves blocked tools out. The
+modal works even when Check fails (an unreachable ComfyUI), because the list does not need the
+server to start.
 
 ## Connectors: the clients
 
@@ -439,7 +444,7 @@ gains `mcp.serve`. `npm run mcp:test` bundles first.
 
 Blocking: `libs/core/tests/mcpblocks.test.ts` (the file, damage, the configuration),
 `mcp/blocks.test.mjs` (both servers over stdio, HTTP and the app's host from sources and
-bundles), the IPC calls in `electron/core.test.mjs`, `e2e/mcp-blocks.spec.js` (the tab) and the
+bundles), the IPC calls in `electron/core.test.mjs`, `e2e/mcp-blocks.spec.js` (the MCP Tools modal: tool, group, mixed, all, search, failed write, damaged file) and the
 guard's patterns in `libs/core/tests/agentguard.test.ts`.
 
 ## Failures in words (v1.7.0)

@@ -180,7 +180,7 @@ test.describe('Connect › MCP', () => {
     await expect(page.getByTestId('toast').last()).toContainText(t('toast.mcpChecked', { name: 'Pod manager' }))
     await expect(pm.getByTestId('mcp-result')).toHaveAttribute('data-ok', 'true')
     await expect(pm.getByTestId('mcp-result-facts')).toHaveText(t('mcp.tools', { n: 6, ms: 120 }))
-    await expect(pm.getByTestId('mcp-tool')).toHaveCount(0)   // the chips are gone; the Docs button has the tools
+    await expect(pm.getByTestId('mcp-tool')).toHaveCount(0)   // the chips are gone; the MCP Tools button has the tools
     expect(api.calls.filter((c) => c.method === 'POST' && c.path === '/mcp/probe').at(-1).body).toEqual({ id: 'pod-manager', comfy: POD_URL })
 
     const br = endpoint(dialog, 'comfy-bridge')
@@ -248,62 +248,62 @@ test.describe('Connect › MCP › Serve from the app', () => {
   })
 })
 
-test.describe('Connect › MCP › Docs', () => {
+test.describe('Connect › MCP › MCP Tools', () => {
   const openDocs = async (page, id = 'pod-manager') => {
     const dialog = await openMcp(page)
-    await endpoint(dialog, id).getByTestId('mcp-docs').click()
-    const docs = page.getByTestId('mcp-docs-modal')
+    await endpoint(dialog, id).getByTestId('mcp-tools').click()
+    const docs = page.getByTestId('mcp-tools-modal')
     await expect(docs).toBeVisible()
     return docs
   }
-  const tool = (docs, name) => docs.locator(`[data-testid="mcp-docs-tool"][data-name="${name}"]`)
-  const group = (docs, g) => docs.locator(`[data-testid="mcp-docs-group"][data-group="${g}"]`)
-  const open = async (docs, g) => { const s = group(docs, g); if (!(await s.getByTestId('mcp-docs-tool').count())) await s.getByTestId('mcp-docs-group-toggle').click() }
-  const param = (docs, tl, name) => tool(docs, tl).locator(`[data-testid="mcp-docs-param"][data-name="${name}"]`)
+  const tool = (docs, name) => docs.locator(`[data-testid="mcp-tools-tool"][data-name="${name}"]`)
+  const group = (docs, g) => docs.locator(`[data-testid="mcp-tools-group"][data-group="${g}"]`)
+  const open = async (docs, g) => { const s = group(docs, g); if (!(await s.getByTestId('mcp-tools-tool').count())) await s.getByTestId('mcp-tools-group-toggle').click() }
+  const param = (docs, tl, name) => tool(docs, tl).locator(`[data-testid="mcp-tools-param"][data-name="${name}"]`)
 
   test('opens with the title, the status badge and the tools grouped by name with counts', async ({ page }) => {
     await page.goto('/')
     const docs = await openDocs(page)
-    await expect(docs.getByTestId('mcp-docs-title')).toHaveText(t('mcp.docsTitle', { name: 'Pod manager' }))
+    await expect(docs.getByTestId('mcp-tools-title')).toHaveText(t('mcp.toolsModalTitle', { name: 'Pod manager' }))
     await expect(docs.getByTestId('mcp-connected')).toBeVisible()
-    await expect(docs.getByTestId('mcp-docs-group')).toHaveCount(3)
-    await expect(group(docs, 'pool').getByTestId('mcp-docs-group-count')).toHaveText('3')
-    await expect(group(docs, 'pods').getByTestId('mcp-docs-group-count')).toHaveText('2')
-    await expect(group(docs, 'other').getByTestId('mcp-docs-group-count')).toHaveText('1')
-    await expect(group(docs, 'pool').getByTestId('mcp-docs-group-toggle')).toContainText(t('mcp.group.pool'))
+    await expect(docs.getByTestId('mcp-tools-group')).toHaveCount(3)
+    await expect(group(docs, 'pool').getByTestId('mcp-tools-group-count')).toHaveText('3/3')   // enabled/total
+    await expect(group(docs, 'pods').getByTestId('mcp-tools-group-count')).toHaveText('2/2')
+    await expect(group(docs, 'other').getByTestId('mcp-tools-group-count')).toHaveText('1/1')
+    await expect(group(docs, 'pool').getByTestId('mcp-tools-group-toggle')).toContainText(t('mcp.group.pool'))
   })
 
   test('groups collapse and expand', async ({ page }) => {
     await page.goto('/')
     const docs = await openDocs(page)
-    await expect(docs.getByTestId('mcp-docs-tool')).toHaveCount(0)   // several groups start collapsed
-    await group(docs, 'pool').getByTestId('mcp-docs-group-toggle').click()
-    await expect(group(docs, 'pool').getByTestId('mcp-docs-tool')).toHaveCount(3)
-    await expect(docs.getByTestId('mcp-docs-tool')).toHaveCount(3)
-    await group(docs, 'pool').getByTestId('mcp-docs-group-toggle').click()
-    await expect(docs.getByTestId('mcp-docs-tool')).toHaveCount(0)
+    await expect(docs.getByTestId('mcp-tools-tool')).toHaveCount(0)   // several groups start collapsed
+    await group(docs, 'pool').getByTestId('mcp-tools-group-toggle').click()
+    await expect(group(docs, 'pool').getByTestId('mcp-tools-tool')).toHaveCount(3)
+    await expect(docs.getByTestId('mcp-tools-tool')).toHaveCount(3)
+    await group(docs, 'pool').getByTestId('mcp-tools-group-toggle').click()
+    await expect(docs.getByTestId('mcp-tools-tool')).toHaveCount(0)
   })
 
   test('search filters by name and description, and opens the groups it finds', async ({ page }) => {
     await page.goto('/')
     const docs = await openDocs(page)
-    await docs.getByTestId('mcp-docs-search').fill('delete')
-    await expect(docs.getByTestId('mcp-docs-tool')).toHaveCount(1)
+    await docs.getByTestId('mcp-tools-search').fill('delete')
+    await expect(docs.getByTestId('mcp-tools-tool')).toHaveCount(1)
     await expect(tool(docs, 'delete_pod')).toBeVisible()
-    await docs.getByTestId('mcp-docs-search').fill('per hour')   // a description match
-    await expect(docs.getByTestId('mcp-docs-tool')).toHaveText([/cost_now/])
-    await docs.getByTestId('mcp-docs-search').fill('zzz')
-    await expect(docs.getByTestId('mcp-docs-empty')).toHaveText(t('mcp.docsNoMatch'))
-    await docs.getByTestId('mcp-docs-search').fill('')
-    await expect(docs.getByTestId('mcp-docs-tool')).toHaveCount(0)
+    await docs.getByTestId('mcp-tools-search').fill('per hour')   // a description match
+    await expect(docs.getByTestId('mcp-tools-tool')).toHaveText([/cost_now/])
+    await docs.getByTestId('mcp-tools-search').fill('zzz')
+    await expect(docs.getByTestId('mcp-tools-empty')).toHaveText(t('mcp.toolsNoMatch'))
+    await docs.getByTestId('mcp-tools-search').fill('')
+    await expect(docs.getByTestId('mcp-tools-tool')).toHaveCount(0)
   })
 
   test('the params table: type, required, default, options, nested properties; no params says so', async ({ page }) => {
     await page.goto('/')
     const docs = await openDocs(page)
     await open(docs, 'pool')
-    await expect(tool(docs, 'list_agents').getByTestId('mcp-docs-no-params')).toHaveText(t('mcp.docsNoParams'))
-    await expect(tool(docs, 'list_agents').getByTestId('mcp-docs-param')).toHaveCount(0)
+    await expect(tool(docs, 'list_agents').getByTestId('mcp-tools-no-params')).toHaveText(t('mcp.toolsNoParams'))
+    await expect(tool(docs, 'list_agents').getByTestId('mcp-tools-param')).toHaveCount(0)
     const gpu = param(docs, 'create_agent', 'gpu_type')
     await expect(gpu.locator('[data-col="type"]')).toHaveText('string')
     await expect(gpu.locator('[data-col="options"] .badge')).toHaveText(['auto', 'rtx4090', 'a40'])
@@ -316,7 +316,7 @@ test.describe('Connect › MCP › Docs', () => {
     await expect(param(docs, 'create_agent', 'tags').locator('[data-col="type"]')).toHaveText('array of string')
     await expect(param(docs, 'create_agent', 'env').locator('[data-col="type"]')).toHaveText('object')
     await expect(param(docs, 'create_agent', 'env.key')).toHaveCount(0)   // the sub-table is collapsed
-    await tool(docs, 'create_agent').getByTestId('mcp-docs-nested-toggle').click()
+    await tool(docs, 'create_agent').getByTestId('mcp-tools-nested-toggle').click()
     await expect(param(docs, 'create_agent', 'env.key').locator('[data-col="type"]')).toHaveText('string')
   })
 
@@ -324,57 +324,62 @@ test.describe('Connect › MCP › Docs', () => {
     await page.goto('/')
     const docs = await openDocs(page)
     await open(docs, 'pods')
-    await expect(tool(docs, 'delete_pod').getByTestId('mcp-docs-confirm')).toHaveText(t('mcp.needsConfirm'))
-    await expect(tool(docs, 'list_pods').getByTestId('mcp-docs-confirm')).toHaveCount(0)
+    await expect(tool(docs, 'delete_pod').getByTestId('mcp-tools-confirm')).toHaveText(t('mcp.needsConfirm'))
+    await expect(tool(docs, 'list_pods').getByTestId('mcp-tools-confirm')).toHaveCount(0)
   })
 
   test('the bridge: [group] tags, the text without tag and ComfyUI line, one call row per call', async ({ page, api }) => {
     api.state.mcp.probe['comfy-bridge'] = { ok: true, tools: BRIDGE_DEFS.map((d) => d.name), definitions: BRIDGE_DEFS, error: null, ms: 80 }
     await page.goto('/')
     const docs = await openDocs(page, 'comfy-bridge')
-    await expect(docs.getByTestId('mcp-docs-group')).toHaveCount(2)
+    await expect(docs.getByTestId('mcp-tools-group')).toHaveCount(2)
     await open(docs, 'queue')
-    await expect(group(docs, 'queue').getByTestId('mcp-docs-group-toggle')).toContainText(t('mcp.group.queue'))
+    await expect(group(docs, 'queue').getByTestId('mcp-tools-group-toggle')).toContainText(t('mcp.group.queue'))
     const clear = tool(docs, 'clear_queue')
-    await expect(clear.getByTestId('mcp-docs-text')).toHaveText('Clear queue or interrupt.')
-    await expect(clear.getByTestId('mcp-docs-call')).toHaveCount(2)
-    await expect(clear.getByTestId('mcp-docs-method')).toHaveText(['POST', 'POST'])
-    await expect(clear.getByTestId('mcp-docs-path')).toHaveText(['/queue', '/interrupt'])
-    await expect(tool(docs, 'get_queue').getByTestId('mcp-docs-method')).toHaveClass(/bg-success/)
-    await expect(clear.getByTestId('mcp-docs-confirm')).toBeVisible()
+    await expect(clear.getByTestId('mcp-tools-text')).toHaveText('Clear queue or interrupt.')
+    await expect(clear.getByTestId('mcp-tools-call')).toHaveCount(2)
+    await expect(clear.getByTestId('mcp-tools-method')).toHaveText(['POST', 'POST'])
+    await expect(clear.getByTestId('mcp-tools-path')).toHaveText(['/queue', '/interrupt'])
+    await expect(tool(docs, 'get_queue').getByTestId('mcp-tools-method')).toHaveClass(/bg-success/)
+    await expect(clear.getByTestId('mcp-tools-confirm')).toBeVisible()
     await open(docs, 'nodes')
-    await expect(tool(docs, 'node_info').getByTestId('mcp-docs-path')).toHaveText('/object_info/{class}')
+    await expect(tool(docs, 'node_info').getByTestId('mcp-tools-path')).toHaveText('/object_info/{class}')
   })
 
-  test('a failed probe shows its error in the modal', async ({ page }) => {
+  test('a failed probe shows its error above the tools, which can still be switched', async ({ page }) => {
     await page.goto('/')
     const docs = await openDocs(page, 'comfy-bridge')
-    await expect(docs.getByTestId('mcp-docs-error')).toContainText('No ComfyUI answers at')
+    await expect(docs.getByTestId('mcp-tools-error')).toContainText('No ComfyUI answers at')
     await expect(docs.getByTestId('mcp-disconnected')).toBeVisible()
-    await expect(docs.getByTestId('mcp-docs-search')).toHaveCount(0)
+    await expect(docs.getByTestId('mcp-tools-search')).toBeVisible()
+    await expect(docs.getByTestId('mcp-tools-group')).toHaveCount(2)                       // the catalog does not need the server to start
+    await open(docs, 'queue')
+    await expect(docs.getByTestId('mcp-tools-switch').first()).toBeEnabled()
+    await expect(group(docs, 'queue').getByTestId('mcp-tools-group-switch')).toBeEnabled()
   })
 
-  test('Docs waits for the tab\'s own probe, with a spinner, instead of probing twice', async ({ page, api }) => {
+  test('the modal shows the tools at once and shares the tab\'s own probe instead of probing twice', async ({ page, api }) => {
     api.state.mcp.delay = 800
     await page.goto('/')
     const dialog = await openMcp(page)
-    await endpoint(dialog, 'pod-manager').getByTestId('mcp-docs').click()
-    const docs = page.getByTestId('mcp-docs-modal')
-    await expect(docs.getByTestId('mcp-docs-probing')).toBeVisible()
-    await expect(docs.getByTestId('mcp-docs-group')).toHaveCount(3)
+    await endpoint(dialog, 'pod-manager').getByTestId('mcp-tools').click()
+    const docs = page.getByTestId('mcp-tools-modal')
+    await expect(docs.getByTestId('mcp-probing')).toBeVisible()                             // the badge says it is still checking; the tools do not wait for it
+    await expect(docs.getByTestId('mcp-tools-group')).toHaveCount(3)
+    await expect(docs.getByTestId('mcp-connected')).toBeVisible()
     expect(api.calls.filter((c) => c.path === '/mcp/probe' && c.body.id === 'pod-manager').length).toBe(1)
   })
 
-  test('Docs opened while the automatic probe is still running waits for it instead of probing twice', async ({ page, api }) => {
+  test('MCP Tools opened while the automatic probe is still running shares it instead of probing twice', async ({ page, api }) => {
     api.state.mcp.probe['comfy-bridge'] = { ok: true, tools: BRIDGE_DEFS.map((d) => d.name), definitions: BRIDGE_DEFS, error: null, ms: 80 }
     api.state.mcp.delay = 2500   // long enough that the probe is still in flight when Docs opens, even on a slow run (500 ms raced it)
     await page.goto('/')
     const dialog = await openMcp(page)
     const br = endpoint(dialog, 'comfy-bridge')
-    await br.getByTestId('mcp-docs').click()                       // the tab's own probe is still in flight
-    const docs = page.getByTestId('mcp-docs-modal')
-    await expect(docs.getByTestId('mcp-docs-probing')).toBeVisible()
-    await expect(docs.getByTestId('mcp-docs-group')).toHaveCount(2)
+    await br.getByTestId('mcp-tools').click()                       // the tab's own probe is still in flight
+    const docs = page.getByTestId('mcp-tools-modal')
+    await expect(docs.getByTestId('mcp-probing')).toBeVisible()
+    await expect(docs.getByTestId('mcp-tools-group')).toHaveCount(2)
     expect(api.calls.filter((c) => c.path === '/mcp/probe' && c.body.id === 'comfy-bridge').length).toBe(1)   // shared, not repeated
   })
 })

@@ -88,6 +88,9 @@ test('mcp.blocks lists every tool of both servers, blocked ones too; setBlocked 
   assert.equal(first.damaged, false); assert.equal(first.file, join(dir, 'mcp-blocks.json'))
   for (const id of ['pod-manager', 'comfy-bridge']) { assert.equal(first.endpoints[id].error, null); assert.ok(names(first, id).length > 30, id); assert.deepEqual(off(first, id), []) }
   assert.ok(names(first, 'pod-manager').includes('delete_pod')); assert.ok(names(first, 'comfy-bridge').includes('queue_prompt'))
+  // the MCP Tools window shows parameters for disabled tools too, so the catalog carries each tool's input schema
+  for (const id of ['pod-manager', 'comfy-bridge']) for (const t of first.endpoints[id].tools) assert.equal(typeof t.inputSchema, 'object', `${id} ${t.name}`)
+  assert.ok(Object.keys(first.endpoints['pod-manager'].tools.find((t) => t.name === 'delete_pod').inputSchema.properties).includes('pod_id'))
 
   const one = await T.setBlocked(core, 'pod-manager', ['delete_pod'], true)
   assert.deepEqual(off(one, 'pod-manager'), ['delete_pod'])

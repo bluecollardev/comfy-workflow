@@ -19,7 +19,8 @@
             <small v-if="!ep.exists" class="text-warning d-block" data-testid="mcp-not-built">{{ $t('mcp.notBuilt', { command: ep.bundle_command }) }}</small>
           </div>
           <div class="d-flex gap-1 flex-shrink-0 ms-2">
-            <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('mcp.docsHint')" data-testid="mcp-docs" @click="docsFor = ep.id"><i class="fa-solid fa-book me-1"></i>{{ $t('mcp.docs') }}</BButton>
+            <BBadge v-if="summary(ep.id)" :variant="summary(ep.id).enabled === summary(ep.id).total ? 'secondary' : 'warning'" class="fw-normal align-self-center text-nowrap" data-testid="mcp-tools-count">{{ $t('mcp.toolsCount', { enabled: summary(ep.id).enabled, n: summary(ep.id).total }) }}</BBadge>
+            <BButton size="sm" variant="outline-light" class="text-nowrap" :title="$t('mcp.toolsOpenHint')" data-testid="mcp-tools" @click="toolsFor = ep.id"><i class="fa-solid fa-screwdriver-wrench me-1"></i>{{ $t('mcp.toolsOpen') }}</BButton>
             <BButton size="sm" variant="outline-light" class="text-nowrap" :disabled="!!store.probing[ep.id]" :title="$t('mcp.checkTitle')" data-testid="mcp-check" @click="store.check(ep.id)">
               <BSpinner v-if="store.probing[ep.id]" small class="me-1" /><i v-else class="fa-solid fa-stethoscope me-1"></i>{{ store.probing[ep.id] ? $t('mcp.checking') : $t('mcp.check') }}
             </BButton>
@@ -67,8 +68,6 @@
           <BBadge v-else variant="danger" class="fw-normal text-wrap text-start" data-testid="mcp-result-error"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ store.results[ep.id].error || $t('mcp.noAnswer') }}</BBadge>
         </div>
 
-        <McpTools :id="ep.id" />
-
         <div class="d-flex align-items-center gap-2 mt-3 mb-2">
           <h6 class="mb-0 small text-uppercase text-body-secondary">{{ $t('mcp.clients') }}</h6>
           <BFormSelect v-model="client" :options="CLIENTS.map((c) => ({ value: c.key, text: $t(c.label) }))" size="sm" style="max-width: 16rem" data-testid="mcp-client-select" />
@@ -86,7 +85,7 @@
     <McpRemote />
     <McpShellGuard />
 
-    <McpDocsModal v-if="docsEp" :model-value="true" :ep="docsEp" @update:model-value="docsFor = ''" />
+    <McpToolsModal v-if="toolsEp" :model-value="true" :ep="toolsEp" @update:model-value="toolsFor = ''" />
   </div>
 </template>
 
@@ -94,23 +93,23 @@
 /**
  * McpPane — the MCP tab of the Connect modal: one card per endpoint (docs/MCP-ENDPOINTS.md) with its
  * purpose, the command (the app's own executable run as Node), a Serving :port badge and the Serve from the app switch with its port, a connection badge (the core spawns every server when the tab is shown and lists its tools), Check
- * (the same probe again, with a toast), Docs (a modal with the tools and their parameters), the tools with a block switch each (McpTools, docs/ADR-096) and a setup snippet per client with a Copy button. The bridge card has the target
+ * (the same probe again, with a toast), MCP Tools (a modal, McpToolsModal, docs/ADR-096: every tool with an Enabled switch and its parameters, group switches, Enable All and Disable All; the button carries "n of m tools enabled") and a setup snippet per client with a Copy button. The bridge card has the target
  * menu; the store re-asks the core for the snippets whenever it changes. Loads when its tab is shown.
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useMcpStore } from '../stores/mcp'
 import { t } from '../i18n'
-import McpDocsModal from './McpDocsModal.vue'
+import McpToolsModal from './McpToolsModal.vue'
 import McpRemote from './McpRemote.vue'
 import McpShellGuard from './McpShellGuard.vue'
 import McpStatus from './McpStatus.vue'
 import McpTarget from './McpTarget.vue'
-import McpTools from './McpTools.vue'
 
 const props = defineProps({ active: { type: Boolean, default: false } })
 const store = useMcpStore()
-const docsFor = ref('')   // the endpoint whose Docs modal is open
-const docsEp = computed(() => store.endpoints.find((e) => e.id === docsFor.value))
+const toolsFor = ref('')   // the endpoint whose MCP Tools modal is open
+const summary = (id) => store.toolSummary(id)   // { enabled, total }, or null until the tools are listed
+const toolsEp = computed(() => store.endpoints.find((e) => e.id === toolsFor.value))
 
 /** The client whose setup shows, one at a time; remembered in this browser. */
 const client = ref('claude_code')

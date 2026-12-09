@@ -6,7 +6,7 @@
 </template>
 
 <script setup>
-/** McpStatus: the connection badge of an endpoint (card header and Docs header): probing, not checked, connected, not connected.
+/** McpStatus: the connection badge of an endpoint (card header and MCP Tools header): probing, not checked, connected, not connected.
  *  Connected whenever the server answers, whatever it points at; where it points is McpTarget. */
 import { computed } from 'vue'
 import { useMcpStore } from '../stores/mcp'

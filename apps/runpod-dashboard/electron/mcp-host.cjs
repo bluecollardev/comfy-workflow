@@ -47,11 +47,11 @@ function createMcpHost({ loadCore, syncJobs, timeTool, mcpDir, preferBundle = fa
     return mod.startHttp(make, { port, onError: log })
   }
 
-  /** Every tool a server has, blocked or not (docs/ADR-096): tools/list leaves the blocked ones out, so Connect > MCP asks here. Nothing is listened on or run. */
+  /** Every tool a server has, blocked or not (docs/ADR-096): tools/list leaves the blocked ones out, so Connect > MCP asks here (with each tool's input schema: the MCP Tools window shows parameters for blocked tools too). Nothing is listened on or run. */
   async function catalog(id, core) {
     if (!FILES[id]) throw Object.assign(new Error(`No MCP endpoint ${id}`), { status: 400 })
     const { make } = await factory(id, core)
-    return make().allTools.map(({ name, description }) => ({ name, description: description || '' }))
+    return make().allTools.map(({ name, description, inputSchema }) => ({ name, description: description || '', inputSchema: inputSchema || {} }))
   }
 
   /** Make what is listening match the configuration; resolves with status(). A port that cannot be bound is reported, not thrown. */
