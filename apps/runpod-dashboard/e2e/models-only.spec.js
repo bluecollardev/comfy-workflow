@@ -54,6 +54,14 @@ test.describe('Models Only: the button on the volume row', () => {
     for (const id of ['volume-delete', 'volume-erase', 'volume-use-default']) await expect(row.getByTestId(id)).toHaveCount(1)
   })
 
+  test('the Models Only button comes after Default and Share in the row\'s icons (Default only where it makes sense)', async ({ page, api }) => {
+    await page.goto('/'); await openVolumes(page)
+    const order = async (id) => vrow(page, id).locator('[data-testid="volume-use-default"], [data-testid="volume-set-shared"], [data-testid="volume-models-only"]').evaluateAll((els) => els.map((e) => e.dataset.testid))
+    const o2 = await order('vol2'); expect(o2).toEqual(['volume-use-default', 'volume-set-shared', 'volume-models-only'])   // not the default volume: Default, Share, then Models Only
+    api.state.mounts.config.network_volume_id = 'vol1'; await page.reload(); await openVolumes(page)
+    expect(await order('vol1')).toEqual(['volume-set-shared', 'volume-models-only'])   // the default volume has no Default button
+  })
+
   test('a marked volume comes back marked after a reload, with no Delete', async ({ page, api }) => {
     api.state.modelsOnly = ['vol2']
     await page.goto('/'); await openVolumes(page)
