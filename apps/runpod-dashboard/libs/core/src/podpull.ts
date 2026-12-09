@@ -29,6 +29,7 @@ import * as jobsregistry from './jobsregistry.js'
 import * as gpus from './gpus.js'
 import * as idle from './idle.js'
 import * as mounts from './mounts.js'
+import * as modelsonly from './modelsonly.js'
 import * as panama from './panama.js'
 import * as hf from './hf.js'
 import { configDir } from './paths.js'
@@ -827,14 +828,14 @@ async function createTempPod(p: PodPlan, base: Record<string, unknown>, opts: Op
   let created: Awaited<ReturnType<typeof pods.create>> | null = null
   let next: string | undefined = p.gpu_type_id
   for (let attempt = 0; attempt < 5 && !created; attempt++) {
-    try { created = await pods.create({ ...base, ...(next ? { gpu_type_id: next } : { gpu: 'auto' }) } as never, opts.client) } catch (e) {
+    try { created = await pods.create({ ...base, ...(next ? { gpu_type_id: next } : { gpu: 'auto' }) } as never, opts.client, {}, undefined, { service: true }) } catch (e) {
       if (!/No card available/.test((e as Error).message)) throw e
       if (next) tried.add(next)
       const dc = p.volume?.datacenter
       const more = dc ? (await rp.freeCardsIn(dc, opts.client).catch(() => [])).filter((c) => !tried.has(c.id) && (cfg.pull_any_card !== false || mounts.autoCards().some((g) => g.id === c.id))) : []
       if (!more.length && !next) throw e   // 'auto' failed as well: nothing is free
       next = more[0]?.id   // undefined: the app's own choice, once
-      if (!next && attempt > 0 && tried.size > 0 && !more.length) { try { created = await pods.create({ ...base, gpu: 'auto' } as never, opts.client) } catch { throw e } }
+      if (!next && attempt > 0 && tried.size > 0 && !more.length) { try { created = await pods.create({ ...base, gpu: 'auto' } as never, opts.client, {}, undefined, { service: true }) } catch { throw e } }
     }
   }
   if (!created) throw new CoreError(502, 'No card available right now in the volume\'s datacenter (tried several). Try again in a few minutes.')
@@ -1093,6 +1094,7 @@ const claim = (round: string, kind: PodJob['kind']) => {
 /** Start pulling a round onto the volume. Returns the job at once (state `creating`); poll it with `job`. A second call for a round already being pulled returns that job. */
 export async function pull(round: string, opts: Opts = {}): Promise<PodJob> {
   assertRound(round)
+  modelsonly.assertNotTarget(opts.volumeId || mounts.load().network_volume_id, 'pulling a round')
   const existing = claim(round, 'pull'); if (existing) return view(existing)
   try {
     // Only the shots asked for: every other shot folder of the round stays in the bucket (a shot is 1 to 15 GB; the whole round was 29 GB for a 1.3 GB shot).
@@ -1108,6 +1110,7 @@ export async function pull(round: string, opts: Opts = {}): Promise<PodJob> {
 /** Delete a round's copy from the volume (a pod action too: active pod over SSH, else a short-lived pod). Confined to one folder under temp/rounds. */
 export async function remove(round: string, opts: Opts = {}): Promise<PodJob> {
   assertRound(round)
+  modelsonly.assertNotDeletable(opts.volumeId || mounts.load().network_volume_id, 'deleting a round')
   const existing = claim(round, 'remove'); if (existing) return view(existing)
   try {
     const p = await plan(round, { ...opts, sizeOf: () => ({ files: 0, bytes: 0 }) })
@@ -1135,7 +1138,8 @@ function s3Access(vol: Volume | null): { ok: true; id: string; secret: string; e
 /** Tests replace the real `aws` with a runner that never spawns anything (tests/setup.ts): no test may ever reach a real volume. */
 let awsOverride: AwsRunner | null = null
 export const setAwsOverride = (r: AwsRunner | null) => { awsOverride = r }
-export const defaultAws: AwsRunner = (args, env, o) => (awsOverride ?? realAws)(args, env, o)
+/** Every `aws` call of this app passes here. A write to, or a removal from, a Models Only volume's bucket is refused before anything runs (docs/ADR-097): the last line, behind the checks at each entry point. */
+export const defaultAws: AwsRunner = (args, env, o) => { const no = modelsonly.awsRefusal(args); if (no) return Promise.reject(new CoreError(409, no, 'models_only')); return (awsOverride ?? realAws)(args, env, o) }
 
 // ----- retrying the aws CLI over a flaky connection -----
 /** The connection never reached RunPod (no request was sent): ANY command is safe to retry. */
@@ -1212,6 +1216,7 @@ async function startVolumeJob(volumeId: string, kind: 'browse' | 'erase' | 'dele
 }
 /** Copy one volume's files to another (an existing one, or a new one made here) through RunPod's S3 API, by a short pod: the source is never changed, and a rerun carries on (rclone copy, checksums). Spends: the new volume's monthly price and the pod's minutes, so it needs `approved_by`. */
 export async function cloneVolume(sourceId: string, o: { approved_by?: string; to_volume_id?: string; new_volume?: { name: string; size_gb: number; datacenter: string }; include_input?: boolean }, opts: Opts = {}): Promise<PodJob> {
+  if (o.to_volume_id) modelsonly.assertNotTarget(o.to_volume_id, 'cloning another volume onto it')
   volLabel(sourceId)
   if (!String(o.approved_by ?? '').trim()) throw new CoreError(400, 'Cloning needs a name behind it: approved_by.')
   if (!!o.to_volume_id === !!o.new_volume) throw bad('Say where to: an existing volume (to_volume_id) or a new one (new_volume: name, size_gb, datacenter).')
@@ -1239,6 +1244,7 @@ export async function cloneVolume(sourceId: string, o: { approved_by?: string; t
 export const browseVolume = (volumeId: string, opts: Opts & { path?: string } = {}) => startVolumeJob(volumeId, 'browse', [], opts, opts.path)
 /** Empty chosen folders of a volume (keys of ERASABLE). Not reversible: it needs the user's name behind it (`approved_by`) and the volume's name typed back (`confirm_name`). Refused while a pull, place or other job is running on the volume. */
 export async function eraseVolume(volumeId: string, keys: string[], o: { approved_by?: string; confirm_name?: string }, opts: Opts = {}): Promise<PodJob> {
+  modelsonly.assertNotDeletable(volumeId, 'Erase')
   const label = volLabel(volumeId)
   if (!String(o.approved_by ?? '').trim()) throw new CoreError(400, 'Erasing needs a name behind it: approved_by.')
   const ks = [...new Set(keys)]; if (!ks.length) throw bad('Choose what to erase')
@@ -1321,6 +1327,7 @@ export async function readVolumeText(volumeId: string, key: string, opts: Opts =
 
 /** One small text file written to a volume over RunPod's S3 API (no pod, no cost): the app's own files (ADR-076), never a user's. False when the S3 API cannot be used for this volume. */
 export async function writeVolumeText(volumeId: string, key: string, text: string, opts: Opts = {}): Promise<boolean> {
+  modelsonly.assertNotTarget(volumeId, 'writing a file')
   volLabel(volumeId)
   if (!/^[\w .+@=,()/-]{1,300}$/.test(key) || key.split('/').includes('..')) throw bad(`Not a path inside the volume: ${key}`)
   if (mounts.dryRun(mounts.load())) return false
@@ -1365,6 +1372,7 @@ export async function fetchModels(volumeId: string, items: hf.FetchItem[], o: { 
 
 /** Delete model files from a volume's comfy-shared/models/ (ADR-042 section 15). Not reversible: the caller must say `confirmed: true` (the window asks first and lists the files). Over RunPod's S3 API when the volume has it (no pod, no cost), else by a short pod or yours on the volume. Refused while another job runs on the volume. Nothing but the named files goes: not a folder, not a prefix, not the bookkeeping folder. */
 export async function deleteModels(volumeId: string, items: { folder: string; name: string }[], o: { confirmed?: boolean }, opts: Opts = {}): Promise<PodJob> {
+  modelsonly.assertNotDeletable(volumeId, 'deleting model files')
   volLabel(volumeId)
   if (o?.confirmed !== true) throw bad('Deleting model files cannot be undone: confirm it (confirmed: true).')
   return startVolumeJob(volumeId, 'delete-models', [], opts, undefined, checkDeleteItems(items))
@@ -1463,6 +1471,7 @@ export async function placeRound(round: string, o: { pod_id?: string; dry_run?: 
   let raw: rp.RawPod | null = null
   if (o.pod_id) raw = await rp.getPod(o.pod_id, opts.client)
   else { const f = await findActivePod(cfg, opts); if (f?.running) raw = await rp.getPod(f.id, opts.client) }
+  modelsonly.assertNotTarget(raw?.networkVolumeId || opts.volumeId || cfg.network_volume_id, 'placing a round')
   if (!raw) throw bad(o.pod_id ? `Pod ${o.pod_id} was not found.` : 'No running pod of yours is on this volume: start one, or pass pod_id.')
   if ((raw.runtime?.uptimeInSeconds ?? 0) <= 0) throw bad(`Pod ${raw.name || raw.id} is not running: placing needs a running pod.`)
   const { host, port } = sync.sshTarget(raw)

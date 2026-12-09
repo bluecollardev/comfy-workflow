@@ -621,7 +621,7 @@ const volumeChoice = computed(() => (form.config ? (form.config.network_volume_i
 const volumeOptions = computed(() => [
   { value: '', text: mounts.config?.network_volume_id ? t('form.networkVolumeDefault', { name: volumes.volumes.find((v) => v.id === mounts.config.network_volume_id)?.name || mounts.config.network_volume_id }) : t('form.networkVolumeNoneConfigured') },
   { value: 'none', text: t('form.networkVolumeNone') },
-  ...volumes.volumes.map((v) => ({ value: v.id, text: `${v.name} · ${v.size_gb} GB · ${v.datacenter}` })),
+  ...volumes.volumes.filter((v) => !v.models_only).map((v) => ({ value: v.id, text: `${v.name} · ${v.size_gb} GB · ${v.datacenter}` })),   // a pod writes its outputs to its volume: never a Models Only one (docs/ADR-097)
 ])
 function pickVolume(v) {
   const base = form.config || { ...mounts.config }

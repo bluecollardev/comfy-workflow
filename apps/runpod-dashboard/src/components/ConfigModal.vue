@@ -758,7 +758,7 @@ const dcList = ref([])
 /** The account's volumes as a menu: those in the chosen datacenter, or all of them while no datacenter is chosen
  *  (picking one then sets the datacenter, since a volume never leaves it). A saved id the list lacks stays selectable. */
 const allVolumes = ref([])
-const volumesHere = computed(() => allVolumes.value.filter((v) => !cfg.value?.data_center_id || v.datacenter === cfg.value.data_center_id))
+const volumesHere = computed(() => allVolumes.value.filter((v) => !v.models_only && (!cfg.value?.data_center_id || v.datacenter === cfg.value.data_center_id)))   // the default volume gets every output: never a Models Only one (docs/ADR-097)
 const volumeOptions = computed(() => {
   const dc = cfg.value?.data_center_id
   const opts = [{ value: '', text: t('config.volumeNone') }, ...volumesHere.value.map((v) => ({ value: v.id, text: `${v.name} · ${v.size_gb} GB · ${v.id}${dc ? '' : ` · ${v.datacenter}`}` }))]

@@ -108,7 +108,7 @@ async function tickLocal(ev, box) {
 const has = (ev, id) => list(ev).some((d) => d.id === id)
 // no rule of its own for an event: the All Volumes rules (volume '*') apply, said once
 const inherited = (ev) => !(own.value?.[ev] || []).length && (props.rules['*']?.[ev] || []).length > 0
-const otherVolumes = computed(() => props.volumes.filter((v) => v.id !== props.volume.id))
+const otherVolumes = computed(() => props.volumes.filter((v) => v.id !== props.volume.id && !v.models_only))   // a Models Only volume is never a destination (docs/ADR-097)
 const destinations = computed(() => PUSH.some((ev) => effective(ev).some((d) => d.type === 'storage' || d.type === 'local')))
 const count = computed(() => PUSH.reduce((n, ev) => n + list(ev).length + (hasLocal(ev) ? 1 : 0), 0))
 const summary = computed(() => `${t(props.settings?.enabled ? 'volumes.rulesAutoOn' : 'volumes.rulesAutoOff')}${newest.value ? ` (${newest.value.state})` : ''} · ${t('volumes.rulesRulesCount', { n: count.value })}`)

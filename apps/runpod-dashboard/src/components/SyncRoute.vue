@@ -4,8 +4,8 @@
     <div class="mb-2">
       <label class="form-label small fw-semibold mb-1" for="sync-from">{{ $t('syncTargets.from') }}</label>
       <select id="sync-from" class="form-select form-select-sm" :value="fromKey" :disabled="locked" data-testid="sync-from" @change="pickFrom($event.target.value)">
-        <option v-if="volumeId" value="pod" :disabled="!pods.length" data-testid="sync-from-option" data-kind="pod">{{ $t('syncTargets.fromPod') }}</option>
-        <option v-if="volumeId" value="direct" data-testid="sync-from-option" data-kind="direct">{{ $t('syncTargets.fromDirect') }}</option>
+        <option v-if="volumeId && !hereModelsOnly" value="pod" :disabled="!pods.length" data-testid="sync-from-option" data-kind="pod">{{ $t('syncTargets.fromPod') }}</option>
+        <option v-if="volumeId && !hereModelsOnly" value="direct" data-testid="sync-from-option" data-kind="direct">{{ $t('syncTargets.fromDirect') }}</option>
         <option v-if="volumeId" :value="`volume:${volumeId}`" data-testid="sync-from-option" data-kind="volume" :data-id="volumeId">{{ $t('syncTargets.fromVolumeS3') }}</option>
         <optgroup v-if="otherVolumes.length" :label="$t('syncTargets.volumes')">
           <option v-for="v in otherVolumes" :key="v.id" :value="`volume:${v.id}`" data-testid="sync-from-option" data-kind="volume" :data-id="v.id">{{ volumeText(v) }}</option>
@@ -14,7 +14,8 @@
           <option v-for="s in fromStorages" :key="s.id" :value="`storage:${s.id}`" data-testid="sync-from-option" data-kind="storage" :data-id="s.id">{{ s.kind === 'panama' ? $t('syncTargets.bhBucket') : s.name }}{{ s.default ? ` (${$t('storage.defaultBadge')})` : '' }}</option>
         </optgroup>
       </select>
-      <div v-if="volumeId && !pods.length" class="form-text" data-testid="sync-from-pod-reason">{{ $t('syncTargets.noPodRunning') }}. {{ $t('syncTargets.pushNeedsPod') }}</div>
+      <div v-if="hereModelsOnly" class="form-text" data-testid="sync-models-only-note"><i class="fa-solid fa-lock me-1"></i>{{ $t('syncTargets.modelsOnlyNote') }}</div>
+      <div v-else-if="volumeId && !pods.length" class="form-text" data-testid="sync-from-pod-reason">{{ $t('syncTargets.noPodRunning') }}. {{ $t('syncTargets.pushNeedsPod') }}</div>
       <div v-if="from.type === 'pod' && !direct(from) && pods.length" class="d-flex align-items-center gap-2 mt-2">
         <label class="small mb-0" for="sync-from-pod">{{ $t('syncTargets.podPick') }}</label>
         <select id="sync-from-pod" class="form-select form-select-sm" style="max-width: 18rem" :value="from.id" :disabled="locked" data-testid="sync-from-pod" @change="emit('update:from', { type: 'pod', id: $event.target.value })">
@@ -40,8 +41,8 @@
         <input type="checkbox" class="form-check-input mt-0" disabled data-testid="sync-to-check" />
         <label class="form-check-label text-body-secondary">{{ $t('syncTargets.bhPublishOnly') }}</label>
       </div>
-      <div v-if="volumes.length" class="small text-body-secondary mt-2" data-testid="sync-to-volumes-title">{{ $t('syncTargets.volumes') }}</div>
-      <div v-for="v in volumes" :key="`v-${v.id}`" class="form-check d-flex align-items-center gap-2" data-testid="sync-to-item" data-kind="volume" :data-id="v.id" :data-disabled="reason('volume', v.id) ? 'true' : undefined">
+      <div v-if="targetVolumes.length" class="small text-body-secondary mt-2" data-testid="sync-to-volumes-title">{{ $t('syncTargets.volumes') }}</div>
+      <div v-for="v in targetVolumes" :key="`v-${v.id}`" class="form-check d-flex align-items-center gap-2" data-testid="sync-to-item" data-kind="volume" :data-id="v.id" :data-disabled="reason('volume', v.id) ? 'true' : undefined">
         <input :id="`sync-to-v-${v.id}`" type="checkbox" class="form-check-input mt-0" :checked="volChecked(v.id)" :disabled="locked || !!reason('volume', v.id)" data-testid="sync-to-check" @change="toggle('volumes', v.id, $event.target.checked)" />
         <label class="form-check-label" :for="`sync-to-v-${v.id}`">{{ volumeText(v) }}</label>
         <span v-if="reason('volume', v.id)" class="small text-body-secondary" data-testid="sync-to-reason">{{ reason('volume', v.id) }}</span>
@@ -65,6 +66,9 @@ const emit = defineEmits(['update:from', 'update:to', 'loaded'])
 const storages = ref([]), loadError = ref('')
 const BH = 'panama-s3'   // the BH exchange bucket: a source only (docs/ADR-067 amendment)
 const otherVolumes = computed(() => props.volumes.filter((v) => v.id !== props.volumeId))
+// A Models Only volume (docs/ADR-097) can be read from, never copied to: it is left out of every To list, and when the window is about one, the pod and This-PC-to-volume routes are not offered
+const targetVolumes = computed(() => props.volumes.filter((v) => !v.models_only))
+const hereModelsOnly = computed(() => !!props.volumes.find((v) => v.id === props.volumeId)?.models_only)
 const DIRECT = 'volume:'   // a pod id of this form is "this PC and this volume over S3, no pod" (core: syncrun.VOLUME_ONLY)
 const direct = (f) => f.type === 'pod' && String(f.id || '').startsWith(DIRECT)
 const fromKey = computed(() => (direct(props.from) ? 'direct' : props.from.type === 'pod' ? 'pod' : `${props.from.type}:${props.from.id}`))

@@ -15,6 +15,7 @@ import * as rp from './runpod.js'
 import * as podpull from './podpull.js'
 import * as podmodels from './podmodels.js'
 import * as foreignpaths from './foreignpaths.js'
+import * as modelsonly from './modelsonly.js'
 import * as podconfigs from './podconfigs.js'
 import * as podvolume from './podvolume.js'
 import * as nodecheck from './nodecheck.js'
@@ -604,6 +605,7 @@ export const NEEDS_APPROVAL = 'Needs your approval before it runs.'
 
 export async function run(podId: string, paths: string[], o: RunOpts = {}): Promise<RunJob> {
   if (!paths.length) throw new CoreError(400, 'Choose at least one workflow to run.')
+  modelsonly.assertNotTarget(podconfigs.get(podId)?.network_volume_id || podvolume.recall(podId), 'running workflows on this pod (their outputs are written to its volume)')   // docs/ADR-097
   for (const p of paths) if (!isGraphPath(p) || p.includes('..') || p.startsWith('/')) throw new CoreError(400, `Not a workflow path: ${p}`)
   checkRanges(paths, o)
   const fetchFn = o.fetchFn ?? fetch

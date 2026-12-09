@@ -4,6 +4,7 @@
  */
 import { CoreError, bad } from './errors.js'
 import * as history from './history.js'
+import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import * as podpull from './podpull.js'
 import * as volumeround from './volumeround.js'
@@ -28,7 +29,11 @@ export async function find(volumeId?: string, opts: volumeround.VolumeOpts = {})
   return { volume_id: id, files: open.slice(0, MOST), locked: empty.length - empty.filter((k) => !isLocked(k.key)).length, truncated: open.length > MOST }
 }
 
+/** Refuses a Models Only volume before anything is listed for removal (docs/ADR-097). */
+export function assertRemovable(volumeId?: string): void { modelsonly.assertNotDeletable(volume(volumeId), 'removing empty files') }
+
 export async function remove(volumeId: string | undefined, files: string[], o: { confirmed?: boolean } = {}, opts: volumeround.VolumeOpts = {}): Promise<{ removed: number; skipped: number; failed: string[] }> {
+  assertRemovable(volumeId)
   if (o.confirmed !== true) throw new CoreError(400, 'Removing files needs a yes: confirmed must be true.')
   if (!Array.isArray(files) || !files.length) throw bad('Which files? Give the ones find() listed.')
   const now = await find(volumeId, opts), still = new Set(now.files)

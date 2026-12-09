@@ -51,7 +51,7 @@ const defaults = (): Deps => ({
   outputRoots: () => outputroots.roots(deps.outputRoot()),
   runningPod: async () => { try { const p = await import('./pods.js'); const d = await p.dashboard(); return (d.pods as { id: string; status: string }[]).find((x) => x.status === 'running')?.id ?? null } catch { return null } },
   volumeListing: async (scope) => {
-    const [o, m] = await Promise.all([import('./outputsources.js'), import('./mounts.js')]); const c = m.load(), id = (c.shared_volume_id || c.network_volume_id || '').trim()
+    const [o, m] = await Promise.all([import('./outputsources.js'), import('./mounts.js')]); const c = m.load(), id = (await import('./modelsonly.js')).usable(c.shared_volume_id, c.network_volume_id)
     if (!id) { if (scope) throw new CoreError(409, 'No Shared or default volume is set in Configuration.'); return null }
     if (scope) { const { prefix } = await o.startPrefix(id, { shot: scope.shot, round: scope.round }, {}); return prefix ? o.listFrames(id, prefix) : [] }
     try { return await o.listFrames(id) } catch { return null }
@@ -62,7 +62,7 @@ const defaults = (): Deps => ({
       const name = `${c.bare ? '' : `${c.stem}.`}${String(c.first).padStart(c.pad, '0')}.dpx`; let head: Uint8Array | null = null
       if (source === 'local') { const places = publish.localOutputRoots(); if (!places.length) return null; const fh = await open(outputroots.find(join(c.dir, name), places), 'r'); try { const b = Buffer.alloc(2048); const { bytesRead } = await fh.read(b, 0, 2048, 0); head = b.subarray(0, bytesRead) } finally { await fh.close() } }
       else {
-        const [p, m] = await Promise.all([import('./podpull.js'), import('./mounts.js')]), cf = m.load(), id = (cf.shared_volume_id || cf.network_volume_id || '').trim(); if (!id) return null
+        const [p, m] = await Promise.all([import('./podpull.js'), import('./mounts.js')]), cf = m.load(), id = (await import('./modelsonly.js')).usable(cf.shared_volume_id, cf.network_volume_id); if (!id) return null
         const a = await p.s3ReadAccess(id); if (!a.ok) return null
         const tmp = join(tmpdir(), `dpxhead-${process.pid}-${Date.now().toString(36)}`)
         try { const r = await p.defaultAws(['s3api', 'get-object', '--bucket', a.bucket, '--key', `${publish.VOLUME_OUTPUT}${c.dir ? `${c.dir}/` : ''}${name}`, '--range', 'bytes=0-2047', tmp, '--endpoint-url', a.endpoint, '--region', a.region], { AWS_ACCESS_KEY_ID: a.id, AWS_SECRET_ACCESS_KEY: a.secret }, { stallMs: 20_000 }); if (r.code !== 0) return null; head = new Uint8Array(await readFile(tmp)) } finally { await rm(tmp, { force: true }).catch(() => undefined) }

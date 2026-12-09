@@ -6,6 +6,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import * as modelsonly from './modelsonly.js'
 import * as outputseen from './outputseen.js'
 import { podConfigsFile } from './paths.js'
 import type { MountsConfig } from './mounts.js'
@@ -27,5 +28,5 @@ function save(reg: Registry) {
 
 export const get = (podId: string): MountsConfig | null => load()[podId] ?? null
 export const has = (podId: string): boolean => podId in load()
-export function set(podId: string, cfg: MountsConfig): void { const reg = load(); reg[podId] = strip(cfg); save(reg); outputseen.remember(cfg.output_folder) }
+export function set(podId: string, cfg: MountsConfig, internal: { service?: boolean } = {}): void { if (!internal.service) modelsonly.assertNotTarget(cfg.network_volume_id, 'a pod configuration naming it as the pod\'s volume'); const reg = load(); reg[podId] = strip(cfg); save(reg); outputseen.remember(cfg.output_folder) }
 export function forget(podId: string): void { const reg = load(); if (podId in reg) { delete reg[podId]; save(reg) } }

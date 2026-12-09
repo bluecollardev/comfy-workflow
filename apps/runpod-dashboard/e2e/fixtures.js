@@ -639,7 +639,7 @@ export async function mockApi(page, state) {
         if (!['generated', 'approved', 'published'].includes(body.event)) return json({ detail: 'events are some of: generated, approved, published' }, 400)
         if (sr.refuse) return json({ detail: sr.refuse }, 400)
         const bad = (body.destinations || []).find((d) => d.type !== 'storage' && d.type !== 'local')
-        if (bad) return json({ detail: 'Not built yet' }, 400)
+        if (bad) return json({ detail: bad.type === 'volume' && (state.modelsOnly || []).includes(bad.id) ? `${bad.id} is a Models Only volume: it is for model files and nothing else, so a Copy To Volume rule cannot target it. Nothing was copied.` : 'Not built yet' }, 400)
         const seen = new Set(), list = (body.destinations || []).filter((d) => !seen.has(d.id || d.type) && seen.add(d.id || d.type))
         sr.calls.push({ set: body.volume_id, event: body.event, destinations: list })
         sr.rules[body.volume_id] = { generated: [], approved: [], published: [], ...(sr.rules[body.volume_id] || {}), [body.event]: list }
@@ -1177,7 +1177,14 @@ export async function mockApi(page, state) {
       return json(state.volumeOrder || [])
     }
     if (method === 'GET' && path === '/volumes' && state.volumesFail) return json({ detail: 'RunPod answered 429 listing network volumes: rate limit exceeded for the hour window' }, 502)
-    if (method === 'GET' && path === '/volumes') return json(Object.values(state.volumes).map((v) => ({ ...v, is_default: v.id === state.mounts.config.network_volume_id, is_shared: !!state.sharedVolume && v.id === state.sharedVolume })))
+    if (method === 'GET' && path === '/volumes') return json(Object.values(state.volumes).map((v) => ({ ...v, is_default: v.id === state.mounts.config.network_volume_id, is_shared: !!state.sharedVolume && v.id === state.sharedVolume, models_only: (state.modelsOnly || []).includes(v.id) })))
+    // Models Only (docs/ADR-097): state.modelsOnly = [volume ids] (the core's models-only.json), state.modelsOnlyCalls = [{ id, on }]. The window's switch; the default volume cannot be marked.
+    if (method === 'POST' && path === '/volumes/models-only') {
+      const v = state.volumes[body.id]; if (!v) return json({ detail: `No network volume ${body.id}` }, 400)
+      if (body.on && state.mounts.config.network_volume_id === v.id) return json({ detail: `${v.name} is the Default Configuration's volume: outputs, pushes and pods go to it. Choose another default volume first, then mark this one Models Only.` }, 400)
+      state.modelsOnly = (state.modelsOnly || []).filter((x) => x !== v.id).concat(body.on ? [v.id] : []); (state.modelsOnlyCalls ||= []).push({ id: v.id, on: body.on === true })
+      return json({ ...v, models_only: body.on === true })
+    }
     // the Shared volume (ADR-042 section 9): the one the models live on; it cannot be deleted while it is Shared
     if (method === 'POST' && path === '/volumes/shared') { state.sharedVolume = body.id || ''; state.sharedCalls = (state.sharedCalls || []).concat(body.id || ''); return json(body.id ? { ...state.volumes[body.id], is_shared: true } : { shared: null }) }
     // one volume: browse (a listing by a pod) and erase
@@ -1261,6 +1268,7 @@ export async function mockApi(page, state) {
     if ((m = path.match(/^\/volumes\/([^/]+)$/)) && method === 'PATCH') { const v = state.volumes[m[1]]; v.size_gb = body.size_gb; v.cost_per_month = Math.round(body.size_gb * 7) / 100; return json(v) }
     if ((m = path.match(/^\/volumes\/([^/]+)$/)) && method === 'DELETE') {
       const v = state.volumes[m[1]]
+      if ((state.modelsOnly || []).includes(m[1])) return json({ detail: `${v.name} (${v.id}) is a Models Only volume: Delete Volume is refused, so nothing is ever deleted from it here. It can still be read and made larger.` }, 409)
       if (state.sharedVolume === m[1]) return json({ detail: `${v.name} is the Shared volume (it holds the models): choose another Shared volume, or none, before deleting it.` }, 400)
       if (v.pods.some((p) => p.via === 'runpod')) return json({ detail: `${v.name} is attached to ${v.pods.map((p) => p.name).join(', ')}: delete or recreate those pods first` }, 400)
       delete state.volumes[m[1]]; return json({ removed: m[1], was_default: false })

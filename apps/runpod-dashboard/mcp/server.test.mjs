@@ -281,6 +281,33 @@ test('datacenters and volumes: list, create with a named yes, default, refused d
   assert.deepEqual(jsonOf(await call('list_volumes')), [])
 })
 
+test('Models Only (docs/ADR-097): list_volumes shows it, no tool sets it, and every delete and every write to it is refused', async () => {
+  const tools = (await rpc('tools/list')).result.tools
+  assert.deepEqual(tools.filter((t) => /models.?only/i.test(t.name) || Object.keys(t.inputSchema?.properties || {}).some((k) => /models.?only/i.test(k))), [])   // the window sets it; no tool can
+  const models = jsonOf(ok(await call('create_volume', { name: 'models-eu-ro-1', size_gb: 650, datacenter: 'EU-RO-1', approved_by: 'Lucas' })))
+  const work = jsonOf(ok(await call('create_volume', { name: 'work', size_gb: 100, datacenter: 'EU-RO-1', approved_by: 'Lucas' })))
+  assert.deepEqual(jsonOf(ok(await call('list_volumes'))).map((v) => v.models_only), [false, false])
+  writeFileSync(join(dir, 'models-only.json'), JSON.stringify({ version: 1, volumes: [models.id] }), { mode: 0o600 })   // as the window's switch does; the server reads the file fresh
+  const listed = jsonOf(ok(await call('list_volumes')))
+  assert.equal(listed.find((v) => v.id === models.id).models_only, true); assert.equal(listed.find((v) => v.id === work.id).models_only, false)
+  const only = /is a Models Only volume/
+  assert.match(textOf(refused(await call('delete_volume', { volume_id: models.id }))), only)
+  assert.match(textOf(refused(await call('set_default_volume', { volume_id: models.id }))), only)
+  assert.match(textOf(refused(await call('volume_erase', { volume_id: models.id, what: ['rounds'], approved_by: 'Lucas' }))), only)
+  assert.match(textOf(refused(await call('models_delete', { volume_id: models.id, items: [{ folder: 'vae', name: 'a.safetensors' }], confirmed: true, approved_by: 'Lucas' }))), only)
+  assert.match(textOf(refused(await call('volume_empty_files', { volume_id: models.id, remove: true, confirmed: true, files: ['comfy-shared/output/a.dpx'], approved_by: 'Lucas' }))), only)
+  assert.match(textOf(refused(await call('volume_clone', { volume_id: work.id, to_volume_id: models.id, approved_by: 'Lucas' }))), only)
+  assert.match(textOf(refused(await call('import_round', { round: 'brynley-comfy-2026-10-20', volume_id: models.id, approved_by: 'Lucas' }))), only)
+  // reading and growing stay open; the other volume is untouched by all of it
+  assert.equal(jsonOf(ok(await call('get_volume_info', { volume_id: models.id }))).models_only, true)
+  assert.equal(jsonOf(ok(await call('resize_volume', { volume_id: models.id, size_gb: 700, approved_by: 'Lucas' }))).size_gb, 700)
+  assert.match(textOf(ok(await call('delete_volume', { volume_id: work.id }))), new RegExp(`^✓ Volume deleted: ${work.id}`))
+  // the export carries no mark: it is not configuration
+  assert.ok(!JSON.stringify(jsonOf(ok(await call('config_export', {})))).includes(models.id))
+  writeFileSync(join(dir, 'models-only.json'), JSON.stringify({ version: 1, volumes: [] }))
+  assert.match(textOf(ok(await call('delete_volume', { volume_id: models.id }))), new RegExp(`^✓ Volume deleted: ${models.id}`))
+})
+
 test('sync starts the (simulated) copy in this process and sync_status follows it to done', async () => {
   const p = jsonOf(ok(await call('create_pod', { name: 'ComfyUI-Sync', approved_by: 'Lucas' })))
   assert.match(textOf(ok(await call('sync_status', { pod_id: p.id }))), /No sync started/)

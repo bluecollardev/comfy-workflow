@@ -1,6 +1,6 @@
 # ADR-097: A separate volume for models
 
-Status: decided, a RunPod volume in the pods' datacenter (see the end); volume created 2026-12-09, fetching not built. Date: 2026-12-08.
+Status: decided, a RunPod volume in the pods' datacenter (see the end); volume created 2026-12-09; the Models Only mark and its refusals built in v1.11.12; pods fetching models from it not built. Date: 2026-12-08.
 
 ## Asked
 
@@ -76,3 +76,47 @@ the S3 key while it fetches. The Wasabi bucket stays empty and unused.
   about USD 45.50 a month. Created 2026-12-09 as `models-eu-ro-1`; empty.
 - Copying to the new volume does not remove anything from the working volume. Removing weights there
   needs its own explicit instruction.
+
+## Built (v1.11.12): Models Only
+
+Owner, 2026-12-09: "we don't transfer models to a volume, this volume is for MODELS only." The volume
+`models-eu-ro-1` had been listed under every sync-rule event as "Copy to volume ... Not built yet", as if
+outputs might go to it. They never go there. A volume can now be marked **Models Only**.
+
+**The mark.** A switch on the volume's row in Network Volumes. It is kept in its own small file,
+`models-only.json`, in the config folder (mode 0600, with a `.bak` copy beside it), not in the
+configuration, so saving, importing or resetting the configuration cannot change it and `config_export`
+does not carry it. A missing file means nothing is marked; a damaged one falls back to the copy, then to
+what this process last read, and says so; it never throws. The mark is **window only**: there is no MCP
+tool or core call that sets it from an agent (`mcp/parity.mjs` lists it as window-only), so an agent cannot
+clear it. `list_volumes` and `get_volume_info` show `models_only`. The Default Configuration's volume cannot
+be marked (every output goes there): make another volume the default first.
+
+**Never a destination.** A marked volume is left out of every destination list (Configure Sync on a volume
+and on This PC, the Sync window's To list, Clone's target, a new pod's volume, Import Round, the Default
+Configuration's volume), and the core refuses it as the target of: a Copy To Volume sync rule, a push or
+Auto Sync push, an import of a round (planned or queued, one or many), a round pull or placement, a clone
+onto it, a file written to it, a pod created on it or a pod configuration that names it, workflow runs and
+renders on a pod that is on it, and becoming the Default Configuration's volume. It can be the Shared volume, which is what the Models window loads onto. The Sync window opened
+on it offers only the volume itself as the source. Last line of defence: `podpull.defaultAws`, the one
+function every `aws` call of the app goes through, refuses any write, move or delete against its bucket,
+so a code path added later cannot reach it by accident.
+
+**Never deleted from.** Refused, with a message that says the volume is Models Only: Delete Volume, Erase,
+removing empty files, Remove Round, deleting model files, clearing a depth cache, the depth working passes
+cleanup after a run (it removes nothing there and says so in the History), `rm`, `sync --delete` and
+`mv` out of it. The window shows no Delete, Erase or Use As Default on its row and no Delete in the Models
+window. The refusal is a 409 with the code `models_only`.
+
+**Still works.** Reading it (the Models window and its file list, browse, `list_volumes`, a sync or clone
+*from* it), fetching models onto it from Hugging Face (the app's short-lived service pods may mount it for
+that), and making it larger. RunPod's own console can still delete it: the mark is ours only.
+
+**Not built.**
+- Pods fetching models from it. A pod still mounts one volume, so a pod on a working volume cannot see the
+  models volume. Options 1 to 3 above are unchanged and nothing here chooses between them.
+- Loading models into it beyond the existing fetch from Hugging Face (no copy from the working volume, which
+  would need a Models-Only-aware source and an explicit instruction before anything is removed there).
+- Protection against deletion outside this app (RunPod's console, another PC with its own config folder,
+  the RunPod API with the key). The mark file is per PC: marking on one Mac does not mark on another.
+- The Wasabi bucket `bincvfx-models` is untouched and unused.

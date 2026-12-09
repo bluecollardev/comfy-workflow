@@ -12,6 +12,7 @@ import { bad, CoreError } from './errors.js'
 import * as history from './history.js'
 import * as jobsregistry from './jobsregistry.js'
 import * as failures from './failures.js'
+import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import * as outputroots from './outputroots.js'
 import * as panama from './panama.js'
@@ -125,7 +126,7 @@ const defaults = (): Deps => ({
   outputRoot: () => mounts.outputDest().dir,
   outputRoots: () => outputroots.roots(deps.outputRoot()),
   parallel: () => syncrun.parallelFor(''),
-  volumeId: () => { const c = mounts.load(); return (c.shared_volume_id || c.network_volume_id || '').trim() },
+  volumeId: () => { const c = mounts.load(); return modelsonly.usable(c.shared_volume_id, c.network_volume_id) },
   volumeKeys: (v, prefix, o) => o ? podpull.listVolumeKeysChunked(v, prefix, { ...o, keep: 5_000_000, hardLimit: 5_000_000 }).then((r) => (r ? r.keys : null)) : podpull.listVolumeKeys(v, prefix, { recursive: true }),
   volumeAccess: (v) => podpull.s3ReadAccess(v),
   spawn: (cmd, args, env) => nodeSpawn(cmd, args, { env: { ...process.env, ...env, AWS_EC2_METADATA_DISABLED: 'true' }, stdio: ['pipe', 'pipe', 'pipe'] }),

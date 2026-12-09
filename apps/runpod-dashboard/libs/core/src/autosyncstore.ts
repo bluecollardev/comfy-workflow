@@ -13,6 +13,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { bad } from './errors.js'
 import * as history from './history.js'
+import * as modelsonly from './modelsonly.js'
 import { autosyncFile, autosyncManifestFile, autosyncStateFile } from './paths.js'
 import * as podnames from './podnames.js'
 
@@ -118,6 +119,7 @@ export function setVolume(volumeId: string, input: Partial<Settings>, now: () =>
 function write(key: string, before: Settings, input: Partial<Settings>, now: () => Date, area: 'pod' | 'volume', what: string): Settings {
   const stamp = now().toISOString()
   const next = save(key, before, input)
+  if (area === 'volume' && next.push) modelsonly.assertNotTarget(key.slice(VOLUME_PREFIX.length), 'Auto Sync push (This PC to the volume)')   // docs/ADR-097
   if (next.enabled && input.approved_by && typeof input.approved_by === 'string' && input.approved_by.trim()) next.approved_at = stamp
   const file = all(); file[key] = norm(next); writeJson(autosyncFile(), file)
   const changed = before.enabled !== next.enabled || (next.enabled && (before.pull !== next.pull || before.push !== next.push || before.folders !== next.folders))

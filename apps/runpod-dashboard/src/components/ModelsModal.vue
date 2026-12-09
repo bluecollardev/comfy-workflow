@@ -212,7 +212,7 @@ async function refreshOnVolume() {
   try {
     const r = await modelsAPI.status(target.value.id)
     const list = Array.isArray(r) ? r : r?.files || r?.items || null
-    onVolume.value = list ? list.map((f) => { const path = f.path || [f.folder, f.name].filter(Boolean).join('/'), cut = path.indexOf('/'), folder = f.folder || (cut > 0 ? path.slice(0, cut) : ''), name = f.name || (cut > 0 ? path.slice(cut + 1) : path); return { path, folder, name, bytes: f.bytes ?? f.size ?? 0, deletable: canDelete(folder, name) && !/\.part$/.test(name) } }) : null
+    onVolume.value = list ? list.map((f) => { const path = f.path || [f.folder, f.name].filter(Boolean).join('/'), cut = path.indexOf('/'), folder = f.folder || (cut > 0 ? path.slice(0, cut) : ''), name = f.name || (cut > 0 ? path.slice(cut + 1) : path); return { path, folder, name, bytes: f.bytes ?? f.size ?? 0, deletable: canDelete(folder, name) && !/\.part$/.test(name) && !target.value.models_only } }) : null   // nothing is deleted from a Models Only volume: no Delete is offered (docs/ADR-097)
     for (const k of Object.keys(delChosen)) if (!onVolume.value?.some((f) => f.path === k)) delete delChosen[k]
   } catch { /* a failed refresh (RunPod limiting, a dropped link) keeps the list that was shown */ }
 }

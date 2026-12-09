@@ -51,7 +51,7 @@ const kind = ref('existing'), toId = ref(''), newDc = ref(''), newName = ref('')
 const dcs = ref([]), hasKeys = ref(false)   // RunPod S3 keys in Default Configuration: with them an S3 datacenter is reached through its S3 API, one pod; without, RunPod to RunPod over SSH, a pod on each volume
 try { approvedBy.value = localStorage.getItem('runpod-manager.approved-by') || '' } catch { /* storage blocked */ }
 let timer = null
-const others = computed(() => store.volumes.filter((v) => v.id !== props.volume?.id))
+const others = computed(() => store.volumes.filter((v) => v.id !== props.volume?.id && !v.models_only))   // a Models Only volume is never cloned onto (docs/ADR-097)
 const existingOptions = computed(() => [{ value: '', text: t('volumes.clonePick') }, ...others.value.map((v) => ({ value: v.id, text: `${v.name} · ${v.size_gb} GB · ${v.datacenter}${v.s3 ? ' · S3' : ''}` }))])
 const dcOptions = computed(() => volumeDatacenterOptions(dcs.value.filter((d) => d.value !== props.volume?.datacenter), { value: '', text: t('volumes.pickDatacenter') }))
 const targetDc = computed(() => (kind.value === 'existing' ? others.value.find((v) => v.id === toId.value)?.datacenter : newDc.value) || '')

@@ -10,6 +10,7 @@ const ipc = core && {
   remove: (id) => core.invoke('volumes', 'remove', [id]),
   useAsDefault: (id) => core.invoke('volumes', 'useAsDefault', [id]),
   setShared: (id) => core.invoke('volumes', 'setShared', [id || '']),
+  setModelsOnly: (id, on) => core.invoke('volumes', 'setModelsOnly', [id, on === true]),
   plan: (id) => core.invoke('volumes', 'plan', [id]),
   browse: (id, path) => core.invoke('volumes', 'browse', [id, path || '']),
   level: (id, path) => core.invoke('volumes', 'level', [id, path || '']),
@@ -40,6 +41,7 @@ const http = {
   async job(id) { const { data } = await axios.get(`${API_BASE}/volumes/job`, { params: { id } }); return data },
   async cancel(id) { const { data } = await axios.post(`${API_BASE}/volumes/job/cancel`, { id }); return data },
   async erasable() { const { data } = await axios.get(`${API_BASE}/volumes/erasable`); return data },
+  async setModelsOnly(id, on) { const { data } = await axios.post(`${API_BASE}/volumes/models-only`, { id, on: on === true }); return data },
   async setShared(id) { const { data } = await axios.post(`${API_BASE}/volumes/shared`, { id: id || '' }); return data },
   async useAsDefault(id) { const { data } = await axios.post(`${API_BASE}/volumes/${encodeURIComponent(id)}/default`); return data },
 }

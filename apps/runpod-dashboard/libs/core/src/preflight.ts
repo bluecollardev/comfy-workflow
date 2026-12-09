@@ -8,6 +8,7 @@ import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CoreError } from './errors.js'
 import * as history from './history.js'
+import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import * as podpull from './podpull.js'
 import * as volumeround from './volumeround.js'
@@ -231,6 +232,7 @@ export async function check(volumeId: string, round: string, shots: string[], op
 
 /** Remove the files of an UNFINISHED depth cache, on a yes. Looked at again first; never a finished cache, a locked shot, or a folder holding weights. Every removed key is written down. */
 export async function clearCache(volumeId: string, folder: string, o: { confirmed?: boolean } = {}, opts: volumeround.VolumeOpts = {}): Promise<{ removed: number; failed: string[]; left: number }> {
+  modelsonly.assertNotDeletable(volumeId, 'clearing a depth cache')
   if (o.confirmed !== true) throw new CoreError(400, 'Removing files needs a yes: confirmed must be true.')
   const dir = keyOf(folder)
   if (!dir || !dir.startsWith(OUTPUT) || !/\/depth_cache[^/]*$/.test(dir)) throw new CoreError(400, 'Only a depth_cache folder under comfy-shared/output can be cleared.')

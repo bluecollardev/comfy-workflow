@@ -24,6 +24,7 @@ import { CoreError } from './errors.js'
 import * as history from './history.js'
 import * as changes from './changes.js'
 import * as journal from './journal.js'
+import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import * as outputruns from './outputruns.js'
 import * as podpull from './podpull.js'
@@ -531,6 +532,7 @@ const extraDirs = (podId: string): string[] => { const st = store.get(podId); re
 export async function pushFiles(podId: string, paths: string[]): Promise<number> {
   const rt = rtOf(podId), root = deps.localRoot(podId)
   if (!root || store.loadState().paused || !store.get(podId).push) return 0
+  if (modelsonly.is(store.podVolumeOf(podId))) return 0   // docs/ADR-097: a Models Only volume is never pushed to
   if (rt.busy || rt.item.state === 'needs_approval') return -1   // one operation per pod at a time: the collector offers the paths again
   const manifest = await store.getManifest(podId)
   const dirs = pushable(deps.pushDirs(podId)), send: Remote[] = []
@@ -595,6 +597,7 @@ const folderPushers = new Map<string, { watches: { close(): void }[]; collector:
 export async function pushFolders(podId: string): Promise<number> {
   const st = store.get(podId), rt = rtOf(podId), keys = deps.mappedFolders(podId).map((f) => f.key)
   if (!keys.length || store.loadState().paused || !st.push || !st.folders) return 0
+  if (modelsonly.is(store.podVolumeOf(podId))) return 0   // docs/ADR-097
   if (rt.busy || rt.item.state === 'needs_approval') return -1
   const vol = store.podVolumeOf(podId), other = vol ? folderPushing.get(vol) : undefined
   if (vol && other && other !== podId) return -1   // another pod is already sending this volume's folders: try again after the quiet minute (what it sent is skipped then)
