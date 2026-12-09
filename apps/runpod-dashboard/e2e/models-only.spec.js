@@ -31,24 +31,24 @@ async function openRules(page, id) {
   return sec
 }
 
-test.describe('Models Only: the switch on the volume row', () => {
+test.describe('Models Only: the button on the volume row', () => {
   test('marking it shows the badge, takes away Delete, Erase and Use As Default, and keeps Clone, Sync and the resize; unmarking gives them back', async ({ page, api }) => {
     await page.goto('/'); await openVolumes(page)
     const row = vrow(page, 'vol2'), sw = row.getByTestId('volume-models-only')
-    await expect(sw).toBeVisible(); await expect(sw).not.toBeChecked()
+    await expect(sw).toBeVisible(); await expect(sw).toHaveAttribute('aria-pressed', 'false'); await expect(sw).toHaveText('')   // an icon button, not a switch
     await expect(row.getByTestId('volume-models-only-badge')).toHaveCount(0)
     for (const id of ['volume-delete', 'volume-erase', 'volume-use-default']) await expect(row.getByTestId(id)).toHaveCount(1)
-    await sw.check()
+    await sw.click()
     await expect(row.getByTestId('volume-models-only-badge')).toBeVisible(); await expect(row.getByTestId('volume-models-only-badge')).toContainText(t('volumes.modelsOnlyLabel'))
     expect(calls(api)).toEqual([{ id: 'vol2', on: true }]); expect(api.state.modelsOnly).toEqual(['vol2'])
     for (const id of ['volume-delete', 'volume-erase', 'volume-use-default']) await expect(row.getByTestId(id)).toHaveCount(0)
     await expect(row.getByTestId('volume-clone')).toHaveCount(1)       // reading it (clone from it, sync from it) stays
     await expect(row.getByTestId('volume-sync-btn')).toHaveCount(1)
-    await expect(sw).toBeChecked()
+    await expect(sw).toHaveAttribute('aria-pressed', 'true')
     // the other volume is untouched
     for (const id of ['volume-delete', 'volume-erase']) await expect(vrow(page, 'vol1').getByTestId(id)).toHaveCount(1)
     await expect(vrow(page, 'vol1').getByTestId('volume-models-only-badge')).toHaveCount(0)
-    await sw.uncheck()
+    await sw.click()
     await expect(row.getByTestId('volume-models-only-badge')).toHaveCount(0)
     expect(calls(api)).toEqual([{ id: 'vol2', on: true }, { id: 'vol2', on: false }]); expect(api.state.modelsOnly).toEqual([])
     for (const id of ['volume-delete', 'volume-erase', 'volume-use-default']) await expect(row.getByTestId(id)).toHaveCount(1)
@@ -57,7 +57,7 @@ test.describe('Models Only: the switch on the volume row', () => {
   test('a marked volume comes back marked after a reload, with no Delete', async ({ page, api }) => {
     api.state.modelsOnly = ['vol2']
     await page.goto('/'); await openVolumes(page)
-    await expect(vrow(page, 'vol2').getByTestId('volume-models-only')).toBeChecked()
+    await expect(vrow(page, 'vol2').getByTestId('volume-models-only')).toHaveAttribute('aria-pressed', 'true')
     await expect(vrow(page, 'vol2').getByTestId('volume-models-only-badge')).toBeVisible()
     await expect(vrow(page, 'vol2').getByTestId('volume-delete')).toHaveCount(0)
     await page.reload(); await openVolumes(page)
@@ -65,7 +65,7 @@ test.describe('Models Only: the switch on the volume row', () => {
     await expect(vrow(page, 'vol2').getByTestId('volume-delete')).toHaveCount(0)
   })
 
-  test('the default volume cannot be marked: the switch is disabled', async ({ page, api }) => {
+  test('the default volume cannot be marked: the button is disabled', async ({ page, api }) => {
     api.state.mounts.config.network_volume_id = 'vol1'
     await page.goto('/'); await openVolumes(page)
     await expect(vrow(page, 'vol1').getByTestId('volume-models-only')).toBeDisabled()
@@ -83,13 +83,13 @@ test.describe('Models Only: absent from every destination list, present again wh
     await expect(sec.getByText('Copy to volume')).toHaveCount(0)
     await expect(sec.locator('[data-testid="volume-pull-notbuilt"][data-kind="local"]').first()).toBeAttached()   // This PC rows stay
     await expect(sec.locator('[data-testid="volume-event-local"]').first()).toBeVisible()
-    await vrow(page, 'vol2').getByTestId('volume-models-only').check()
+    await vrow(page, 'vol2').getByTestId('volume-models-only').click()
     await expect(vrow(page, 'vol2').getByTestId('volume-models-only-badge')).toBeVisible()
     sec = vrow(page, 'vol1').getByTestId('volume-sync-rules')
     await expect(sec.locator('[data-testid="volume-event-notbuilt"][data-kind="volume"]')).toHaveCount(0)
     await expect(sec.locator('[data-testid="volume-pull-notbuilt"][data-kind="volume"]')).toHaveCount(0)
     await expect(sec.locator('[data-id="vol2"]')).toHaveCount(0)
-    await vrow(page, 'vol2').getByTestId('volume-models-only').uncheck()
+    await vrow(page, 'vol2').getByTestId('volume-models-only').click()
     await expect(sec.locator('[data-testid="volume-event-notbuilt"][data-kind="volume"]')).toHaveCount(0)   // unmarked: still not listed, for any volume
   })
 
@@ -109,7 +109,7 @@ test.describe('Models Only: absent from every destination list, present again wh
     const rows = (id) => ({ pull: local.locator(`[data-testid="local-onchange-pull"][data-id="${id}"]`), events: local.locator(`[data-testid="local-receives"][data-id="${id}"]`), push: local.locator(`[data-testid="local-sends"][data-id="${id}"]`) })
     for (const id of ['vol1', 'vol2']) { const r = rows(id); await expect(r.pull).toHaveCount(1); await expect(r.events).toHaveCount(1); await expect(r.push).toHaveCount(1); await expect(r.push.getByTestId('volume-autosync-push')).toHaveCount(1); await expect(r.push.getByTestId('volume-autosync-folders')).toHaveCount(1) }
     await expect(rows('vol2').pull).toContainText('Pull from scratch'); await expect(rows('vol2').push).toContainText('Push to scratch'); await expect(rows('vol2').push.getByTestId('volume-autosync-folders')).toBeVisible()
-    await vrow(page, 'vol2').getByTestId('volume-models-only').check()
+    await vrow(page, 'vol2').getByTestId('volume-models-only').click()
     await expect(vrow(page, 'vol2').getByTestId('volume-models-only-badge')).toBeVisible()
     const m = rows('vol2')
     await expect(m.pull).toHaveCount(0); await expect(m.events).toHaveCount(0); await expect(m.push).toHaveCount(0)   // Pull from, the event ticks, Push to
@@ -117,7 +117,7 @@ test.describe('Models Only: absent from every destination list, present again wh
     await expect(local.getByText('Pull from scratch')).toHaveCount(0); await expect(local.getByText('Push to scratch')).toHaveCount(0)
     await expect(local.locator('[data-testid="volume-autosync-folders"]')).toHaveCount(1)   // only vol1's Mapped Folders Too is left
     for (const k of ['pull', 'events', 'push']) await expect(rows('vol1')[k]).toHaveCount(1)
-    await vrow(page, 'vol2').getByTestId('volume-models-only').uncheck()
+    await vrow(page, 'vol2').getByTestId('volume-models-only').click()
     for (const k of ['pull', 'events', 'push']) await expect(rows('vol2')[k]).toHaveCount(1)
     await expect(local.locator('[data-testid="volume-autosync-folders"]')).toHaveCount(2)
   })
