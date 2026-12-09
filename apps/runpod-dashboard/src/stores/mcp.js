@@ -31,7 +31,15 @@ export const useMcpStore = defineStore('mcp', () => {
     try { blocks.value = await mcpAPI.blocks(); blocksError.value = null } catch (e) { blocksError.value = errorText(e) }
   }
 
-  /** Block or allow these tools of one server; the probe is run again so the tool count follows. */
+  /** How many of an endpoint's tools are enabled, for the badge on its MCP Tools button; null until they are listed. */
+  function toolSummary(id) {
+    const e = blocks.value?.endpoints?.[id]
+    if (!e || e.error || !e.tools?.length) return null
+    return { enabled: e.tools.filter((x) => !x.blocked).length, total: e.tools.length }
+  }
+
+  /** Block or allow these tools of one server in ONE write (the core's `set` takes the whole array); the probe is run again so the tool count follows.
+   *  If the write fails, `blocks` stays what it was and blockTicks re-draws every switch from it. */
   async function setBlocked(id, tools, blocked) {
     if (blocking.value || !tools.length) return
     blocking.value = true; blocksError.value = null
@@ -64,7 +72,7 @@ export const useMcpStore = defineStore('mcp', () => {
     probe('comfy-bridge')
   }
 
-  const inflight = {}   // endpoint id -> the running probe, shared by Check, Docs and the automatic probe
+  const inflight = {}   // endpoint id -> the running probe, shared by Check, MCP Tools and the automatic probe
 
   /** The probe itself, no toast: the core spawns the server and lists its tools. Always resolves to a result. */
   function probe(id) {
@@ -119,7 +127,7 @@ export const useMcpStore = defineStore('mcp', () => {
     probe(id)
   }
 
-  /** What Docs needs: the last result, or a probe of its own. */
+  /** What the MCP Tools modal needs for its status badge: the last result, or a probe of its own. */
   const ensure = (id) => results.value[id] || probe(id)
 
   /** The automatic probe when the tab is shown: every endpoint with no result yet (the bridge only with a target). */
@@ -135,5 +143,5 @@ export const useMcpStore = defineStore('mcp', () => {
     try { await navigator.clipboard.writeText(text); toast.info(t('mcp.copied', { what })) } catch (e) { toast.error(t('mcp.copyFailed', { error: errorText(e) })) }
   }
 
-  return { endpoints, targets, target, loading, error, probing, serving, serveTicks, results, blocks, blocksError, blocking, blockTicks, load, loadBlocks, setBlocked, setTarget, serve, check, ensure, checkAll, copy }
+  return { endpoints, targets, target, loading, error, probing, serving, serveTicks, results, blocks, blocksError, blocking, blockTicks, toolSummary, load, loadBlocks, setBlocked, setTarget, serve, check, ensure, checkAll, copy }
 })

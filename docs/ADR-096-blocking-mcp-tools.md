@@ -9,8 +9,9 @@ off any endpoint from Connect > MCP.
 
 ## Decision
 
-- Each endpoint card (pod manager, ComfyUI bridge) lists its tools with a block switch each, plus
-  **Block All** and **Allow All**, and a filter box.
+- Each endpoint card (pod manager, ComfyUI bridge) has an **MCP Tools** button; the modal it opens
+  switches tools on and off (amended 2026-12-09, v1.11.13, see "Amendment" below; v1.11.10 had an
+  inline list of block switches on the card, with Block All, Allow All and a filter).
 - A blocked tool is left out of `tools/list` and a call to it is refused with a message saying a person
   blocked it in Connect > MCP. Both servers enforce it, over stdio and over HTTP.
 - The list is read on every request, so a change applies without a restart (a client may keep showing
@@ -22,6 +23,34 @@ off any endpoint from Connect > MCP.
 - A refused call is written to the History with the client's name and the tool.
 - The shell guard also refuses `rsync`, `scp` and `ssh` to a RunPod pod, and the sync and pull
   commands of the CLI.
+
+## Amendment (v1.11.13): the switches live in the MCP Tools modal
+
+The owner: "didn't we also build a feature in UI under Connect > MCP tab, edit docs modal (rename docs
+modal to MCP Tools and button MCP Tools). I want to be able to enable or disable each MCP tool / endpoint
+individually, or by group."
+
+- The Docs modal and its button are now **MCP Tools** (`McpToolsModal.vue`, test ids `mcp-tools-*`). The
+  inline `McpTools.vue` list is gone; the card keeps an "n of m tools enabled" badge beside the button, and
+  the damaged-file and write-error banners.
+- The words flip from blocking to enabling. The data does not: the file still holds the **blocked** list, and
+  a tool is enabled when it is not in it. Nothing in the core, the servers or the MCP tools changed meaning.
+- In the modal: an **Enabled** switch per tool (on = allowed); a switch per group that turns every tool of the
+  group on or off, **mixed** when some are off (its click turns all on, the next turns all off), with an
+  enabled/total count; **Enable All** and **Disable All** for the endpoint; a search over names and
+  descriptions that also filters the groups. A disabled tool is dimmed with a **Blocked** badge. A line says
+  what disabled means: not listed to agents, calls refused and written to the History.
+- Group switches and Enable All / Disable All act on the whole group or endpoint, whatever the search shows
+  (as Block All did); the counts do not follow the search.
+- Every change is one call, `mcp.setBlocked(endpoint, [tools], blocked)`, so a group or an endpoint is one
+  write of the file. One write at a time: every switch waits while one is saved. If it fails, nothing is
+  stored, the displayed list is the one last read from the core, every switch is redrawn from it, and the
+  error shows in the modal, as a toast and in the pane.
+- The modal lists the core's catalog (`mcp.blocks`), not the probe's `tools/list`, which leaves disabled tools
+  out. The catalog now carries each tool's input schema, so a disabled tool keeps its parameters in view. It
+  also does not need the server to start: with the ComfyUI bridge unreachable, the error shows above the list
+  and the tools can still be switched.
+- Still window only. No MCP tool changes blocks; the refusals and tests of v1.11.10 stand.
 
 ## Limits
 

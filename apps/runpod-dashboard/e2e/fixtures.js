@@ -114,11 +114,9 @@ export function defaultState() {
       failServe: null,   // an error message the next switch-on is refused with (a port in use)
       targets: [{ pod_id: 'pod-aaaaaaaa', name: 'ComfyUI-Dev', url: 'https://pod-aaaaaaaa-8188.proxy.runpod.net' }, { pod_id: null, name: 'This Mac', url: 'http://127.0.0.1:8188' }],
       delay: 0,   // ms the fake probe waits before it answers (to see the probing state)
-      // Blocked tools (docs/ADR-096): each server's whole list, what is blocked, why the file is damaged (or null), and the changes the page asked for.
-      tools: {
-        'pod-manager': [['list_pods', 'Every pod'], ['create_pod', 'Create a pod. Spends money'], ['delete_pod', 'Terminate a pod'], ['sync', 'Start a copy between this PC and the volume'], ['source_sync', 'Download to this PC']].map(([name, description]) => ({ name, description })),
-        'comfy-bridge': [['comfy_status', 'The target ComfyUI'], ['queue_prompt', 'Queue a graph']].map(([name, description]) => ({ name, description })),
-      },
+      // Blocked tools (docs/ADR-096): each server's whole catalog, what is blocked, why the file is damaged (or null), and the changes the page asked for.
+      // the catalog is the full definitions (what tools/list would give with nothing blocked): the MCP Tools window shows parameters for disabled tools too
+      tools: { 'pod-manager': POD_MANAGER_DEFS, 'comfy-bridge': BRIDGE_DEFS },
       blocked: { 'pod-manager': [], 'comfy-bridge': [] },
       damaged: null,
       blockCalls: [],

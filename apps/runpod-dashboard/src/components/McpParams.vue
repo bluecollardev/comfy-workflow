@@ -8,9 +8,9 @@
     </thead>
     <tbody>
       <template v-for="p in params" :key="p.name">
-        <tr data-testid="mcp-docs-param" :data-name="prefix + p.name">
+        <tr data-testid="mcp-tools-param" :data-name="prefix + p.name">
           <td class="text-nowrap">
-            <button v-if="p.children.length" type="button" class="btn btn-link btn-sm p-0 me-1" :title="$t('mcp.docsNested')" data-testid="mcp-docs-nested-toggle" @click="toggle(p.name)">
+            <button v-if="p.children.length" type="button" class="btn btn-link btn-sm p-0 me-1" :title="$t('mcp.toolsNested')" data-testid="mcp-tools-nested-toggle" @click="toggle(p.name)">
               <i class="fa-solid" :class="open[p.name] ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
             </button>
             <code>{{ p.name }}</code>
@@ -24,7 +24,7 @@
           </td>
           <td class="text-body-secondary" data-col="description">{{ p.description }}</td>
         </tr>
-        <tr v-if="p.children.length && open[p.name]" data-testid="mcp-docs-nested">
+        <tr v-if="p.children.length && open[p.name]" data-testid="mcp-tools-nested">
           <td colspan="6" class="ps-4"><McpParams :params="p.children" :prefix="prefix + p.name + '.'" /></td>
         </tr>
       </template>

@@ -1,4 +1,4 @@
-// Turns an MCP tool definition (name, description, inputSchema) into what the Docs modal shows.
+// Turns an MCP tool definition (name, description, inputSchema) into what the MCP Tools modal shows.
 // Grouping: a leading `[group]` tag in the description wins (bridge tools: nodes, queue, files, ...);
 // untagged pod manager tools are grouped by name.
 

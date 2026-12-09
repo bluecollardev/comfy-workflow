@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.13 (unreleased)
+
+- **feat(mcp): MCP Tools modal: enable or disable each tool, a group, or a whole endpoint** (ADR-096 amended). The Docs modal and button are now **MCP Tools**; every tool has an Enabled switch, every group a switch (mixed when some are off) with an enabled/total count, and the header has Enable All and Disable All for the endpoint, with the search kept (it filters the groups too). Disabled tools are dimmed with a Blocked badge, and the text says what disabled means: not listed to agents, calls refused and logged. A group or endpoint change is one write; a failed write leaves every switch as saved and says why. The inline Blocked Tools list is gone from the card, which keeps an "n of m tools enabled" badge and the damaged-file and error banners. Stored data is unchanged (the blocked list), and only the window can change it. The modal lists the core's full catalog (now with each tool's input schema), so disabled tools keep their parameters and the modal works when the server check fails.
+
 ## v1.11.11 (2026-12-09)
 
 - **feat(volume): Clear Depth Working Passes After a Run** (ADR-098), a switch in Default Configuration, off by default: after a shot run that succeeded, `raw/`, `med/` and `fwd/` of its finished depth cache are removed from the network volume; `depth/` and the report stay, so the cache is still reused. Anything unclear removes nothing and the History says why. Every removed key is written down. Window only: no MCP tool can switch it.
