@@ -374,6 +374,8 @@
     "s3SinglePart": "Upload each file in one request (S3)",
     "s3SinglePartHint": "Fallback: turn on if uploads over RunPod's S3 fail with SignatureDoesNotMatch on CreateMultipartUpload. Files over 5 GB then cannot be uploaded this way.",
     "syncParallel": "Parallel uploads",
+    "volumeSyncWorkers": "Uploads at once (Sync To Storage)",
+    "volumeSyncWorkersHelp": "Files a Sync To Storage sends at the same time from the pod, 1 to 32 (default 12). Every file costs a second or two of set-up, so many small files go faster with more; lower it if the pod refuses connections.",
     "syncParallelHelp": "rsync streams at a time on a push over SSH, 1 to 16: one per top-level folder, or, when a folder has fewer of those than this, the files themselves split into this many streams. The uplink is the limit; streams keep it full across thousands of files.",
     "folders": "Folders",
     "foldersHint": "The three every run uses, then any of your own; the exact links a pod makes are in the pod preview below. Mode {mode} (COMFY_MODE); {rule}",

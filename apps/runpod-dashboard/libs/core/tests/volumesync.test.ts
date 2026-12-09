@@ -12,6 +12,7 @@ const KEY = { access_key_id: 'WASABIKEY12345678', secret_access_key: 'wasabisecr
 const POD = { id: 'podabc123', name: 'pod-1', host: 'root@1.2.3.4', port: 22 }
 const P = 'comfy-shared/output/'
 const k = (rel: string, bytes: number) => ({ key: `${P}${rel}`, bytes })
+let active = 0, peak = 0, slow = 0, dropFirst = new Set<string>()
 let keys: { key: string; bytes: number }[] = [], pods: unknown[] = [POD], scripts: string[] = [], failOn: RegExp | null = null, gate: Promise<void> | null = null, there = ''
 
 beforeEach(async () => {
@@ -22,6 +23,9 @@ beforeEach(async () => {
     volumeKeys: (async () => keys) as never, podsOnVolume: (async () => pods) as never,
     ssh: (async (o: { script: string; signal?: AbortSignal; onLine: (l: string) => void }) => {
       scripts.push(o.script)
+      if (slow) { active++; peak = Math.max(peak, active); try { await new Promise((r) => setTimeout(r, slow)) } finally { active-- } }
+      const name = /\/(f\d+\.exr)/.exec(o.script)?.[1]
+      if (name && dropFirst.has(name)) { dropFirst.delete(name); return { code: 255 } }
       if (gate) await Promise.race([gate, new Promise((r) => o.signal?.addEventListener('abort', r))])
       if (o.signal?.aborted) throw new Error('aborted')
       if (failOn?.test(o.script)) { o.onLine('PUBLISH-FAIL curl exit 22'); return { code: 22 } }
@@ -29,7 +33,8 @@ beforeEach(async () => {
     }) as never,
   })
   storage.setAws((async () => ({ code: there ? 0 : 1, stdout: there, stderr: '' })) as never)
-  vs.setDeps({ podPrice: async () => 0.5 })
+  vs.setDeps({ podPrice: async () => 0.5, staggerMs: 0, redialMs: 0 })
+  active = 0; peak = 0; slow = 0; dropFirst = new Set()
 })
 afterEach(() => { vs.reset(); publish.setDeps(null); storage.setAws(null); delete process.env.STORAGE_ADAPTERS_FILE; delete process.env.VOLUME_SYNC_JOBS_FILE; rmSync(dir, { recursive: true, force: true }) })
 
@@ -83,7 +88,52 @@ describe('volume sync plan', () => {
   })
 })
 
+describe('volume sync estimate', () => {
+  it('is labelled an estimate and grows with the file count at the same bytes', async () => {
+    keys = Array.from({ length: 4 }, (_, i) => k(`big${i}.mov`, 2_500_000_000))
+    const few = await planOf()
+    keys = Array.from({ length: 4000 }, (_, i) => k(`p/${i}.jpg`, 2_500_000))   // the same 10 GB in small files
+    const many = await planOf()
+    expect(few.to_copy.bytes).toBe(many.to_copy.bytes)
+    expect(few.estimate).toMatchObject({ estimated: true, rate_mb_s: 11, seconds_per_file: vs.SECS_PER_FILE, workers: 4 }); expect(few.estimate.basis).toMatch(/^An estimate, not a measurement/)
+    expect(many.estimate.seconds).toBeGreaterThan(few.estimate.seconds + 1000)
+    expect(many.estimate.hours).toBeGreaterThan(few.estimate.hours); expect(many.estimate.usd).toBeGreaterThan(few.estimate.usd)
+    expect(many.estimate.workers).toBe(12)
+    expect(many.estimate.seconds).toBe(Math.round(10_000_000_000 / 11e6 + (4000 * vs.SECS_PER_FILE) / 12))
+  })
+  it('more workers shorten the estimate of many small files, never of one', async () => {
+    keys = Array.from({ length: 600 }, (_, i) => k(`s${i}.jpg`, 10_000))
+    vs.setDeps({ workers: 3 }); const three = await planOf()
+    vs.setDeps({ workers: 12 }); const twelve = await planOf()
+    expect(twelve.estimate.seconds).toBeLessThan(three.estimate.seconds)
+    keys = [k('one.jpg', 10_000)]; vs.setDeps({ workers: 12 })
+    expect((await planOf()).estimate.workers).toBe(1)
+  })
+})
+
 describe('volume sync job', () => {
+  it('uses the Default Configuration setting for the number of files at once (12 unless set)', async () => {
+    const mounts = await import('../src/mounts.js')
+    vs.setDeps({ workers: undefined }); slow = 30
+    keys = Array.from({ length: 40 }, (_, i) => k(`f${i}.exr`, 1))
+    expect(vs.workersNow()).toBe(12)
+    expect((await waitJob((await vs.start({ plan_id: (await planOf()).plan_id })).job_id)).files_done).toBe(40); expect(peak).toBe(12)
+    peak = 0; mounts.put({ ...mounts.load(), volume_sync_workers: 5 }); expect(vs.workersNow()).toBe(5)
+    keys = Array.from({ length: 40 }, (_, i) => k(`g${i}.exr`, 1))
+    await waitJob((await vs.start({ plan_id: (await planOf()).plan_id })).job_id); expect(peak).toBe(5)
+    mounts.reset()
+  })
+  it('never runs more workers than files, and 1 runs them one at a time', async () => {
+    slow = 20; keys = Array.from({ length: 3 }, (_, i) => k(`f${i}.exr`, 1)); vs.setDeps({ workers: 12 })
+    await waitJob((await vs.start({ plan_id: (await planOf()).plan_id })).job_id); expect(peak).toBe(3)
+    peak = 0; keys = Array.from({ length: 6 }, (_, i) => k(`h${i}.exr`, 1)); vs.setDeps({ workers: 1 })
+    await waitJob((await vs.start({ plan_id: (await planOf()).plan_id })).job_id); expect(peak).toBe(1)
+  })
+  it('a connection the pod dropped is tried once more, and does not count as a failure', async () => {
+    keys = Array.from({ length: 6 }, (_, i) => k(`f${i}.exr`, 1)); dropFirst = new Set(['f1.exr', 'f2.exr'])
+    const j = await waitJob((await vs.start({ plan_id: (await planOf()).plan_id })).job_id)
+    expect(j).toMatchObject({ state: 'done', files_done: 6, files_failed: 0 }); expect(scripts).toHaveLength(8)
+  })
   it('uploads through signed links (the pod path in the script, no secret), skips same-size files, ends done', async () => {
     keys = [k('a/1.exr', 10), k('a/2.exr', 20)]; there = '2026-01-01 10:00:00   10 lt/a/1.exr\n'
     const p = await planOf()
@@ -115,7 +165,7 @@ describe('volume sync job', () => {
     const { job_id } = await vs.start({ plan_id: (await planOf()).plan_id })
     await new Promise((r) => setTimeout(r, 20))
     const c = await vs.cancel(job_id)
-    expect(c.state).toBe('cancelled'); expect(scripts.length).toBeLessThanOrEqual(3); expect(c.finished_at).toBeTruthy(); release()
+    expect(c.state).toBe('cancelled'); expect(scripts.length).toBeLessThanOrEqual(vs.workersNow()); expect(c.finished_at).toBeTruthy(); release()
   })
   it('the same plan run again does not resend what went', async () => {
     keys = [k('a', 1), k('b', 2)]; const p = await planOf()

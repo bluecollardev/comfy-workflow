@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.14 (unreleased)
+
+- **feat(volume-sync): Sync To Storage uploads 12 files at once, and it is a setting.** It was a fixed 3, and on 23,000 small preview files (each costing seconds of set-up on the pod) that was 0.7 files a second. Default Configuration `volume_sync_workers` (window: Uploads at once, MCP `set_configuration`), 1 to 32, default 12; an older saved configuration reads as 12. Worker starts are spread 150 ms apart and a dropped ssh connection is tried once more, so the pod's sshd does not refuse a burst (ADR-066).
+- **fix(volume-sync): the plan's estimate counts files, not only bytes.** `estimate` is bytes at 11 MB/s plus about 4 s per file shared by the workers, and is marked `estimated: true` with a `basis` sentence, so a folder of many small files shows a long time (ADR-066).
+
 ## v1.11.11 (2026-12-09)
 
 - **feat(volume): Clear Depth Working Passes After a Run** (ADR-098), a switch in Default Configuration, off by default: after a shot run that succeeded, `raw/`, `med/` and `fwd/` of its finished depth cache are removed from the network volume; `depth/` and the report stay, so the cache is still reused. Anything unclear removes nothing and the History says why. Every removed key is written down. Window only: no MCP tool can switch it.
