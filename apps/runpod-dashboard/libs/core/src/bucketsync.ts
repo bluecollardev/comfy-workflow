@@ -293,7 +293,7 @@ function launch(o: { plan_id: string; source: Source; ref: SourceRef; target_id:
   history.record({ kind: 'change', area: 'volume', action: 'bucket sync started', what, detail: `${o.items.length} file(s), ${gb(bytes_total)}, pod ${o.pod.name}${tag}` })
   const origin: jobsregistry.Origin = who?.source === 'mcp' ? 'mcp' : 'window'
   rec.stop = jobsregistry.track({ id, kind: 'bucket-sync', trigger: 'manual', origin, ...(origin === 'mcp' && who?.client ? { client: who.client } : {}), ...(by ? { approved_by: String(by).slice(0, 80) } : {}), label: `sync ${o.ref.name} to ${o.target_name}`, started_at: view.started_at,
-    view: () => ({ state: view.state, terminal: rec.ended, progress: { done: view.files_done + view.files_skipped, total: view.files_total, unit: 'files' }, transfer: { bytes_done: view.bytes_done, bytes_total: view.bytes_total, rate_bps: view.rate, ...(view.current ? { current: view.current } : {}), skipped: view.files_skipped, pods: [o.pod.name] } }),
+    view: () => ({ state: view.state, terminal: rec.ended, progress: { done: view.files_done + view.files_skipped, total: view.files_total, unit: 'files' }, transfer: { bytes_done: view.bytes_done, bytes_total: view.bytes_total, rate_bps: view.rate, ...(view.current ? { current: view.current } : {}), skipped: view.files_skipped, pods: [o.pod.name] } }), pods: () => [o.pod.id],
     cancel: () => { void cancel(id).catch(() => undefined) } })
   rec.done = run(rec, o.on_done).catch((e) => { if (view.state === 'copying') { view.state = ac.signal.aborted ? 'cancelled' : 'failed'; if (view.state === 'failed') view.error = scrub((e as Error).message) } }).finally(() => end(rec))
   return { job_id: id }

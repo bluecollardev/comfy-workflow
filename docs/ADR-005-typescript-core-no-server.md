@@ -63,6 +63,24 @@ manager.
 - The idle watch is the one thing that wants to stay alive. It runs while the
   app is open, and the MCP server sweeps while a session is up. A pod created
   and then the app closed is not watched; the pod card says so.
+- **Amendment 2026-12-09: the idle stop never takes a pod an app job is using.**
+  The watch (`libs/core/src/idle.ts`) used to look only at ComfyUI's queue and
+  history, so a volume sync to Wasabi (ssh uploads) and a models fetch's temporary
+  pod, both with an empty ComfyUI queue, were stopped 30 minutes in and the jobs
+  failed ("SSH connection dropped"). Now every sweep asks ONE helper,
+  `jobsregistry.podsInUse()`, which pods any app job is using: jobs publish their
+  pods through `jobsregistry.track({ pods: () => [...] })` (a render, run or
+  frame-previews job already names its pod in its own facts), work with no job of
+  its own takes `jobsregistry.holdPods([id], label)` and releases it in a
+  `finally`, and the other processes' live jobs (the tool server, a script) count
+  too, from the shared `jobs-running.json`. A pod on that list is never stopped.
+  A job that is over (done, failed, cancelled, or its owner dead or silent for 15
+  s) uses nothing, so nothing leaks. The pod's quiet clock restarts at the sweep
+  that finds it free, so it is stopped after the full quiet period and never a tick
+  after its job. A skipped stop is one History line per job ("idle stop skipped",
+  with the job named), not one per sweep. A new job that uses a pod must pass
+  `pods` to `track` (or take a hold); `addBusyCheck` stays for the render and run
+  checks that were there first.
 - Two code paths cannot drift, because the CLI, the MCP server, Electron and
   the browser adapter share one core.
 - Electron packaging carries no interpreter. The config folder, the governance

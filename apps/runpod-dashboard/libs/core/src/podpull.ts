@@ -290,6 +290,7 @@ export interface PodJob {
 }
 interface Internal { timedOut?: boolean; prog?: { t: number; b: number }; job: PodJob; cancelled: boolean; abort: AbortController; wake: (() => void) | null; seen: Set<string>; bad: string[]; totals: { listed: number; bad: number; extra: number } | null; outcome: Outcome | null; plan: PodPlan
   /** A detached fetch the app could not reach for the whole retry budget: its pod is left running (the script is still downloading) and listed as interrupted. */ keepPod?: boolean
+  /** The pods of a clone (the source and the target pod it made) while it runs: the idle stop leaves them alone */ pods?: string[]
   /** A fetch followed again after an app restart: the pod that still has its script. */ reattach?: TempPod }
 type Outcome = 'done' | 'check-failed' | 'unverified' | 'copy-failed' | 'removed' | 'refused'
 const jobs = new Map<string, Internal>()
@@ -651,7 +652,7 @@ const newJob = (round: string, kind: PodJob['kind'], p: PodPlan, now: Date): Int
   jobs.set(job.id, i)
   { // visible to the other processes while it runs, and cancellable from them (docs/ADR-050, 'MCP actions are shown in the Queue')
     const who = history.currentOrigin(), origin: jobsregistry.Origin = who?.source === 'mcp' ? 'mcp' : 'window'
-    jobsregistry.track({ id: job.id, kind: 'volume', trigger: 'manual', origin, ...(origin === 'mcp' && who?.client ? { client: who.client } : {}), label: jobLabel(kind, round, p.volume?.name), started_at: job.started_at, view: () => ({ state: job.state, terminal: TERMINAL.includes(job.state), progress: { done: job.bytes_done, total: job.bytes_total ?? 0, unit: 'bytes' } }), cancel: () => { try { cancel(job.id) } catch { /* over */ } } })
+    jobsregistry.track({ id: job.id, kind: 'volume', trigger: 'manual', origin, ...(origin === 'mcp' && who?.client ? { client: who.client } : {}), label: jobLabel(kind, round, p.volume?.name), started_at: job.started_at, view: () => ({ state: job.state, terminal: TERMINAL.includes(job.state), progress: { done: job.bytes_done, total: job.bytes_total ?? 0, unit: 'bytes' } }), pods: () => [job.pod_id ?? '', ...(i.pods ?? [])], cancel: () => { try { cancel(job.id) } catch { /* over */ } } })
   }
   return i
 }
@@ -1033,7 +1034,7 @@ async function runCloneRsync(i: Internal, opts: Opts) {
     const base = { name, image: 'configured', cuda_match: false, idle_stop_minutes: Math.max(120, p.ceiling_minutes), config: { ...cfg, network_volume_id: vol.id, ...(vol.datacenter ? { data_center_id: vol.datacenter } : {}), env } }
     tempAdd({ round: label, kind: 'clone', name, pod_id: null, volume: vol.id, created_at: new Date().toISOString(), approved_by: APPROVED_BY })
     const created = await createTempPod(p, base, opts, cfg)
-    tempSetId(name, created.id); made.push({ id: created.id, name }); j.lines.push(`${side === 'src' ? 'source' : 'target'} pod ${created.id} on ${vol.name}`)
+    tempSetId(name, created.id); made.push({ id: created.id, name }); (i.pods ??= []).push(created.id); j.lines.push(`${side === 'src' ? 'source' : 'target'} pod ${created.id} on ${vol.name}`)
     return created
   }
   try {

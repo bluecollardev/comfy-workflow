@@ -11,6 +11,7 @@
  */
 import { CoreError, bad } from './errors.js'
 import * as history from './history.js'
+import * as jobsregistry from './jobsregistry.js'
 import * as mounts from './mounts.js'
 import * as podconfigs from './podconfigs.js'
 import * as podpull from './podpull.js'
@@ -116,6 +117,11 @@ sys.exit(0 if bad == 0 else 3)
 
 /** Write the corrected copies of the given clips on the pod. One clip at a time; a failure stops that clip and the others go on. */
 export async function run(o: { pod_id?: string; items?: FixItem[]; approved_by?: string; onLine?: (l: string) => void; signal?: AbortSignal }): Promise<{ results: FixResult[]; out_root: string; settings: mounts.DeliveryPrepareConfig }> {
+  const held = String(o.pod_id ?? '').trim()   // the pod is working over ssh for the whole run, with nothing in its ComfyUI queue: the idle stop must leave it alone
+  const release = held ? jobsregistry.holdPods([held], 'DPX fix') : () => undefined
+  try { return await runHeld(o) } finally { release() }
+}
+async function runHeld(o: { pod_id?: string; items?: FixItem[]; approved_by?: string; onLine?: (l: string) => void; signal?: AbortSignal }): Promise<{ results: FixResult[]; out_root: string; settings: mounts.DeliveryPrepareConfig }> {
   const who = String(o.approved_by ?? '').trim(); if (!who) throw bad('Writing DPX copies on the volume needs the name of who says yes (approved_by)')
   const podId = String(o.pod_id ?? '').trim(); if (!podId) throw bad('Give the pod (pod_id): the copies are written on a pod that has the volume')
   const items = Array.isArray(o.items) ? o.items : []; if (!items.length) throw bad('Give at least one clip in items')

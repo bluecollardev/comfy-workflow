@@ -284,7 +284,7 @@ export interface PodFile { /** the key under /workspace on the pod */ source_key
 export async function uploadFromPod(ev: Cause, pod: publish.PodRef, files: PodFile[], signal?: AbortSignal, volumeId?: string | null, o: SendOpts = {}): Promise<string[]> {
   const out: string[] = [], list = o.storages ? ready(o.storages) : forEvent(ev as Event, volumeId); if (!list.length) return out
   const ok = files.filter((f) => !publish.isWeight(f.source_key))
-  const job = uploads.open({ event: ev, targets: list.map((m) => m.name), source: 'pod', source_name: pod.name, files_total: ok.length * list.length, bytes_total: ok.reduce((a, f) => a + (f.bytes > publish.PUT_MAX_BYTES ? 0 : f.bytes), 0) * list.length, signal })
+  const job = uploads.open({ event: ev, targets: list.map((m) => m.name), source: 'pod', source_name: pod.name, source_pod_id: pod.id, files_total: ok.length * list.length, bytes_total: ok.reduce((a, f) => a + (f.bytes > publish.PUT_MAX_BYTES ? 0 : f.bytes), 0) * list.length, signal })
   try {
     for (const m of list) {
       let sent = 0, skipped = 0

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import * as storage from '../src/storage.js'
 import * as publish from '../src/publish.js'
 import * as vs from '../src/volumesync.js'
+import * as jobsregistry from '../src/jobsregistry.js'
 
 // Sync To Storage (docs/ADR-066): fakes only. No S3, no ssh, no RunPod.
 let dir = ''
@@ -36,7 +37,7 @@ beforeEach(async () => {
   vs.setDeps({ podPrice: async () => 0.5, staggerMs: 0, redialMs: 0 })
   active = 0; peak = 0; slow = 0; dropFirst = new Set()
 })
-afterEach(() => { vs.reset(); publish.setDeps(null); storage.setAws(null); delete process.env.STORAGE_ADAPTERS_FILE; delete process.env.VOLUME_SYNC_JOBS_FILE; rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { jobsregistry.reset(); vs.reset(); publish.setDeps(null); storage.setAws(null); delete process.env.STORAGE_ADAPTERS_FILE; delete process.env.VOLUME_SYNC_JOBS_FILE; rmSync(dir, { recursive: true, force: true }) })
 
 const planOf = async (req: Partial<vs.Req> = {}) => {
   const { plan_id } = await vs.plan({ volume_id: 'vol1', storage_id: 'wasabi', ...req })
@@ -184,3 +185,25 @@ describe('volume sync job', () => {
     await expect(vs.start({ plan_id: 'zzz' })).rejects.toThrow(/No such plan/)
   })
 })
+
+describe('the idle stop leaves the pod alone while a sync runs (2026-12-09)', () => {
+  const inUse = async () => [...(await jobsregistry.podsInUse()).entries()].map(([pod, u]) => [pod, u.map((x) => x.kind)])
+  it('the pod is in use from start to the end of the job, and released when it fails or is cancelled', async () => {
+    keys = [k('a.exr', 1), k('b.exr', 2)]
+    let open!: () => void; gate = new Promise<void>((r) => { open = r })
+    const { job_id } = await vs.start({ plan_id: (await planOf()).plan_id })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(await inUse()).toEqual([[POD.id, ['volume-sync']]])   // the ssh upload is running and ComfyUI's queue is empty: only this says the pod is working
+    open(); await waitJob(job_id)
+    expect(await inUse()).toEqual([])   // done: released
+    // failed: one file refused
+    gate = null; failOn = /a\.exr/; const j2 = await waitJob((await vs.start({ plan_id: (await planOf()).plan_id })).job_id)
+    expect(j2.files_failed).toBeGreaterThan(0); expect(await inUse()).toEqual([])
+    // cancelled while uploading
+    failOn = null; gate = new Promise<void>(() => undefined)
+    const j3 = (await vs.start({ plan_id: (await planOf()).plan_id })).job_id; await new Promise((r) => setTimeout(r, 30))
+    expect(await inUse()).toEqual([[POD.id, ['volume-sync']]])
+    await vs.cancel(j3); await waitJob(j3); expect(await inUse()).toEqual([])
+  })
+})
+

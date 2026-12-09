@@ -17,7 +17,7 @@ const gb = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` :
 export interface Handle { readonly signal: AbortSignal; readonly id: string; current(name: string): void; file(state: 'sent' | 'skipped' | 'failed', bytes: number): void; warn(message: string): void; end(): UploadJob }
 
 /** Start a job. `signal` (the render's, say) also cancels it. */
-export function open(o: { event: string; targets: string[]; source: 'pod' | 'pc' | 'volume'; source_name?: string; files_total: number; bytes_total: number; signal?: AbortSignal }): Handle {
+export function open(o: { event: string; targets: string[]; source: 'pod' | 'pc' | 'volume'; source_name?: string; /** the pod that sends (source 'pod'): the idle stop leaves it alone while the upload runs */ source_pod_id?: string; files_total: number; bytes_total: number; signal?: AbortSignal }): Handle {
   const id = `upload-${Date.now().toString(36)}-${seq++}`, ac = new AbortController()
   if (o.signal) { if (o.signal.aborted) ac.abort(); else o.signal.addEventListener('abort', () => ac.abort(), { once: true }) }
   const view: UploadJob = { job_id: id, kind: 'storage-upload', state: 'uploading', event: o.event, targets: [...o.targets], source: o.source, ...(o.source_name ? { source_name: o.source_name } : {}), started_at: iso(), files_total: o.files_total, files_done: 0, files_skipped: 0, files_failed: 0, bytes_total: o.bytes_total, bytes_done: 0, rate: 0, current: '', warnings: [] }
@@ -25,7 +25,7 @@ export function open(o: { event: string; targets: string[]; source: 'pod' | 'pc'
   live.set(id, rec)
   history.record({ kind: 'change', area: 'configuration', action: 'storage upload started', what: `${o.event} to ${o.targets.join(', ')}`, detail: `${o.files_total} file(s)${o.bytes_total ? `, ${gb(o.bytes_total)}` : ''}${o.source === 'pod' ? `, from pod ${o.source_name ?? ''}`.trimEnd() : o.source === 'volume' ? ', from the volume' : ', from this PC'}` })
   rec.stop = jobsregistry.track({ id, kind: 'storage-upload', trigger: 'event', origin: 'window', label: `upload on ${o.event} to ${o.targets.join(', ')}`, started_at: view.started_at,
-    view: () => ({ state: view.state, terminal: rec.ended, progress: { done: view.files_done + view.files_skipped, total: view.files_total, unit: 'files' }, transfer: { bytes_done: view.bytes_done, bytes_total: view.bytes_total, rate_bps: view.rate, ...(view.current ? { current: view.current } : {}), skipped: view.files_skipped, pods: o.source === 'pod' && o.source_name ? [o.source_name] : [] } }),
+    view: () => ({ state: view.state, terminal: rec.ended, progress: { done: view.files_done + view.files_skipped, total: view.files_total, unit: 'files' }, transfer: { bytes_done: view.bytes_done, bytes_total: view.bytes_total, rate_bps: view.rate, ...(view.current ? { current: view.current } : {}), skipped: view.files_skipped, pods: o.source === 'pod' && o.source_name ? [o.source_name] : [] } }), pods: () => o.source_pod_id ? [o.source_pod_id] : [],
     cancel: () => { ac.abort() } })
   return {
     signal: ac.signal, id,

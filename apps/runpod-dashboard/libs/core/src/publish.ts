@@ -1573,7 +1573,7 @@ export function inventoryCsv(rows: ScanRow[], state: Map<string, 'yes' | 'no' | 
 // ----- transfer adapters for files that live only on the volume (ADR-050, amendment) -----
 /** how many publish jobs of this process are carrying files from each pod right now */
 const podUse = new Map<string, number>()
-interface Route { held?: boolean; mode: Transfer; /** the first pod (kept for readers of one pod) */ pod: PodRef | null; /** the pods that carry the uploads, best first (empty: this PC) */ pods: PodRef[]; /** pods that dropped out of this job */ bad: Set<string>; rr: number }
+interface Route { held?: boolean; /** releases the pods for the idle stop's list (jobsregistry.holdPods) */ lease?: () => void; mode: Transfer; /** the first pod (kept for readers of one pod) */ pod: PodRef | null; /** the pods that carry the uploads, best first (empty: this PC) */ pods: PodRef[]; /** pods that dropped out of this job */ bad: Set<string>; rr: number }
 type SrcOk = Extract<VolAccess, { ok: true }>
 const PROBE = 'command -v curl >/dev/null 2>&1 && echo PROBE-CURL; command -v sha256sum >/dev/null 2>&1 && echo PROBE-SHA; echo PROBE-END'
 const FILE_CAP = 200
@@ -1651,11 +1651,11 @@ async function chooseRoute(a: DestAccess, v: JobView, signal: AbortSignal, opts?
   }
   v.adapter = 'pod'; v.pod = r.pods.map((p) => p.name).join(', '); v.pods = r.pods.map((p) => p.name)
   for (const p of r.pods) podUse.set(p.id, (podUse.get(p.id) ?? 0) + 1)
-  return { held: true, mode: a.transfer, pod: r.pods[0], pods: r.pods, bad: new Set(), rr: 0 }
+  return { held: true, lease: jobsregistry.holdPods(r.pods.map((p) => p.id), `publish ${v.job_id ?? ''}`.trim()), mode: a.transfer, pod: r.pods[0], pods: r.pods, bad: new Set(), rr: 0 }
 }
 /** The job is over: its pods are free for the next one to take. */
 function releaseRoute(route: Route): void {
-  if (!route.held) return; route.held = false
+  if (!route.held) return; route.held = false; route.lease?.()
   for (const p of route.pods) { const n = (podUse.get(p.id) ?? 1) - 1; if (n > 0) podUse.set(p.id, n); else podUse.delete(p.id) }
 }
 /** The pod for the next file: the group's own pod first (groups are spread over the pods), then the next ones; a pod that dropped out of this job is skipped. null: none left. */
