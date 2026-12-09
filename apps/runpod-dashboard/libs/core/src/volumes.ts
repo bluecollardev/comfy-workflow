@@ -111,7 +111,7 @@ export async function remove(id: string, client?: rp.RunPodClient): Promise<{ re
   if (attached.length) throw bad(`${current.name} is attached to ${attached.map((p) => p.name).join(', ')}: delete or recreate those pods first`)
   if (isDry()) drySave(dryLoad().filter((v) => v.id !== id))
   else await rp.deleteNetworkVolume(id, client)
-  if (current.is_default) { const cfg = mounts.load(); mounts.put({ ...cfg, network_volume_id: '', data_center_id: '' }, { quiet: true }) }
+  if (current.is_default) { const cfg = mounts.load(); mounts.put({ ...cfg, network_volume_id: '', models_volume_id: '', data_center_id: '' }, { quiet: true }) }   // a models volume needs a working volume beside it (ADR-097)
   history.record({ kind: 'change', area: 'volume', action: 'deleted', what: current.name, detail: `${current.size_gb} GB in ${current.datacenter}` })
   return { removed: id, was_default: current.is_default }
 }

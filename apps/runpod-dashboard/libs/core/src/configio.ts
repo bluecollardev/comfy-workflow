@@ -29,7 +29,7 @@ export const KEEP_BACKUPS = 10
 export type SectionKey = 'volume' | 'image' | 'env' | 'pod_defaults' | 'mcp' | 'mcp_connections' | 'repositories' | 'wanted_models' | 'folders' | 'panama' | 'publish' | 'governance' | 'storages' | 'sync_rules' | 'auto_sync_volumes' | 'secrets'
 interface SectionDef { label: string; fields: (keyof mounts.MountsConfig)[]; machine?: boolean; account?: boolean }
 export const SECTIONS: Record<SectionKey, SectionDef> = {
-  volume: { label: 'Volume and datacenter', fields: ['network_volume_id', 'mount_path', 'data_center_id', 'shared_volume_id', 'volume_order'], account: true },
+  volume: { label: 'Volume and datacenter', fields: ['network_volume_id', 'models_volume_id', 'mount_path', 'data_center_id', 'shared_volume_id', 'volume_order'], account: true },
   image: { label: 'Image and registry login', fields: ['image', 'registry_auth_id'], account: true },
   env: { label: 'Environment', fields: ['env'] },
   pod_defaults: { label: 'Pod defaults', fields: ['idle_stop_minutes', 'models', 'sync_parallel', 's3_single_part', 'volume_sync_workers', 'sync_shared', 'sync_folders', 'pull_shared', 'containers', 'auto_sync', 'auto_publish', 'outputs', 'edl', 'delivery_prepare', 'render', 'sync_exclude', 'sync_exclude_delete', 'folder_excludes', 'apply_by_default', 'pull_any_card', 'default_gpu', 'default_cards', 'auto_cards', 'import_max_pods', 'import_cost_cap_usd', 'import_cap_enabled', 'required', 'links'] },
@@ -47,7 +47,7 @@ export const SECTIONS: Record<SectionKey, SectionDef> = {
   secrets: { label: 'Keys and tokens', fields: [] },
 }
 export const SECTION_KEYS = Object.keys(SECTIONS) as SectionKey[]
-const CONFIG_KEYS = new Set<string>(['auto_publish', 'outputs', 'edl', 'delivery_prepare', 'folders', 'custom', 'network_volume_id', 'shared_volume_id', 'volume_order', 'mount_path', 'data_center_id', 'links', 'env', 'apply_by_default', 'pull_any_card', 'default_gpu', 'auto_cards', 'import_max_pods', 'import_cost_cap_usd', 'import_cap_enabled', 'required', 'image', 'registry_auth_id', 'idle_stop_minutes', 'models', 'wanted_models', 'pull_shared', 'sync_shared', 'sync_folders', 'containers', 'output_folder', 'sync_parallel', 's3_single_part', 'volume_sync_workers', 'auto_sync', 'render', 'sync_exclude', 'sync_exclude_delete', 'folder_excludes', 'dry_run', 'mcp_http'])
+const CONFIG_KEYS = new Set<string>(['auto_publish', 'outputs', 'edl', 'delivery_prepare', 'folders', 'custom', 'network_volume_id', 'models_volume_id', 'shared_volume_id', 'volume_order', 'mount_path', 'data_center_id', 'links', 'env', 'apply_by_default', 'pull_any_card', 'default_gpu', 'auto_cards', 'import_max_pods', 'import_cost_cap_usd', 'import_cap_enabled', 'required', 'image', 'registry_auth_id', 'idle_stop_minutes', 'models', 'wanted_models', 'pull_shared', 'sync_shared', 'sync_folders', 'containers', 'output_folder', 'sync_parallel', 's3_single_part', 'volume_sync_workers', 'auto_sync', 'render', 'sync_exclude', 'sync_exclude_delete', 'folder_excludes', 'dry_run', 'mcp_http'])
 const TOP_KEYS = new Set(['format', 'version', 'exported_at', 'app_version', 'config', 'panama', 'publish', 'needs', 'governance', 'mcp_connections', 'repositories', 'storages', 'sync_rules', 'auto_sync_volumes', 'secrets_included', 'secrets', 'secrets_set', 'env_omitted', 'not_exported'])
 /** Listed in every export, so a reader knows what to set up again by hand. */
 export const NOT_EXPORTED = ['the no-spend switch (dry_run)', 'per-pod configurations', 'per-pod model choices (a pod id means nothing on another machine; the defaults travel)', 'adapter code you wrote (*.mjs; storage adapters travel as the storages section)', 'which pod a repository is cloned onto (pod ids are not portable; the repository list itself travels)']
@@ -158,7 +158,7 @@ const checkType = (key: string, v: unknown): string | null => {
   const str = (x: unknown) => typeof x === 'string'
   const strArr = (x: unknown) => Array.isArray(x) && x.every(str)
   switch (key) {
-    case 'shared_volume_id': case 'network_volume_id': case 'mount_path': case 'data_center_id': case 'image': case 'registry_auth_id': return str(v) ? null : `${key} must be text`
+    case 'shared_volume_id': case 'network_volume_id': case 'models_volume_id': case 'mount_path': case 'data_center_id': case 'image': case 'registry_auth_id': return str(v) ? null : `${key} must be text`
     case 'idle_stop_minutes': case 'sync_parallel': case 'volume_sync_workers': return typeof v === 'number' && Number.isFinite(v) ? null : `${key} must be a number`
     case 'apply_by_default': case 's3_single_part':
     case 'pull_any_card': return typeof v === 'boolean' ? null : `${key} must be true or false`

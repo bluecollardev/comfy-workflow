@@ -63,6 +63,7 @@ needed to run a graph; it is the camera track and solve step before it.
   gives the Mac (and later a pod) the plates at the project path. Until then
   the Mac can run the stereo workflows and open, but not render, the corrosion
   graphs.
+- A RunPod pod may mount a second network volume, the models volume, beside the working one (same datacenter), so shared models are not copied onto working volumes: `docs/ADR-097`, amendment of 2026-12-09.
 - The packs live in the `shared/nodes` submodule (`comfy-node-packs`, v6–v26 and
   BincStereo); `COMFY_SHOTPIPE=v26 apps/comfy-app/setup.sh` links the version a
   graph needs. Done on this Mac 2026-10-19. Versioning: `docs/NODE-PACKS.md`.

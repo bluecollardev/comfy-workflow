@@ -152,7 +152,7 @@ let timer = null
 const target = computed(() => {
   const listed = volumes.shared || volumes.volumes.find((v) => v.id === mounts.config?.network_volume_id) || volumes.volumes.find((v) => v.is_default)
   if (listed) return listed
-  const id = mounts.config?.shared_volume_id || mounts.config?.network_volume_id
+  const id = mounts.config?.shared_volume_id || mounts.config?.models_volume_id || mounts.config?.network_volume_id
   return id ? { id, name: id, datacenter: mounts.config?.data_center_id || '', is_shared: !!mounts.config?.shared_volume_id, stale: true } : null
 })
 const sharedOptions = computed(() => [{ value: '', text: t('models.sharedNone') }, ...volumes.volumes.map((v) => ({ value: v.id, text: `${v.name} (${v.datacenter})` }))])

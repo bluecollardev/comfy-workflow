@@ -139,7 +139,7 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
     { name: 'get_pod', description: "One pod with RunPod's details (gpu_count, vram_total and, once read, ram_gb/ram_used_gb/ram_pct from the container's cgroup): price per hour, cloud, datacenter, image, disks, status text, and its own configuration", inputSchema: { type: 'object', properties: { pod_id: podId }, required: ['pod_id'] } },
     {
       name: 'create_pod',
-      description: `Create a pod the way the dashboard's form does, with the Default Configuration (or a per-pod one) applied. Spends money. approved_by, the person behind the yes, is needed only when the named-yes setting is on. "No card available" lists what was tried.`,
+      description: `Create a pod the way the dashboard's form does, with the Default Configuration (or a per-pod one) applied. With a models volume set (models_volume_id, ADR-097) the pod mounts TWO network volumes, the working one at /workspace and the models volume at /models-volume, in one datacenter (created over RunPod's REST v2; a different datacenter or a missing volume is refused before anything is spent). Spends money. approved_by, the person behind the yes, is needed only when the named-yes setting is on. "No card available" lists what was tried.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -425,7 +425,7 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
       return json({
         mode: p.mode, dry_run: p.dry_run, required: p.require, required_from: p.require_source, stored: p.stored, file: p.store,
         folders: p.folders.map((r) => ({ key: r.key, what: r.what, local: r.local || null, exists: r.exists, required: r.required, on_pod: r.container, on_pod_editable: r.container_editable, mode: r.mode, custom: !!r.custom, in_mirror: r.mirror, declared: r.declared?.path ?? null })),
-        volume: cfg.network_volume_id || null, datacenter: cfg.data_center_id || null, mount_path: cfg.mount_path, image: cfg.image, registry_auth: !!cfg.registry_auth_id,
+        volume: cfg.network_volume_id || null, models_volume: cfg.models_volume_id || null, datacenter: cfg.data_center_id || null, mount_path: cfg.mount_path, image: cfg.image, registry_auth: !!cfg.registry_auth_id,
         idle_stop_minutes: cfg.idle_stop_minutes, apply_by_default: cfg.apply_by_default,
         containers: cfg.containers ?? {}, sync_folders: cfg.sync_folders ?? {}, sync_shared: cfg.sync_shared, pull_shared: cfg.pull_shared,
         output_folder: cfg.output_folder ?? '', output: await mounts.outputInfo(),   // docs/ADR-095: where outputs come down on this PC

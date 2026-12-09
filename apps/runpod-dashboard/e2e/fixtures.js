@@ -93,7 +93,7 @@ export function defaultState() {
     imageBuildArgs: [],
     imageEnvSkipped: 0,
     // The mount configuration (GET /mounts): the image every pod boots and the idle default.
-    mounts: { config: { image: 'ghcr.io/example/comfy-app:v26', registry_auth_id: '', idle_stop_minutes: 30, sync_parallel: 8, s3_single_part: false, volume_sync_workers: 12, sync_shared: ['input', 'models', 'node-packs', 'workflows'], pull_shared: ['output'], network_volume_id: '', mount_path: '/workspace', apply_by_default: true, pull_any_card: true, default_gpu: 'auto', auto_cards: [], import_max_pods: 2, import_cost_cap_usd: 50, import_cap_enabled: true, dry_run: false, folders: { project: '', plates: '', 'comfy-shared': '' }, custom: [], env: {}, links: [], required: {} }, folders: [], links: [], mode: 'dev', require: [], require_source: 'config', stored: false, store: '', local_env: {}, preview: { env: {} }, catalog: {} },
+    mounts: { config: { image: 'ghcr.io/example/comfy-app:v26', registry_auth_id: '', idle_stop_minutes: 30, sync_parallel: 8, s3_single_part: false, volume_sync_workers: 12, sync_shared: ['input', 'models', 'node-packs', 'workflows'], pull_shared: ['output'], network_volume_id: '', models_volume_id: '', mount_path: '/workspace', apply_by_default: true, pull_any_card: true, default_gpu: 'auto', auto_cards: [], import_max_pods: 2, import_cost_cap_usd: 50, import_cap_enabled: true, dry_run: false, folders: { project: '', plates: '', 'comfy-shared': '' }, custom: [], env: {}, links: [], required: {} }, folders: [], links: [], mode: 'dev', require: [], require_source: 'config', stored: false, store: '', local_env: {}, preview: { env: {} }, catalog: {} },
     volumes: {
       vol1: { id: 'vol1', name: 'comfy-workspace', size_gb: 120, datacenter: 'EU-RO-1', cost_per_month: 8.4, s3: true, is_default: false, pods: [{ id: 'pod-aaaaaaaa', name: 'ComfyUI-Dev', status: 'running', via: 'runpod' }, { id: 'pod-cccccccc', name: 'ComfyUI-Test', status: 'starting', via: 'config' }] },
       vol2: { id: 'vol2', name: 'scratch', size_gb: 50, datacenter: 'CA-MTL-1', cost_per_month: 3.5, s3: false, is_default: false, pods: [] },
@@ -226,7 +226,7 @@ function mountsPayload(state) {
   const apDefault = { enabled: false, dry_run: true, window_minutes: 10, daily_cap: null, dry_run_first: true, targets: { s3: true, slack: false, tunnel: false } }
   return { ...state.mounts, config: state.noAutoPublish ? c : { ...c, auto_publish: c.auto_publish || apDefault }, dry_run: !!c.dry_run || !!state.mounts.dryForced, dry_run_forced: !!state.mounts.dryForced, folders, links, require: Object.keys(required).filter((k) => required[k]),
     local_env: Object.fromEntries(folders.filter((f) => f.env_key && f.local).map((f) => [f.env_key, f.local])),
-    preview: { env, ...(c.network_volume_id ? { network_volume_id: c.network_volume_id, volume_mount_path: c.mount_path } : {}) } }
+    preview: { env, ...(c.network_volume_id ? { network_volume_id: c.network_volume_id, volume_mount_path: c.mount_path } : {}), ...(c.network_volume_id && c.models_volume_id ? { models_volume_id: c.models_volume_id, models_volume_path: '/models-volume' } : {}) } }
 }
 
 const filterRepos = (repos, q) => (q ? repos.filter((r) => r.name.toLowerCase().includes(q.toLowerCase())) : repos)
@@ -1275,8 +1275,19 @@ export async function mockApi(page, state) {
     if (method === 'GET' && path === '/dashboard') return json({ stats: stats(state.pods), pods: state.pods, dry_run: !!state.mounts.config.dry_run || !!state.mounts.dryForced })
     if (method === 'GET' && path === '/pods') return json(state.pods)
     if (method === 'POST' && path === '/pods') {
+      // docs/ADR-097: a pod made with a models volume mounts two network volumes in one datacenter. The core's checks (libs/core/src/modelsmount.ts) and its no-spend answer, in miniature: state.podCreates records every request.
+      ;(state.podCreates ||= []).push(JSON.parse(JSON.stringify(body)))
+      const cfgOf = body.config || state.mounts.config
+      let two = null
+      if (body.apply_mounts !== false && cfgOf.network_volume_id && cfgOf.models_volume_id) {
+        const w = state.volumes[cfgOf.network_volume_id], m = state.volumes[cfgOf.models_volume_id]
+        if (!m) return json({ detail: `The models volume ${cfgOf.models_volume_id} was not found on this RunPod account (deleted, or another account's key?). Nothing was started; clear the Models Volume setting or choose another.` }, 404)
+        if (w && m.datacenter !== w.datacenter) return json({ detail: `The models volume ${m.name} (${m.id}) is in ${m.datacenter}, the working volume ${w.name} (${w.id}) is in ${w.datacenter}. RunPod mounts volumes of the pod's own datacenter only, so a pod cannot have both. Choose a models volume in ${w.datacenter}. Nothing was started.` }, 409)
+        two = { working: cfgOf.network_volume_id, models: cfgOf.models_volume_id }
+      }
       const pod = { id: `pod-new-${state.pods.length + 1}`, name: body.name, status: 'starting', gpu: body.gpu, vram: 24,
-        ssh_command: 'ssh root@new.proxy.runpod.io', custom_config: !!body.config, ...(body.round ? { round: body.round, round_label: (state.roundNames || {})[body.round] || body.round } : {}) }
+        ssh_command: 'ssh root@new.proxy.runpod.io', custom_config: !!body.config, ...(body.round ? { round: body.round, round_label: (state.roundNames || {})[body.round] || body.round } : {}),
+        ...(two ? { volume_id: two.working, models_volume_id: two.models, models_volume_path: '/models-volume', simulated_request: { cloud: 'SECURE', mounts: { network: [{ volumeId: two.working, path: cfgOf.mount_path || '/workspace' }, { volumeId: two.models, path: '/models-volume' }] } } } : {}) }
       if (body.config) state.podConfigs[pod.id] = body.config
       state.pods.push(pod)
       return json(pod, 201)

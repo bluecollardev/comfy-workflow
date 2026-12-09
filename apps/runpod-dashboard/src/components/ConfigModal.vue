@@ -138,6 +138,15 @@
             <BFormInput id="cfg-mount" v-model.trim="cfg.mount_path" class="font-monospace" data-testid="cfg-mount" />
           </BFormGroup>
         </BCol>
+        <BCol md="12">
+          <BFormGroup :label="$t('config.modelsVolume')" label-for="cfg-models-volume" :description="$t('config.modelsVolumeHelp')">
+            <BFormSelect id="cfg-models-volume" v-model="cfg.models_volume_id" :options="modelsVolumeOptions" :disabled="!cfg.network_volume_id" class="font-monospace" data-testid="cfg-models-volume" />
+            <div v-if="cfg.models_volume_id" class="form-text" data-testid="cfg-models-volume-info">
+              <span v-if="modelsVolumeProblem" class="text-warning" data-testid="cfg-models-volume-warn">{{ modelsVolumeProblem }}</span>
+              <span v-else>{{ $t('config.modelsVolumeInfo', { path: '/models-volume' }) }}</span>
+            </div>
+          </BFormGroup>
+        </BCol>
         <BCol md="8">
           <BFormGroup :label="$t('config.image')" label-for="cfg-image" :description="$t('config.imageHelp')">
             <div class="d-flex gap-2">
@@ -776,8 +785,30 @@ const volumeOptions = computed(() => {
 function onVolumePick() {
   const v = allVolumes.value.find((x) => x.id === cfg.value?.network_volume_id)
   if (v && cfg.value.data_center_id !== v.datacenter) cfg.value.data_center_id = v.datacenter
+  const m = allVolumes.value.find((x) => x.id === cfg.value?.models_volume_id)
+  if (cfg.value?.models_volume_id && (!cfg.value.network_volume_id || (v && m && m.datacenter !== v.datacenter) || cfg.value.models_volume_id === cfg.value.network_volume_id)) cfg.value.models_volume_id = ''   // a models volume follows its working volume's datacenter (docs/ADR-097)
   loadVolume()
 }
+/** The Models Volume menu (docs/ADR-097): the volumes in the working volume's datacenter other than the working volume itself, Models Only ones marked. A saved id the list lacks stays selectable and is flagged. */
+const workingVolume = computed(() => allVolumes.value.find((v) => v.id === cfg.value?.network_volume_id))
+const modelsVolumeDc = computed(() => workingVolume.value?.datacenter || cfg.value?.data_center_id || '')
+const modelsVolumeOptions = computed(() => {
+  const dc = modelsVolumeDc.value
+  const here = allVolumes.value.filter((v) => v.id !== cfg.value?.network_volume_id && (!dc || v.datacenter === dc))
+  const opts = [{ value: '', text: t('config.modelsVolumeNone') }, ...here.map((v) => ({ value: v.id, text: `${v.name} · ${v.size_gb} GB · ${v.id}${v.models_only ? ` · ${t('volumes.modelsOnlyLabel')}` : ''}` }))]
+  const saved = cfg.value?.models_volume_id
+  if (saved && !here.some((v) => v.id === saved)) opts.push({ value: saved, text: t('config.volumeUnknown', { id: saved }) })
+  return opts
+})
+const modelsVolumeProblem = computed(() => {
+  const id = cfg.value?.models_volume_id
+  if (!id || !allVolumes.value.length) return ''
+  const m = allVolumes.value.find((v) => v.id === id)
+  if (!m) return t('config.modelsVolumeMissing', { id })
+  if (modelsVolumeDc.value && m.datacenter !== modelsVolumeDc.value) return t('config.modelsVolumeOtherDc', { dc: m.datacenter, working: modelsVolumeDc.value })
+  if (!m.models_only) return t('config.modelsVolumeNotMarked')
+  return ''
+})
 async function loadVolumes() { try { allVolumes.value = (await volumesAPI.list()) || [] } catch { /* the id can still be typed */ } }
 watch(() => ui.volumesOpen, (open) => { if (!open) loadVolumes() })   // back from the Volumes modal: a new volume shows in the menu
 
@@ -921,6 +952,7 @@ const previewText = computed(() => {
   const lines = []
   if (p.network_volume_id) lines.push(t('config.volumeLine', { id: p.network_volume_id, path: p.volume_mount_path }) + (p.data_center_id ? t('config.inDatacenter', { dc: p.data_center_id }) : ''))
   else lines.push(t('config.noVolume'))
+  if (p.models_volume_id) lines.push(t('config.modelsVolumeLine', { id: p.models_volume_id, path: p.models_volume_path }))
   for (const [k, v] of Object.entries(p.env || {})) lines.push(`${k}=${v}`)
   return lines.join('\n')
 })

@@ -24,6 +24,11 @@ Not scheduled. Binc, relayed by Lucas: "the serious fix is to do it separate and
 - **Why:** `ComfyUI-BincDepthCache-v003` smooths forwards and backwards over the whole shot, so `raw`, `med` and `fwd` pile up on the volume. Blocks would lower the peak during a run; clearing the working passes after a successful shot only frees space afterwards.
 - **Before building:** ask Binc what they mean, with block size and overlap. The depth output may change, so compare side by side with a whole-shot cache.
 
+## Open from 2026-12-09: a pod with two volumes (v1.11.15, `docs/ADR-097` amendment)
+
+- Built, never run on RunPod. Build and push the image (it carries `docker/models-volume.sh`), then make ONE pod with the Models Volume set and check: `df -h /workspace /models-volume`; `ls /models-volume/comfy-shared/models`; the ComfyUI log's "Adding extra search path" lines (the models volume first); a loader's file list; the History note; the `networkVolumeId` RunPod reports. Then stop, resume, recreate and delete it. Spends money (a minute or two of a cheap card).
+- Fill `models-eu-ro-1` (the Models window, Shared = that volume) so there is something to read.
+
 ## Open from 2026-12-07 (v1.11.x, `docs/ADR-085`, `docs/ADR-086`)
 
 - Confirm pod image 1.11.3 on one short pod run: an odd-sized proxy is written, the `rife` model loads. Spends money.

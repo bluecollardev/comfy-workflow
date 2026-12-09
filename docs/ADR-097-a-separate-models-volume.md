@@ -1,6 +1,6 @@
 # ADR-097: A separate volume for models
 
-Status: decided, a RunPod volume in the pods' datacenter (see the end); volume created 2026-12-09; the Models Only mark and its refusals built in v1.11.12; pods fetching models from it not built. Date: 2026-12-08.
+Status: decided, a RunPod volume in the pods' datacenter (see the end); volume created 2026-12-09; the Models Only mark and its refusals built in v1.11.12; pods mounting it as a second network volume built in v1.11.15 (amendment at the end, not yet tried on a real pod). Date: 2026-12-08.
 
 ## Asked
 
@@ -14,6 +14,7 @@ The mark is ours only: RunPod's own console can still delete the volume.
 
 ## The constraint
 
+(Out of date since 2026-12-09, see the amendment at the end: RunPod now allows up to four network volumes on a pod.)
 A pod mounts **one** network volume, in its own datacenter (ADR-042). A pod working on the production
 volume therefore cannot read models that sit only on another volume. The separate volume can be the
 protected **master**, with models copied onto each working volume (Clone and the volume sync already
@@ -113,8 +114,9 @@ window. The refusal is a 409 with the code `models_only`.
 that), and making it larger. RunPod's own console can still delete it: the mark is ours only.
 
 **Not built.**
-- Pods fetching models from it. A pod still mounts one volume, so a pod on a working volume cannot see the
-  models volume. Options 1 to 3 above are unchanged and nothing here chooses between them.
+- ~~Pods fetching models from it.~~ Superseded: a pod can mount two network volumes (see "Amendment, 2026-12-09"
+  below), so a pod reads the models volume directly and nothing is fetched or copied. Options 1 to 3 above are
+  moot for pods.
 - Loading models into it beyond the existing fetch from Hugging Face (no copy from the working volume, which
   would need a Models-Only-aware source and an explicit instruction before anything is removed there).
 - Protection against deletion outside this app (RunPod's console, another PC with its own config folder,
@@ -147,3 +149,102 @@ shown disabled" is superseded for volumes).
 **Gaps.** The per-event rules (Generated, Approved, Published to This PC or a storage, `syncrules`) are not
 refused for a marked volume: it never receives outputs, so they cannot fire. A person's Sync Now on a pod whose
 volume is marked still pulls.
+
+## Amendment, 2026-12-09: pods mount the models volume (v1.11.15)
+
+Owner decision: "pods should use models in the models volume". A pod mounts TWO network volumes in one datacenter,
+the working volume at `/workspace` as before and the models volume at `/models-volume`, and ComfyUI reads the
+shared models from the second first. This replaces the "one volume per pod" constraint above, so options 1 to 4 are
+no longer needed for pods (no S3 keys on the pod, nothing copied onto the working volume, no fetch at start).
+
+### What RunPod's documentation says (read 2026-12-09, not trusted from memory)
+
+| Question | Answer in the docs | Source |
+|---|---|---|
+| How many network volumes on a pod? | "A Pod supports up to four network volumes, all in the Pod's data center, and one global volume at a time." | https://docs.runpod.io/storage/globalvolume/globalvolume-pods.md and https://docs.runpod.io/pods/storage/types.md ("one global volume and up to four network volumes") |
+| Which API creates one? | REST **v2**: `POST https://api.runpod.io/v2/pods` with `mounts.network`, an array (`maxItems: 4`) of `{ volumeId, path }`, both required, "No default: must be specified explicitly". `mounts.persistent` (the volume disk) cannot be combined with `network`. | https://docs.runpod.io/api-reference-v2/pods/create-a-pod.md |
+| Rules on the list | "Every network volume must be in the pod's data center, each volume may be listed once, and mount paths must not overlap; a request that breaks one of these is rejected." | same page, schema `Mounts` |
+| Placement and the rest of the body | `dataCenterIds: [..]`, `gpu: { id, count, allowedCudaVersions }`, `cloud` SECURE or COMMUNITY (default SECURE; no `ALL`), `image`, `disk`, `env` as an object, `ports` as an array, `registry` (a credential id), `startSsh`. Success is `201` with `{ id, ... }`. `400` is used both for a broken rule and for "no capacity" (no machine-readable code); `422` for a body that does not match the contract. | same page |
+| Mount after creation | `PATCH https://api.runpod.io/v2/pods/{id}` with `mounts.network: [{ volumeId, path }]` mounts a volume the pod lacks, moves one it has, or `remove: true` unmounts; at most 4 network volumes afterwards. | https://docs.runpod.io/api-reference-v2/pods/update-a-pod.md and https://docs.runpod.io/storage/network-volumes.md ("mount or unmount a network volume on an existing Pod with `mounts`") |
+| Mount path | "The mount path is set at deploy time and does not change while the Pod is running." RunPod's own second paths are `/workspace-global` and `/workspace-2`, i.e. siblings of `/workspace`, never inside it. | globalvolume-pods.md |
+| Nested paths | Not stated. "Mount paths must not overlap" suggests a path under `/workspace` is refused. | create-a-pod.md |
+| Stop and resume with two volumes | Not stated. The pod record (`mounts` is part of the pod object returned by create, get, and start/stop) keeps its mounts and "a stopped pod keeps its machine assignment and resumes onto the same host". Network volumes "aren't copied" by pod migration, "the new pod attaches the same volume". | https://docs.runpod.io/api-reference-v2/pods/trigger-a-pod-state-transition.md, https://docs.runpod.io/pods/troubleshooting/pod-migration.md |
+| GraphQL | Nothing says `podFindAndDeployOnDemand` takes more than one volume; the docs show one `networkVolumeId` (the app's one-volume path). The GraphQL schema page is a stub. | https://docs.runpod.io/sdks/graphql/manage-pods.md, https://docs.runpod.io/references/graphql-spec.md |
+| Is REST v1 still there? | **No.** "REST API v1 is deprecated and no longer available" (retirement date given as November 15, 2026). The base URL moved from `rest.runpod.io/v1` to `api.runpod.io/v2`; GraphQL users are told to migrate too (no date given for GraphQL). | https://docs.runpod.io/api-reference-v2/ (index) and https://docs.runpod.io/api-reference-v2/migrate-from-v1.md |
+
+The owner's brief named `rest.runpod.io/v1/pods`; that is the old host. The field names there (`networkVolumeId`)
+are not what v2 uses. v2 is what was built.
+
+**Confidence.** High that RunPod supports it and that the v2 body above is the documented shape (read from the
+published OpenAPI text). Medium that it works end to end with our image on a real card: it has never been run.
+Low for the three things the docs are silent on: that a stopped two-volume pod resumes with both mounted (it
+should, the mounts are on the record), that RunPod's GraphQL `networkVolumeId` of such a pod names the working
+volume and not the models one (the app writes the pair down at creation and does not depend on it), and that a
+`PATCH` adding a volume to a STOPPED pod works (documented, untried).
+
+### What was built
+
+- **Setting `models_volume_id`** (Default Configuration, a pod's own configuration, the window's Volume tab as
+  **Models Volume**, MCP `set_configuration`, `config_export` and `config_import` in the Volume section; empty
+  = off; an older file reads as empty). Validated like the other mounts settings: it needs the working volume
+  (`network_volume_id`), is not that volume, has the shape of a volume id, and the working `mount_path` may not
+  overlap `/models-volume`. The window's Save and `set_configuration` also ask RunPod (only when the models or the
+  working volume changed) and refuse a volume that does not exist or is in another datacenter, saying so.
+- **Creation.** A pod made with a models volume is created over **REST v2** (`runpod.createPodV2`; the body is
+  `runpod.createBodyV2`, a pure function the tests assert exactly): `mounts.network = [{ working, mount_path },
+  { models, "/models-volume" }]`, `cloud: SECURE`, `dataCenterIds: [the volumes' datacenter]`, `env.MODELS_VOLUME_PATH`.
+  A pod without the setting is created exactly as before, over GraphQL with one `networkVolumeId`.
+  Because v2 answers 400 for "no capacity" as for a broken rule, a 400 moves on to the next card; if none places,
+  the "No card available" message carries RunPod's last words. A 422 stops at once. A create is never repeated
+  after a lost answer. Before anything is spent the app checks both volumes against RunPod (`modelsmount.check`):
+  both exist, not the same, same datacenter, else a 404 or 409 in words.
+- **The Models Only guard.** v1.11.12 still refuses a Models Only volume as a pod's volume (primary), as every
+  destination, as a pod configuration's volume, and so on. The one exception is this second mount. Nothing in the
+  app or the image writes to `/models-volume`. A models volume that is not marked Models Only is allowed with a
+  warning in the History (RunPod mounts have no read-only flag, so the app cannot make the mount read-only; the
+  mark only stops the app itself). The app's short-lived service pods (fetch, browse, clone source, pull) never
+  get the second volume.
+- **Resume.** `resume` asks RunPod's pod record (`GET /v2/pods/{id}`) which network volumes the pod has; when the
+  configuration (the pod's own, else the Default's) names a models volume and the pod has the working volume but
+  not the models one (a pod made before the setting), it `PATCH`es the models volume on before starting. Best
+  effort: a refusal never holds the resume; the answer and the History say "NOT mounted". A pod that already has
+  both, none, or an unreadable record is left alone. **Recreate** goes through creation, so it mounts both from the
+  pod's configuration.
+- **Which volume a pod is "on".** The app writes down, at creation, `pod id -> { working, models }`
+  (`pod-models-volumes.json`, `podvolume.rememberPair`). Every guard and output path that means "the pod's volume"
+  goes through `podvolume.workingOf`, so even if RunPod's own record names the models volume as `networkVolumeId`
+  the app does not mistake it for the pod's volume (which the Models Only guard would then refuse for runs).
+- **Image.** `apps/comfy-app/docker/models-volume.sh` (below). **The image has to be rebuilt and pushed for this
+  to have any effect; this change did not build or push it.** A pod on an older image still mounts both volumes
+  and ignores `MODELS_VOLUME_PATH`.
+- **The checks that compare models.** `models_status`, `models_wanted`, `models_load_wanted`, `models_fetch`,
+  `models_delete` and the Models window default to the Shared volume, else the configuration's models volume,
+  else the Default Configuration's volume (`modelsmount.modelsTarget`). The pre-run "is this model on the pod's
+  volume" check (`foreignpaths.missingOnVolume`) looks at the pod's models volume AND its working volume and reports
+  a model missing only when it is on neither. `pod_models` lists what the running ComfyUI offers, which covers both
+  volumes already. Not changed: `models_delete` still works on the volume it is given only and a Models Only volume
+  still refuses it.
+- **No-spend mode.** The same checks run against the simulated volumes; the simulated pod carries
+  `models_volume_id`, `models_volume_path` and `simulated_request`, the exact v2 body that a real create would have
+  sent. The pod card shows a Models Volume row.
+
+### How ComfyUI finds the models (the exact mechanism)
+
+`entrypoint.sh` calls `/opt/comfy-app/models-volume.sh` when `MODELS_VOLUME_PATH` is set. If
+`$MODELS_VOLUME_PATH/comfy-shared/models` is a directory, the script writes `/tmp/extra_model_paths.models-volume.yaml`:
+a copy of `extra_model_paths.yaml` with the section renamed `models_volume` and `base_path` set to that folder, and the
+entrypoint passes it **before** the working volume's file: `--extra-model-paths-config <models-volume yaml>
+/opt/comfy-app/extra_model_paths.yaml` (ComfyUI accepts several files, `nargs='+'`, and registers each file's paths in
+the order given; a name is looked up in that order, so the models volume wins and the working volume's
+`comfy-shared/models` is the fallback). Verified in the ComfyUI source at the Mac's pin (`comfy/cli_args.py`,
+`utils/extra_config.py`, `folder_paths.add_model_folder_path`). No `is_default`, so ComfyUI never chooses the models
+volume to save into. If the mount or the folder is missing the script says why on stderr and the pod starts on the
+working volume alone. The models are expected on the models volume under `comfy-shared/models/<folder>/`, the same
+layout the Models window loads onto a Shared volume. A symlink was rejected: it would need write access to make
+the links and a link per file or folder.
+
+### Not tested against real RunPod (the owner's first steps)
+
+See the report that went with this change and `CHANGELOG.md` (v1.11.15): create one pod, check `df`, `ls
+/models-volume/comfy-shared/models`, the ComfyUI log's "Adding extra search path" lines, a loader's file list; stop,
+resume, recreate; delete; and the `networkVolumeId` RunPod reports for that pod.

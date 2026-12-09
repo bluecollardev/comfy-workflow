@@ -75,6 +75,11 @@
         <dd class="col-8 mb-0" data-testid="pod-volume"><a href="#" :title="$t('pod.volumeOpen')" @click.prevent="ui.volumesOpen = true"><i class="fa-solid fa-hard-drive me-1"></i>{{ volume.name }}</a><div class="text-body-secondary" data-testid="pod-volume-facts">{{ volume.size_gb }} GB · {{ volume.datacenter }}</div></dd>
       </template>
 
+      <template v-if="pod.models_volume_id">   <!-- docs/ADR-097: a pod made with a second network volume, the models volume -->
+        <dt class="col-4 text-body-secondary fw-normal">{{ $t('pod.modelsVolume') }}</dt>
+        <dd class="col-8 mb-0" data-testid="pod-models-volume"><i class="fa-solid fa-cubes me-1"></i><span class="font-monospace">{{ pod.models_volume_id }}</span><div class="text-body-secondary" data-testid="pod-models-volume-path">{{ $t('pod.modelsVolumeAt', { path: pod.models_volume_path || '/models-volume' }) }}</div></dd>
+      </template>
+
       <template v-if="pod.web_ui_url">
         <dt class="col-4 text-body-secondary fw-normal">{{ $t('pod.comfyui') }}</dt>
         <dd class="col-8 mb-0">

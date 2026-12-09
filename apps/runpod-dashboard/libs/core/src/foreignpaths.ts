@@ -45,19 +45,23 @@ export function rewriteForeignModelPaths(api: Record<string, unknown>): Rewrite[
 export const describe = (r: Rewrite): string => `${r.class_type || 'node'} #${r.node} ${r.input}: ${r.from} -> ${r.to} (the model must be on the volume under models/${r.to.slice(POD_MODELS.length + 1).split('/')[0]}/)`
 
 export interface LevelFn { (volumeId: string, path: string): Promise<{ folders: { name: string }[]; files: { name: string }[]; truncated?: boolean }> }
-/** Which rewritten models are NOT on the volume. Each target is looked for under comfy-shared/models/<folder>/ (one level: the first name of the rest, a file or a folder). A volume that cannot be read, or a folder too big to list, says nothing about it: only a definite absence is reported. */
-export async function missingOnVolume(volumeId: string, rewrites: Rewrite[], level?: LevelFn): Promise<Rewrite[]> {
-  if (!volumeId || !rewrites.length) return []
+/** Which rewritten models are NOT on the volume(s). Each target is looked for under comfy-shared/models/<folder>/ (one level: the first name of the rest, a file or a folder). With the pod's models volume as well (docs/ADR-097: ComfyUI reads it first and the working volume second) a model is missing only when it is on NONE of them. A volume that cannot be read, or a folder too big to list, says nothing about it: only a definite absence is reported. */
+export async function missingOnVolume(volumeId: string | string[], rewrites: Rewrite[], level?: LevelFn): Promise<Rewrite[]> {
+  const volumes = (Array.isArray(volumeId) ? volumeId : [volumeId]).filter(Boolean)
+  if (!volumes.length || !rewrites.length) return []
   const lv = level ?? (await import('./volumeround.js')).level
   const missing: Rewrite[] = []
   for (const r of rewrites) {
     const rel = r.to.slice(POD_MODELS.length + 1).split('/'), folder = rel[0], first = rel[1]
     if (!folder || !first) continue
-    try {
-      const l = await lv(volumeId, `comfy-shared/models/${folder}`)
-      if (l.truncated) continue
-      if (![...l.folders, ...l.files].some((x) => x.name === first)) missing.push(r)
-    } catch { /* cannot tell: not reported */ }
+    let absentEverywhere = true
+    for (const v of volumes) {
+      try {
+        const l = await lv(v, `comfy-shared/models/${folder}`)
+        if (l.truncated || [...l.folders, ...l.files].some((x) => x.name === first)) { absentEverywhere = false; break }
+      } catch { absentEverywhere = false; break }   // cannot tell: not reported
+    }
+    if (absentEverywhere) missing.push(r)
   }
   return missing
 }

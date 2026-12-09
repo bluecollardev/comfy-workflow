@@ -13,6 +13,7 @@ import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import * as podconfigs from './podconfigs.js'
 import * as podvolume from './podvolume.js'
+import * as modelsmount from './modelsmount.js'
 import * as podmodels from './podmodels.js'
 import * as podnames from './podnames.js'
 import * as podwatch from './podwatch.js'
@@ -75,6 +76,9 @@ export interface PodStatus {
   runpod_name?: string      // RunPod's own name, when we show a different one of ours (podnames)
   volume_id?: string        // the network volume it mounts: its outputs live there, so every pod on the volume lists the same saved runs (outputruns)
   datacenter?: string       // where it runs (the machine's datacenter); the pod list groups by it
+  models_volume_id?: string // docs/ADR-097: the second network volume this pod was made with (the models volume, mounted at models_volume_path); written down at creation
+  models_volume_path?: string
+  simulated_request?: Record<string, unknown>   // no-spend mode only: the REST v2 body a real two-volume create would have sent
   port_mismatch?: boolean   // the pod does not expose the port its image serves ComfyUI on; only Recreate fixes it
 }
 
@@ -95,7 +99,7 @@ export function resolveImage(choice: string | undefined, cfg: mounts.MountsConfi
 }
 
 /** What the API sends RunPod for a request, with the mount configuration applied. Pure, so it is testable. */
-export function plan(req: CreatePodRequest, cfg: mounts.MountsConfig, credentialsEnv: Record<string, string> = {}, extraComfyArgs = ''): { input: rp.CreatePodInput; idleMinutes: number; ranked: string[] } {
+export function plan(req: CreatePodRequest, cfg: mounts.MountsConfig, credentialsEnv: Record<string, string> = {}, extraComfyArgs = '', opts: { service?: boolean } = {}): { input: rp.CreatePodInput; idleMinutes: number; ranked: string[] } {
   const env: Record<string, string> = { ...(req.env_vars || {}) }
   for (const [k, v] of Object.entries(req.build_args || {})) if (!(k in env)) env[k] = v   // ARG overrides reach the pod as env; explicit env wins
   if (req.pip_requirements) env.CUSTOM_PIP_REQUIREMENTS = req.pip_requirements
@@ -118,6 +122,9 @@ export function plan(req: CreatePodRequest, cfg: mounts.MountsConfig, credential
       if (ov.data_center_id) volume.dataCenterId = ov.data_center_id
       volume.cloudType = 'SECURE'   // network volumes live in the secure cloud only
       volumeGb = 0   // the network volume carries the data; a per-pod volume beside it is billed for nothing
+      // docs/ADR-097: the models volume is the pod's SECOND network volume. Not for the app's own short-lived service pods (fetch, browse, clone source): they work on one volume.
+      if (ov.models_volume_id && !opts.service) volume.modelsVolume = { id: ov.models_volume_id, path: ov.models_volume_path || mounts.MODELS_VOLUME_PATH }
+      else if (opts.service && env.MODELS_VOLUME_PATH === mounts.MODELS_VOLUME_PATH) delete env.MODELS_VOLUME_PATH
     }
   }
   // The image's credential is the image's, not the mounts': a pod made without the mount configuration (another region, no volume) still pulls a private image (ADR-026: it did not, and RunPod exited it with "unauthorized").
@@ -187,15 +194,19 @@ export async function create(req: CreatePodRequest, client?: rp.RunPodClient, cr
   const nodesOn = (req.apply_mounts == null ? cfg.apply_by_default : req.apply_mounts) && !!cfg.network_volume_id && mounts.folderRows(cfg).some((r) => r.key === mounts.NODES_FOLDER.name && r.custom && !!r.local)
   const nodes = nodesOn ? await Promise.race([(await import('./nodespaths.js')).prepare(cfg.network_volume_id), new Promise<{ args: string; note: string }>((r) => setTimeout(() => r({ args: '', note: 'timed out' }), 15_000).unref())]) : { args: '', note: '' }
   if (((req.image === undefined || req.image === 'configured') ? cfg.image : req.image) === 'latest') await imagelatest.latest()   // ADR-077: a clear error, and no pod, when it cannot be found
-  const { input, idleMinutes, ranked } = plan(req, cfg, credentialsEnv, nodes.args)
+  const { input, idleMinutes, ranked } = plan(req, cfg, credentialsEnv, nodes.args, internal)
+  // docs/ADR-097: a pod with a models volume mounts two network volumes, both in one datacenter. Checked before anything is spent (a simulated pod is checked the same way).
+  const two = input.modelsVolume ? await modelsmount.check(cfg, volumeLookup(client)) : null
+  if (two) { if (two.datacenter) input.dataCenterId = two.datacenter }
+  const twoNote = two ? [note, `models volume ${two.models.id} mounted at ${two.path}`, ...two.warnings].filter(Boolean).join('; ') : note
   if (!mounts.dryRun(cfg)) { const gone = await imagelatest.missingTag(input.imageName); if (gone) throw bad(gone) }   // before anything is spent: a tag that was never pushed (a -cu13 twin) exits the pod at once
   const autoSync = req.local_sync === false ? (cfg.auto_sync?.push ? { ...cfg.auto_sync, pull: false } : undefined) : cfg.auto_sync
   if (mounts.dryRun(cfg)) {
-    const p = dry.create({ name: req.name, gpu: req.gpu, gpu_count: input.gpuCount, image: input.imageName, idle_stop_minutes: idleMinutes > 0 ? idleMinutes : 0 })
+    const p = dry.create({ name: req.name, gpu: req.gpu, gpu_count: input.gpuCount, image: input.imageName, idle_stop_minutes: idleMinutes > 0 ? idleMinutes : 0, ...(two ? { volumes: { working: two.working.id, models: two.models.id, request: rp.createBodyV2({ ...input, gpuTypeId: input.gpuTypeId === gpus.AUTO ? gpus.runpodId(gpus.DEFAULT_GPU) : input.gpuTypeId }) } } : {}) })
     if (own) podconfigs.set(p.id, cfg, internal)
     autosyncstore.applyFromConfig(p.id, autoSync)   // Auto sync from the configuration (ADR-046), best effort
     const rd = putInRound(p.id, req.round)
-    history.record({ kind: 'pod', action: 'created', pod_id: p.id, name: req.name, gpu: p.gpu, cost_per_hr: 0, ...(rd || note ? { detail: [note, rd ? `in round ${rd}` : ''].filter(Boolean).join('; ') } : {}) })
+    history.record({ kind: 'pod', action: 'created', pod_id: p.id, name: req.name, gpu: p.gpu, cost_per_hr: 0, ...(rd || twoNote ? { detail: [twoNote, rd ? `in round ${rd}` : ''].filter(Boolean).join('; ') } : {}) })
     return { ...p, custom_config: own, ...roundOf(p.id) }
   }
   const { pod, gpuId } = await deployWithFallback(input, client, ranked)
@@ -204,11 +215,13 @@ export async function create(req: CreatePodRequest, client?: rp.RunPodClient, cr
   autosyncstore.applyFromConfig(pod.id, autoSync)   // Auto sync from the configuration (ADR-046), best effort
   putInRound(pod.id, req.round)
   const key = gpuKey(gpuId)
-  void recordPod('created', pod.id, client, { name: req.name, gpu: `${key} x${input.gpuCount}`, ...(note ? { detail: note } : {}) })
+  if (two) podvolume.rememberPair(pod.id, two.working.id, two.models.id)
+  void recordPod('created', pod.id, client, { name: req.name, gpu: `${key} x${input.gpuCount}`, ...(twoNote ? { detail: twoNote } : {}) })
   return {
     id: pod.id, name: req.name, status: 'starting', gpu: `${key} x${input.gpuCount}`,
     vram: gpus.vram(key) * (input.gpuCount || 1), uptime_seconds: 0,
     web_ui_url: idle.proxyUrl(pod.id, webPortOf(input.ports)), ssh_command: `ssh root@${pod.id}.proxy.runpod.io`, idle_stop_minutes: idleMinutes > 0 ? idleMinutes : 0, comfy_ready: false, ...roundOf(pod.id),
+    ...(two ? { models_volume_id: two.models.id, models_volume_path: two.path, volume_id: two.working.id } : {}),
   }
 }
 /** A new pod goes into the round it was asked for (ADR-039); returns the round, or '' for none. */
@@ -244,11 +257,11 @@ async function deployWithFallback(input: rp.CreatePodInput, client?: rp.RunPodCl
   for (const cloudType of clouds) {
     for (const gpuTypeId of cards) {
       try {
-        const pod = await rp.createPod({ ...input, gpuTypeId, cloudType }, client)
+        const pod = input.modelsVolume ? await rp.createPodV2({ ...input, gpuTypeId, cloudType }, client) : await rp.createPod({ ...input, gpuTypeId, cloudType }, client)   // two volumes: REST v2 (GraphQL takes one)
         return { pod, gpuId: gpuTypeId }
       } catch (e) {
         last = e as Error
-        if (!NO_STOCK.test(last.message)) throw last   // anything but stock is a real error
+        if (!NO_STOCK.test(last.message) && (last as CoreError).code !== 'v2_400') throw last   // anything but stock is a real error (v2 answers 400 for "no capacity" as for a broken rule: the next card is tried, and the last answer is shown if none places)
       }
     }
   }
@@ -272,7 +285,7 @@ export function toStatus(p: rp.RawPod): PodStatus {
     gpu: p.machine?.gpuDisplayName || String(p.gpuCount ?? '?'), vram: perCard, gpu_count: count, vram_total: perCard * count,
     uptime_seconds: uptime, web_ui_url: running ? idle.proxyUrl(p.id, webPortOf(p.ports)) : null,
     ssh_command: `ssh root@${p.id}.proxy.runpod.io`, idle_stop_minutes: idle.entry(p.id)?.minutes ?? 0, comfy_ready: null,
-    custom_config: podconfigs.has(p.id), ...(p.networkVolumeId ? (podvolume.remember(p.id, p.networkVolumeId), {}) : {}), ...roundOf(p.id, p.name), image: p.imageName || undefined, datacenter: p.machine?.dataCenterId || undefined, ...(p.networkVolumeId ? { volume_id: p.networkVolumeId } : {}),
+    custom_config: podconfigs.has(p.id), ...(p.networkVolumeId ? (podvolume.remember(p.id, podvolume.workingOf(p.id, p.networkVolumeId)), {}) : {}), ...roundOf(p.id, p.name), image: p.imageName || undefined, datacenter: p.machine?.dataCenterId || undefined, ...(p.networkVolumeId ? { volume_id: podvolume.workingOf(p.id, p.networkVolumeId) } : {}), ...(podvolume.pairOf(p.id) ? { models_volume_id: podvolume.pairOf(p.id)!.models, models_volume_path: mounts.MODELS_VOLUME_PATH } : {}),
     port_mismatch: (p.imageName || '') === PREBUILT_IMAGE && !/3001\/http/.test(p.ports || ''),
     console_url: consoleUrl(p.id), status_text: p.lastStatusChange || p.desiredStatus || '',
   }
@@ -339,6 +352,13 @@ async function volumeInfoOf(id?: string, client?: rp.RunPodClient): Promise<Volu
       : { id: vid, name: vid, size_gb: 0, datacenter: cfg.data_center_id || '', cost_per_month: 0, s3: S3_DATACENTERS.has(cfg.data_center_id || ''), stale: true }
   }
   return v && { id: v.id, name: v.name, size_gb: v.size, datacenter: v.dataCenterId, cost_per_month: volumeCostPerMonth(v.size), s3: S3_DATACENTERS.has(v.dataCenterId) }
+}
+
+/** The volume lookup `modelsmount.check` uses: RunPod's own record, or in no-spend mode the simulated volumes (dry-volumes.json), so a simulated pod is checked against the same rules, datacenter included. */
+export const volumeLookup = (client?: rp.RunPodClient): modelsmount.Lookup => async (id) => {
+  if (!isDry()) return volumeInfo(id, client)
+  const v = (await (await import('./volumes.js')).list(client)).find((x) => x.id === id)
+  return v ? { id: v.id, name: v.name, datacenter: v.datacenter, models_only: v.models_only } : null
 }
 
 /** The credits left on the account (RunPod's own figure) and how long they last at what the pods spend right now: `hours_left` is null while nothing is spending. Null in no-spend mode (nothing is billed). */
@@ -413,18 +433,36 @@ export const rounds = (): { round: string; label: string; pod_ids: string[] }[] 
 export async function stop(podId: string, client?: rp.RunPodClient) { if (isDry()) { const r = dry.stop(podId); void recordPod('stopped', podId); return r } if (process.env.POD_LOGS_OFF !== '1') { try { await Promise.race([import('./podlogs.js').then((m) => m.save(podId, { reason: 'just before the pod was stopped' })), new Promise((r) => setTimeout(r, 45_000))]) } catch { /* kept when they can be read; a pod is never kept running over them */ } } await outputruns.beforeStop(podId, client); await rp.stopPod(podId, client); void recordPod('stopped', podId, client); return { message: `Pod ${podId} stopped`, pod_id: podId } }
 /** "The host has no free GPU": RunPod's own words, from a resume. Not a missing pod, a rejected key or the request limit. */
 export const isHostFull = (e: unknown): boolean => { const x = e as { message?: string; status?: number }; return ![404, 401, 403, 429].includes(x?.status ?? 0) && (NO_STOCK.test(x?.message || '') || /host|unavailable|resources/i.test(x?.message || '')) }
+/** docs/ADR-097: before a stopped pod starts again, mount the models volume on it when its configuration (its own, else the Default's) has one and the pod does not. RunPod keeps a stopped pod's mounts, so a pod made with both volumes needs nothing here; this is for a pod made before the setting. REST v2's "Update a Pod" mounts a volume on an existing pod (docs.runpod.io/api-reference-v2/pods/update-a-pod); it is not verified against a real pod, so it is best effort: a refusal never holds the resume, it is said in the History and in the answer. Returns the sentence, or '' when there was nothing to do. */
+export async function ensureModelsVolume(podId: string, client?: rp.RunPodClient): Promise<string> {
+  const cfg = podconfigs.get(podId) ?? mounts.load()
+  const mid = (cfg.models_volume_id || '').trim(), wid = (cfg.network_volume_id || '').trim()
+  if (!mid || !wid) return ''
+  try {
+    const have = await rp.podNetworkMounts(podId, client)
+    if (have === null || !have.some((m) => m.volumeId === wid)) return ''   // no mounts block, or the pod does not use the working volume: not ours to change
+    if (have.some((m) => m.volumeId === mid)) return ''
+    const two = await modelsmount.check(cfg, volumeLookup(client))
+    if (!two) return ''
+    await rp.mountNetworkVolume(podId, mid, two.path, client)
+    podvolume.rememberPair(podId, wid, mid)
+    return `models volume ${mid} mounted at ${two.path} before the start${two.warnings.length ? `; ${two.warnings.join('; ')}` : ''}`
+  } catch (e) { return `models volume ${mid} was NOT mounted: ${(e as Error).message}` }
+}
 export async function resume(podId: string, client?: rp.RunPodClient, note?: string) {
   if (isDry()) { const r = dry.resume(podId); void recordPod('started', podId, undefined, note ? { detail: note } : {}); return r }
+  const mountNote = await ensureModelsVolume(podId, client)
+  const detail = [note, mountNote].filter(Boolean).join('; ')
   try { await rp.resumePod(podId, 1, client) }
   catch (e) { if (isHostFull(e)) throw new CoreError(409, (e as Error).message, 'host_full'); throw e }
-  void recordPod('started', podId, client, note ? { detail: note } : {})
-  return { message: `Pod ${podId} resumed`, pod_id: podId }
+  void recordPod('started', podId, client, detail ? { detail } : {})
+  return { message: `Pod ${podId} resumed`, pod_id: podId, ...(mountNote ? { models_volume: mountNote } : {}) }
 }
 export async function remove(podId: string, client?: rp.RunPodClient) {
   if (!isDry() && process.env.POD_LOGS_OFF !== '1') { try { await Promise.race([import('./podlogs.js').then((m) => m.save(podId, { reason: 'just before the pod was deleted' })), new Promise((r) => setTimeout(r, 45_000))]) } catch { /* the logs are kept when they can be read: a pod is never kept from being deleted over them */ } }
   const nm = podnames.get(podId) || undefined
   // What this app knows about the pod is dropped only once the pod is gone: a delete RunPod refuses leaves its name, round and configuration.
-  const forget = () => { podconfigs.forget(podId); autosyncstore.forget(podId); podmodels.forget(podId); podnames.forget(podId); podrounds.forget(podId); idle.forget(podId) }
+  const forget = () => { podvolume.forgetPair(podId); podconfigs.forget(podId); autosyncstore.forget(podId); podmodels.forget(podId); podnames.forget(podId); podrounds.forget(podId); idle.forget(podId) }
   if (isDry()) { const name = nm || dry.list().find((x) => x.id === podId)?.name || podId; const out = dry.remove(podId); forget(); history.record({ kind: 'pod', action: 'deleted', pod_id: podId, name }); return out }
   const raw = await rp.getPod(podId, client).catch(() => null)
   try { await rp.terminatePod(podId, client) }
@@ -548,7 +586,7 @@ export async function recreate(podId: string, client?: rp.RunPodClient): Promise
     const inRound = podrounds.get(podId), inShot = podrounds.getShot(podId), wasOut = podrounds.isOut(podId)
     dry.remove(podId); podconfigs.forget(podId); podnames.forget(podId); podrounds.forget(podId)
     history.record({ kind: 'pod', action: 'recreated', pod_id: podId, name: alias || old.name, detail: 'replaced' })
-    const fresh = dry.create({ name: old.name, gpu: gpuKey(old.gpu.split(' x')[0]) || gpus.DEFAULT_GPU, gpu_count: 1, image: 'simulated', idle_stop_minutes: old.idle_stop_minutes })
+    const fresh = dry.create({ name: old.name, gpu: gpuKey(old.gpu.split(' x')[0]) || gpus.DEFAULT_GPU, gpu_count: 1, image: 'simulated', idle_stop_minutes: old.idle_stop_minutes, ...(old.models_volume_id && old.volume_id ? { volumes: { working: old.volume_id, models: old.models_volume_id, request: old.simulated_request ?? {} } } : {}) })
     if (own) podconfigs.set(fresh.id, own)
     autosyncstore.carry(podId, fresh.id); autosyncstore.forget(podId)
     if (alias) podnames.set(fresh.id, alias)
@@ -563,7 +601,7 @@ export async function recreate(podId: string, client?: rp.RunPodClient): Promise
   const fresh = await create(req, client)
   await rp.terminatePod(podId, client)
   history.record({ kind: 'pod', action: 'recreated', pod_id: podId, name: alias || d.name || podId, gpu: d.gpu, datacenter: d.datacenter, detail: `replaced by ${fresh.id}` })
-  idle.forget(podId); podconfigs.forget(podId); podnames.forget(podId); podrounds.forget(podId)
+  idle.forget(podId); podvolume.forgetPair(podId); podconfigs.forget(podId); podnames.forget(podId); podrounds.forget(podId)
   autosyncstore.carry(podId, fresh.id); autosyncstore.forget(podId)   // Auto sync follows the pod (docs/ADR-046)
   if (alias) { podnames.set(fresh.id, alias); fresh.name = alias }
   if (inRound) { podrounds.set(fresh.id, inRound); if (inShot) podrounds.setShot(fresh.id, inShot); fresh.round = inRound }
