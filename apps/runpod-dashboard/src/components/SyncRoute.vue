@@ -14,7 +14,7 @@
           <option v-for="s in fromStorages" :key="s.id" :value="`storage:${s.id}`" data-testid="sync-from-option" data-kind="storage" :data-id="s.id">{{ s.kind === 'panama' ? $t('syncTargets.bhBucket') : s.name }}{{ s.default ? ` (${$t('storage.defaultBadge')})` : '' }}</option>
         </optgroup>
       </select>
-      <div v-if="hereModelsOnly" class="form-text" data-testid="sync-models-only-note"><i class="fa-solid fa-lock me-1"></i>{{ $t('syncTargets.modelsOnlyNote') }}</div>
+      <div v-if="hereModelsOnly" class="form-text" data-testid="sync-models-only-note"><i class="fa-solid fa-cubes me-1"></i>{{ $t('syncTargets.modelsOnlyNote') }}</div>
       <div v-else-if="volumeId && !pods.length" class="form-text" data-testid="sync-from-pod-reason">{{ $t('syncTargets.noPodRunning') }}. {{ $t('syncTargets.pushNeedsPod') }}</div>
       <div v-if="from.type === 'pod' && !direct(from) && pods.length" class="d-flex align-items-center gap-2 mt-2">
         <label class="small mb-0" for="sync-from-pod">{{ $t('syncTargets.podPick') }}</label>
