@@ -58,10 +58,6 @@
               <BBadge v-if="v.models_only" variant="warning" :title="$t('volumes.modelsOnlyBadgeTitle')" data-testid="volume-models-only-badge"><i class="fa-solid fa-lock me-1"></i>{{ $t('volumes.modelsOnlyLabel') }}</BBadge>
             </div>
             <small class="text-body-secondary d-block" data-testid="volume-facts">{{ $t('volumes.facts', { size: v.size_gb, dc: v.datacenter, cost: v.cost_per_month.toFixed(2) }) }}</small>
-            <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small mt-1 mb-0" :title="v.is_default && !v.models_only ? $t('volumes.modelsOnlyDefault') : $t('volumes.modelsOnlyTitle')">
-              <input :id="`mo-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="!!v.models_only" :disabled="store.busyId === v.id || (v.is_default && !v.models_only)" data-testid="volume-models-only" @change="setModelsOnly(v, $event.target)" />
-              <label class="mb-0" :for="`mo-${v.id}`">{{ $t('volumes.modelsOnlyLabel') }}</label>
-            </div>
             <div v-show="!collapsed[v.id]" class="small mt-1" data-testid="volume-pods">
               <template v-if="v.pods.length">
                 <span class="text-body-secondary me-1">{{ $t('volumes.attachedTo') }}</span>
@@ -79,6 +75,7 @@
               <BButton size="sm" variant="outline-light" @click="resizing = null">{{ $t('picker.cancel') }}</BButton>
             </template>
             <template v-else>
+              <span v-tip="v.is_default && !v.models_only ? $t('volumes.modelsOnlyDefault') : $t(v.models_only ? 'volumes.modelsOnlyOffTitle' : 'volumes.modelsOnlyTitle')" class="tipwrap"><BButton size="sm" class="vol-icon" :variant="v.models_only ? 'warning' : 'outline-light'" :disabled="store.busyId === v.id || (v.is_default && !v.models_only)" :aria-pressed="v.models_only ? 'true' : 'false'" :aria-label="$t('volumes.modelsOnlyLabel')" data-testid="volume-models-only" @click="store.setModelsOnly(v, !v.models_only)"><i class="fa-solid fa-lock"></i></BButton></span>
               <span v-if="!v.is_default && !v.models_only" v-tip="$t('volumes.useAsDefault')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.useAsDefault')" data-testid="volume-use-default" @click="store.useAsDefault(v)"><i class="fa-regular fa-star"></i></BButton></span>
               <span v-tip="v.is_shared ? $t('volumes.notShared') : $t('volumes.makeShared')" class="tipwrap"><BButton size="sm" class="vol-icon" :variant="v.is_shared ? 'success' : 'outline-light'" :disabled="store.busyId === v.id" :aria-label="v.is_shared ? $t('volumes.notShared') : $t('volumes.makeShared')" data-testid="volume-set-shared" @click="store.setShared(v.is_shared ? null : v)"><i class="fa-solid fa-share-nodes"></i></BButton></span>
               <BButton size="sm" :variant="BTN[volumeState(v.id)]" class="text-nowrap px-2" :disabled="store.busyId === v.id" :title="syncTitle(volumeState(v.id), $t('volumes.syncTitle'))" :data-sync="volumeState(v.id)" :aria-label="$t('volumes.sync')" data-testid="volume-sync-btn" @click="ui.syncFor = { volumeId: v.id, volumeName: v.name }"><i class="fa-solid fa-arrows-rotate"></i></BButton>
@@ -384,11 +381,6 @@ async function confirmUnlink(s) {
   try { setStorages((await storageAPI.remove(s.id)).adapters); refreshRules() } catch (e) { store.error = e?.response?.data?.detail || e?.message || String(e) } finally { busyStorage.value = '' }
 }
 /** The Models Only switch (docs/ADR-097): the core refuses what it must (the default volume), and the list is reloaded either way. */
-async function setModelsOnly(v, box) {
-  const on = box.checked
-  const r = await store.setModelsOnly(v, on)
-  if (!r.ok) box.checked = !on
-}
 async function confirmRemove(v) {
   if (await confirm.ask(t('volumes.confirmDelete', { name: v.name, size: v.size_gb }), { okLabel: t('volumes.delete') })) store.remove(v)
 }
