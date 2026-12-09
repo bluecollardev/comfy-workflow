@@ -6,6 +6,7 @@ completed items move here. Commit hashes are on `develop`.
 ## v1.11.15 (unreleased)
 
 - **feat(mcp): `storage_adapters` can remove a storage** (docs/ADR-063 amendment): `action: remove` with `id` and `approved_by` (the named yes; it deletes the storage's keys) deletes a storage you added and drops it from every sync rule, through the same core `remove` as the window. The built-in publish and Panama storages and the default storage are refused, and no key comes back. Entering a destination or keys is still only the window's. Parity map: `storage.remove` is now covered by the tool. Test: `mcp/server.test.mjs`.
+- **fix(volumes): the Local PC row's Sync is an icon button like the volumes'** (VolumesModal): no text, the same square, and its two icons sit as close as on the volume rows (they were a full row gap apart). Its name stays as the tooltip and the accessible label. `e2e/volumes-local.spec.js` guards it.
 
 ## v1.11.14 (2026-12-09)
 

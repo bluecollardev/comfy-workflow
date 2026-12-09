@@ -140,8 +140,10 @@
             </div>
             <small class="text-body-secondary d-block text-break" data-testid="volume-local-facts">{{ local.path ? $t('volumes.localFacts', { path: local.path }) + (local.free != null ? ' · ' + $t('volumes.localFree', { size: sizeOf(local.free) }) : '') : $t('volumes.localNotMapped') }}</small>
           </div>
- <span v-tip="localSyncReason || $t('volumes.localSyncTitle')" class="tipwrap flex-shrink-0"><BButton size="sm" variant="outline-light" class="text-nowrap px-2 me-1" :disabled="!!localSyncReason" :aria-label="$t('volumes.localSync')" data-testid="volume-local-sync" @click="syncLocal"><i class="fa-solid fa-arrows-rotate me-1"></i>{{ $t('volumes.localSync') }}</BButton></span>
+          <div class="vol-side d-flex flex-wrap gap-1 justify-content-end align-items-start flex-shrink-0">
+          <span v-tip="localSyncReason || $t('volumes.localSyncTitle')" class="tipwrap flex-shrink-0"><BButton size="sm" variant="outline-light" class="vol-icon" :disabled="!!localSyncReason" :aria-label="$t('volumes.localSync')" data-testid="volume-local-sync" @click="syncLocal"><i class="fa-solid fa-arrows-rotate"></i></BButton></span>
           <span v-tip="$t('volumes.bhExplore')" class="tipwrap flex-shrink-0"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="!local.path" :aria-label="$t('volumes.bhExplore')" :title="$t('volumes.bhExplore')" data-testid="volume-local-explore" @click="exploreLocal = true"><i class="fa-solid fa-folder-open"></i></BButton></span>
+          </div>
         </div>
         <LocalFolders v-show="!collapsed.local" @changed="loadLocal" />
         <LocalSyncRules v-show="!collapsed.local" :volumes="store.targets" :auto="volAuto" :forms="volForms" :rules="rules" :storages="storages" :storage-reason="storageSyncReason" @pull="syncBucket" @changed="refreshRules" />
