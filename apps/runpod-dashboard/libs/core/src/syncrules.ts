@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { bad } from './errors.js'
 import * as history from './history.js'
+import * as modelsonly from './modelsonly.js'
 import { configDir } from './paths.js'
 import * as storage from './storage.js'
 
@@ -70,7 +71,7 @@ export function set(volumeId: string, event: string, destinations: unknown): Got
   for (const d of destinations as unknown[]) {
     const t = (d as { type?: unknown })?.type
     if (t === 'local') { if (!out.some((x) => x.type === 'local')) out.push({ type: 'local' }); continue }   // docs/ADR-072
-    if (t === 'volume') throw bad('Not built yet: a volume as a destination')
+    if (t === 'volume') { const m = modelsonly.targetRefusal((d as { id?: unknown }).id, 'a Copy To Volume rule'); throw bad(m ?? 'Not built yet: a volume as a destination') }
     if (t !== 'storage') throw bad('a destination is { type: "storage", id }')
     const id = (d as { id?: unknown }).id
     if (typeof id !== 'string' || !id) throw bad('a storage destination needs an id')

@@ -54,6 +54,7 @@ export const PARITY = {
   'studio.step': "window: the Adapter Studio's chat loop; the MCP client is itself the model that writes the adapter (adapter_spec, package_tree, package_file, adapter_save, import_plan)",
   'studio.saveChecked': 'adapter_save', 'studio.document': 'adapter_document', 'studio.tree': 'package_tree', 'studio.file': 'package_file', 'studio.problems': 'adapter_problems', 'studio.context': 'package_summary',
   'images.env': 'image_env', 'images.dockerfile': 'image_dockerfile', 'images.latest': 'image_latest',
+  'volumes.setModelsOnly': "window: marking a volume Models Only (never a destination, nothing deleted from it) or unmarking it is a person's act; no agent may change it (docs/ADR-097). list_volumes shows the flag",
   'depthCleanup.get': "window: the switch in Default Configuration that removes a finished depth cache's working passes after a run (docs/ADR-098)",
   'depthCleanup.set': "window: switching on a removal of files is a person's act; no agent may change it (docs/ADR-098)",
   'mcp.endpoints': 'mcp_endpoints', 'mcp.targets': 'mcp_endpoints',

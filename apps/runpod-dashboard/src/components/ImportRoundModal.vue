@@ -510,11 +510,11 @@ const createVol = ref(false), newVolName = ref(''), newVolSize = ref(250)
 const newVolCost = computed(() => Math.round((Math.min(newVolSize.value || 0, 1000) * 0.07 + Math.max((newVolSize.value || 0) - 1000, 0) * 0.05) * 100) / 100)   // RunPod's price per GB per month, as in Volumes
 const newVolOk = computed(() => createVol.value && dcNoVolume.value && newVolName.value.trim().length > 0 && Number.isInteger(newVolSize.value) && newVolSize.value >= 10 && newVolSize.value <= 4000)
 watch(dcChoice, (dc) => { createVol.value = false; newVolName.value = dc ? `brynley-rounds-${dc.toLowerCase()}` : '' })
-const volumeOptions = computed(() => [{ value: '', text: t('importRound.volumePick') }, ...volumes.value.map((v) => ({ value: v.id, text: `${v.name} · ${v.size_gb} GB · ${v.datacenter}${v.is_default ? ` · ${t('importRound.volumeDefault')}` : ''}` }))])
+const volumeOptions = computed(() => [{ value: '', text: t('importRound.volumePick') }, ...volumes.value.filter((v) => !v.models_only).map((v) => ({ value: v.id, text: `${v.name} · ${v.size_gb} GB · ${v.datacenter}${v.is_default ? ` · ${t('importRound.volumeDefault')}` : ''}` }))])
 const volumeProblem = computed(() => (volumes.value.length && !volumeId.value ? t('importRound.volumeNone') : !volumes.value.length && volumesLoaded.value ? t('importRound.volumeNoneAtAll') : ''))
 const volumesLoaded = ref(false)
 async function loadVolumes() {
-  try { volumes.value = await volumesAPI.list(); const d = volumes.value.find((v) => v.is_default); defaultVolume.value = d?.id || ''; if (!volumeId.value) volumeId.value = d?.id || (volumes.value.length === 1 ? volumes.value[0].id : '') } catch { /* the import says so if there is no volume */ } finally { volumesLoaded.value = true }
+  try { volumes.value = ((await volumesAPI.list()) || []).filter((v) => !v.models_only); const d = volumes.value.find((v) => v.is_default); defaultVolume.value = d?.id || ''; if (!volumeId.value) volumeId.value = d?.id || (volumes.value.length === 1 ? volumes.value[0].id : '') } catch { /* the import says so if there is no volume */ } finally { volumesLoaded.value = true }
 }
 const browsingShot = ref('')   // with `browsing`: only that shot's folder
 const browsing = ref('')   // the round whose files are open in the explorer
@@ -595,7 +595,7 @@ const volOver = computed(() => isVolume.value && ([...estimates.value.values()].
 const volDcMismatch = computed(() => isVolume.value && !!dcChoice.value && !!sourceVolume.value && dcChoice.value !== sourceVolume.value.datacenter)
 async function loadSourceVolumes() {
   try {
-    srcVolumes.value = await volumesAPI.list()
+    srcVolumes.value = ((await volumesAPI.list()) || []).filter((v) => !v.models_only)   // a round's runs write to its volume: never a Models Only one (docs/ADR-097)
     if (!sourceVolumeId.value) sourceVolumeId.value = (srcVolumes.value.find((v) => v.is_shared) || srcVolumes.value.find((v) => v.is_default) || srcVolumes.value.find((v) => v.s3) || srcVolumes.value[0])?.id || ''
   } catch (e) { error.value = errorText(e) }
 }

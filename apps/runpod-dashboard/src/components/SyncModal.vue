@@ -426,7 +426,8 @@ async function open() {
   volumesError.value = ''
   try { const v = await volumesAPI.list(); lists.value = { ...lists.value, volumes: Array.isArray(v) ? v : (v?.volumes || []) } } catch (e) { volumesError.value = errorText(e) }
   // From starts as the pod sync when a pod is running on the volume (today's window), else the volume over S3
-  const first = runningPods.value[0]
+  const modelsOnlyHere = !!lists.value.volumes.find((v) => v.id === props.volumeId)?.models_only   // docs/ADR-097: nothing is pushed to it, so only the volume itself can be the source
+  const first = modelsOnlyHere ? undefined : runningPods.value[0]
   from.value = props.source ? { type: props.source.type, id: props.source.id } : first ? { type: 'pod', id: first.id } : { type: 'volume', id: props.volumeId }   // a bucket's own Sync button names its source
   podId.value = props.source ? '' : first?.id || ''
   opened.value = true

@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import * as chunkrecord from './chunkrecord.js'
 import { bad } from './errors.js'
 import * as history from './history.js'
+import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import { configDir, depthCleanupFile, queueFile } from './paths.js'
 import * as podpull from './podpull.js'
@@ -209,6 +210,7 @@ function oneAtATime(key: string, fn: () => Promise<void>): Promise<void> {
 export async function afterSuccess(r: Ran, opts: volumeround.VolumeOpts = {}): Promise<void> {
   try {
     if (!enabled() || mounts.dryRun(mounts.load()) || !r.volume_id || !r.graphs.length) return
+    const no = modelsonly.deleteRefusal(r.volume_id, 'removing depth working passes'); if (no) return kept(r.volume_id, r.what, no)
     const read = graphReader(opts)
     const texts: string[] = [], caches = new Map<string, Cache>()
     for (const g of r.graphs) {

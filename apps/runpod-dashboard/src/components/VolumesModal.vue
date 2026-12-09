@@ -55,8 +55,13 @@
               <BBadge v-if="v.is_default" variant="primary" text-indicator data-testid="volume-default">{{ $t('volumes.isDefault') }}</BBadge>
               <BBadge v-if="v.is_shared" variant="success" :title="$t('volumes.sharedBadgeTitle')" data-testid="volume-shared-badge"><i class="fa-solid fa-share-nodes me-1"></i>{{ $t('volumes.sharedBadge') }}</BBadge>
               <BBadge v-if="v.s3" variant="info" text-indicator :title="$t('volumes.s3Title')" data-testid="volume-s3">S3</BBadge>
+              <BBadge v-if="v.models_only" variant="warning" :title="$t('volumes.modelsOnlyBadgeTitle')" data-testid="volume-models-only-badge"><i class="fa-solid fa-lock me-1"></i>{{ $t('volumes.modelsOnlyLabel') }}</BBadge>
             </div>
             <small class="text-body-secondary d-block" data-testid="volume-facts">{{ $t('volumes.facts', { size: v.size_gb, dc: v.datacenter, cost: v.cost_per_month.toFixed(2) }) }}</small>
+            <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small mt-1 mb-0" :title="v.is_default && !v.models_only ? $t('volumes.modelsOnlyDefault') : $t('volumes.modelsOnlyTitle')">
+              <input :id="`mo-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="!!v.models_only" :disabled="store.busyId === v.id || (v.is_default && !v.models_only)" data-testid="volume-models-only" @change="setModelsOnly(v, $event.target)" />
+              <label class="mb-0" :for="`mo-${v.id}`">{{ $t('volumes.modelsOnlyLabel') }}</label>
+            </div>
             <div v-show="!collapsed[v.id]" class="small mt-1" data-testid="volume-pods">
               <template v-if="v.pods.length">
                 <span class="text-body-secondary me-1">{{ $t('volumes.attachedTo') }}</span>
@@ -74,18 +79,19 @@
               <BButton size="sm" variant="outline-light" @click="resizing = null">{{ $t('picker.cancel') }}</BButton>
             </template>
             <template v-else>
-              <span v-if="!v.is_default" v-tip="$t('volumes.useAsDefault')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.useAsDefault')" data-testid="volume-use-default" @click="store.useAsDefault(v)"><i class="fa-regular fa-star"></i></BButton></span>
+              <span v-if="!v.is_default && !v.models_only" v-tip="$t('volumes.useAsDefault')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.useAsDefault')" data-testid="volume-use-default" @click="store.useAsDefault(v)"><i class="fa-regular fa-star"></i></BButton></span>
               <span v-tip="v.is_shared ? $t('volumes.notShared') : $t('volumes.makeShared')" class="tipwrap"><BButton size="sm" class="vol-icon" :variant="v.is_shared ? 'success' : 'outline-light'" :disabled="store.busyId === v.id" :aria-label="v.is_shared ? $t('volumes.notShared') : $t('volumes.makeShared')" data-testid="volume-set-shared" @click="store.setShared(v.is_shared ? null : v)"><i class="fa-solid fa-share-nodes"></i></BButton></span>
               <BButton size="sm" :variant="BTN[volumeState(v.id)]" class="text-nowrap px-2" :disabled="store.busyId === v.id" :title="syncTitle(volumeState(v.id), $t('volumes.syncTitle'))" :data-sync="volumeState(v.id)" :aria-label="$t('volumes.sync')" data-testid="volume-sync-btn" @click="ui.syncFor = { volumeId: v.id, volumeName: v.name }"><i class="fa-solid fa-arrows-rotate"></i></BButton>
               <span v-tip="$t('volumes.browse')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.browse')" data-testid="volume-browse" :title="$t('volumes.browse')" @click="browsing = v"><i class="fa-solid fa-folder-open"></i></BButton></span>
               <span v-tip="$t('volumes.clone')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.clone')" data-testid="volume-clone" @click="cloning = v"><i class="fa-solid fa-clone"></i></BButton></span>
               <span v-tip="$t('volumes.resize')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="store.busyId === v.id" :aria-label="$t('volumes.resize')" data-testid="volume-resize" @click="resizing = v.id; resizeTo = v.size_gb + 20"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></BButton></span>
-              <span v-tip="$t('volumes.erase')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-danger" :disabled="store.busyId === v.id" :aria-label="$t('volumes.erase')" data-testid="volume-erase" @click="erasing = v"><i class="fa-solid fa-eraser"></i></BButton></span>
-              <span v-tip="deleteReason(v) || $t('volumes.delete')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-danger" :disabled="store.busyId === v.id || !!deleteReason(v)" :aria-label="deleteReason(v) || $t('volumes.delete')" data-testid="volume-delete" @click="confirmRemove(v)"><i class="fa-solid fa-trash"></i></BButton></span>
+              <span v-if="!v.models_only" v-tip="$t('volumes.erase')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-danger" :disabled="store.busyId === v.id" :aria-label="$t('volumes.erase')" data-testid="volume-erase" @click="erasing = v"><i class="fa-solid fa-eraser"></i></BButton></span>
+              <span v-if="!v.models_only" v-tip="deleteReason(v) || $t('volumes.delete')" class="tipwrap"><BButton size="sm" class="vol-icon" variant="outline-danger" :disabled="store.busyId === v.id || !!deleteReason(v)" :aria-label="deleteReason(v) || $t('volumes.delete')" data-testid="volume-delete" @click="confirmRemove(v)"><i class="fa-solid fa-trash"></i></BButton></span>
             </template>
           </div>
         </div>
-        <VolumeSyncRules v-if="volForms[v.id]" v-show="!collapsed[v.id]" :volume="v" :volumes="store.volumes" :storages="sendStorages" :settings="volAuto[v.id] || null" :rules="rules" :form="volForms[v.id]" @changed="refreshRules" />
+        <div v-if="v.models_only" v-show="!collapsed[v.id]" class="form-text mt-2 mb-0" data-testid="volume-models-only-note"><i class="fa-solid fa-lock me-1"></i>{{ $t('volumes.modelsOnlyNoRules') }}</div>
+        <VolumeSyncRules v-else-if="volForms[v.id]" v-show="!collapsed[v.id]" :volume="v" :volumes="store.targets" :storages="sendStorages" :settings="volAuto[v.id] || null" :rules="rules" :form="volForms[v.id]" @changed="refreshRules" />
       </div>
       </template>
       <template v-if="r.kind === 'storage'"><div v-for="s in [r.item]" :key="s.id" class="list-group-item" :class="{ 'vol-over': overId === s.id && dragId !== s.id, 'opacity-50': dragId === s.id }" data-testid="volume-storage" :data-id="s.id" @dragover="dragOver($event, s.id)" @drop.prevent="dropRow(s.id)">   <!-- an S3-compatible storage adapter: laid out like a volume row, read-only here -->
@@ -138,7 +144,7 @@
           <span v-tip="$t('volumes.bhExplore')" class="tipwrap flex-shrink-0"><BButton size="sm" class="vol-icon" variant="outline-light" :disabled="!local.path" :aria-label="$t('volumes.bhExplore')" :title="$t('volumes.bhExplore')" data-testid="volume-local-explore" @click="exploreLocal = true"><i class="fa-solid fa-folder-open"></i></BButton></span>
         </div>
         <LocalFolders v-show="!collapsed.local" @changed="loadLocal" />
-        <LocalSyncRules v-show="!collapsed.local" :volumes="store.volumes" :auto="volAuto" :forms="volForms" :rules="rules" :storages="storages" :storage-reason="storageSyncReason" @pull="syncBucket" @changed="refreshRules" />
+        <LocalSyncRules v-show="!collapsed.local" :volumes="store.targets" :auto="volAuto" :forms="volForms" :rules="rules" :storages="storages" :storage-reason="storageSyncReason" @pull="syncBucket" @changed="refreshRules" />
       </div>
       <div v-if="r.kind === 'bh'" class="list-group-item" :class="{ 'vol-over': overId === 'bh' && dragId !== 'bh', 'opacity-50': dragId === 'bh' }" data-testid="volume-bh" @dragover="dragOver($event, 'bh')" @drop.prevent="dropRow('bh')">   <!-- the BH exchange bucket: not a RunPod volume, read-only -->
         <div class="d-flex align-items-start gap-3">
@@ -249,7 +255,7 @@ const bhSyncReason = computed(() => (!bh.value?.configured ? t('volumes.syncBhNo
 const storageSyncReason = (s) => (!s.ready ? t('volumes.syncNotReady', { problem: s.problem || '' }) : s.enabled === false ? t('volumes.syncStorageOff') : '')
 /** Sync a bucket (docs/ADR-067): the window opens with it as From and This PC ticked; no volume. */
 /** Local PC's own Sync (docs/ADR-080): the Sync window from This PC (no pod), for the default volume else the first; its To offers the volume over S3 and each storage. */
-const localSyncVolume = computed(() => store.volumes.find((v) => v.is_default) || store.volumes[0] || null)
+const localSyncVolume = computed(() => store.targets.find((v) => v.is_default) || store.targets[0] || null)   // never a Models Only volume: This PC's Sync pushes to it
 const localSyncReason = computed(() => (!local.path ? t('volumes.localNotMapped') : !localSyncVolume.value ? t('volumes.localSyncNoVolume') : ''))
 function syncLocal() { const v = localSyncVolume.value; if (v) ui.syncFor = { volumeId: v.id, volumeName: v.name, source: { type: 'pod', id: `volume:${v.id}` } } }
 function syncBucket(s) { ui.syncFor = { volumeId: '', volumeName: s.name, source: { type: 'storage', id: s.id } } }
@@ -374,6 +380,12 @@ async function confirmUnlink(s) {
   if (!(await confirm.ask(t('volumes.storageConfirmDelete', { name: s.name }), { okLabel: t('volumes.delete') }))) return
   busyStorage.value = s.id; store.error = null
   try { setStorages((await storageAPI.remove(s.id)).adapters); refreshRules() } catch (e) { store.error = e?.response?.data?.detail || e?.message || String(e) } finally { busyStorage.value = '' }
+}
+/** The Models Only switch (docs/ADR-097): the core refuses what it must (the default volume), and the list is reloaded either way. */
+async function setModelsOnly(v, box) {
+  const on = box.checked
+  const r = await store.setModelsOnly(v, on)
+  if (!r.ok) box.checked = !on
 }
 async function confirmRemove(v) {
   if (await confirm.ask(t('volumes.confirmDelete', { name: v.name, size: v.size_gb }), { okLabel: t('volumes.delete') })) store.remove(v)

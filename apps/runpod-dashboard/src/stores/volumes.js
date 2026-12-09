@@ -34,6 +34,12 @@ export const useVolumesStore = defineStore('volumes', () => {
     if (!v) return act(null, 'toast.unsharedVolume', () => volumesAPI.setShared(''), t('toast.volumeUnshared', { name: shared.value?.name || '' }))
     return act(v.id, 'toast.sharedVolume', () => volumesAPI.setShared(v.id), t('toast.volumeShared', { name: v.name }))
   }
+  /** Mark a volume Models Only (model files and nothing else: never a destination, nothing deleted from it), or clear it (docs/ADR-097). */
+  const setModelsOnly = (v, on) => on
+    ? act(v.id, 'toast.modelsOnlyVolume', () => volumesAPI.setModelsOnly(v.id, true), t('toast.volumeModelsOnly', { name: v.name }))
+    : act(v.id, 'toast.unmodelsOnlyVolume', () => volumesAPI.setModelsOnly(v.id, false), t('toast.volumeUnmodelsOnly', { name: v.name }))
+  /** The volumes a copy, a push, an import, a pod or an output may go to: never a Models Only one. */
+  const targets = computed(() => volumes.value.filter((v) => !v.models_only))
   const shared = computed(() => volumes.value.find((v) => v.is_shared) || null)
-  return { volumes, loading, error, busyId, shared, load, create, resize, remove, useAsDefault, setShared }
+  return { volumes, loading, error, busyId, shared, targets, load, create, resize, remove, useAsDefault, setShared, setModelsOnly }
 })

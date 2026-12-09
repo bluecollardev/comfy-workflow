@@ -16,6 +16,7 @@ import { statfs } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { bad, CoreError } from './errors.js'
+import * as modelsonly from './modelsonly.js'
 import * as outputseen from './outputseen.js'
 import { mirrorDir, mountsFile } from './paths.js'
 import * as wanted from './wanted.js'
@@ -945,6 +946,7 @@ export function put(data: Partial<MountsConfig>, opts: { quiet?: boolean } = {})
   { const rc = (data.render as { colour?: unknown } | undefined)?.colour, prev = load().render?.colour ?? { mode: 'known' }; if (rc !== undefined && JSON.stringify({ mode: normalizeRenderColour(rc).mode, format: normalizeRenderColour(rc).format }) !== JSON.stringify({ mode: prev.mode, format: prev.format })) { const who = typeof (data as { approved_by?: unknown }).approved_by === 'string' && (data as { approved_by: string }).approved_by.trim() ? (data as { approved_by: string }).approved_by.trim().slice(0, 80) : 'unknown', n = normalizeRenderColour(rc); data = { ...data, render: { ...(data.render as object), colour: { ...n, set_by: who, set_at: new Date().toISOString() } } as never }; if (!opts.quiet) history.record({ kind: 'change', area: 'configuration', action: 'render colour setting changed', what: 'render.colour', detail: `mode ${n.mode}${n.format ? ` (${n.format})` : ''}, set by ${who}` }) } }
   // the Volumes list order is its own setter's: a save that does not name it (the panel's form, an older file) keeps what is stored
   const cfg = validate(normalize(data.volume_order === undefined ? { ...data, volume_order: load().volume_order } : data))
+  if (cfg.network_volume_id && cfg.network_volume_id !== load().network_volume_id) modelsonly.assertNotTarget(cfg.network_volume_id, 'making it the default volume (every output, push and pod would go to it)')   // docs/ADR-097
   save(cfg)
   if (!opts.quiet) history.record({ kind: 'change', area: 'configuration', action: 'saved', what: 'Default Configuration' })
   return payload(cfg)

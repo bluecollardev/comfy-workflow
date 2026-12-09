@@ -6,6 +6,7 @@ import * as dry from '../src/dry.js'
 import * as gpus from '../src/gpus.js'
 import * as history from '../src/history.js'
 import * as idle from '../src/idle.js'
+import * as modelsonly from '../src/modelsonly.js'
 import * as mounts from '../src/mounts.js'
 import * as panama from '../src/panama.js'
 import * as pods from '../src/pods.js'
@@ -1039,5 +1040,27 @@ describe('a download that survives dropped connections (ADR-042 section 17)', ()
     const j = await done((await podpull.reattach('ComfyUI-Pull-vol-vol1-1116', { ...base({ client: rp.client }) })).id)
     expect(j.state).toBe('failed'); expect(j.error).toMatch(/is gone/)
     expect(podpull.temporaryPods().map((t) => t.name)).toEqual(['ComfyUI-Pull-vol-vol1-1115'])   // the gone pod's record is dropped; nothing else is touched
+  })
+})
+
+describe('a Models Only volume still reads and receives models (docs/ADR-097)', () => {
+  afterEach(() => { delete process.env.RUNPOD_S3_ACCESS_KEY; delete process.env.RUNPOD_S3_SECRET_KEY })
+  it('lists its models, browses it and fetches onto it; the refusals are about writing and deleting only', async () => {
+    modelsonly.set('vol1', true)
+    process.env.RUNPOD_S3_ACCESS_KEY = 'user_x'; process.env.RUNPOD_S3_SECRET_KEY = 'rps_y'
+    const rp = fakeRunPod([], { volumeDc: 'EU-RO-1' })
+    const seen: string[][] = []
+    const aws: podpull.AwsRunner = async (args) => { seen.push(args); return { code: 0, stdout: '2026-12-01 10:00:00 500 comfy-shared/models/vae/a.safetensors\n', stderr: '' } }
+    expect(await podpull.modelsOnVolume('vol1', base({ client: rp.client, aws }))).toEqual([{ folder: 'vae', name: 'a.safetensors', bytes: 500 }])
+    expect(seen[0].slice(0, 2)).toEqual(['s3', 'ls'])
+    const TREE = [{ type: 'file', path: 'vae/a.safetensors', size: 1, lfs: { oid: 'b'.repeat(64), size: 500 } }]
+    const hfFetch = (async () => new Response(JSON.stringify(TREE))) as unknown as typeof fetch
+    const fp = detachedPod(async (_s, push) => { push('FETCHED a.safetensors 500'); push('FETCH-DONE') })
+    const j = await done((await podpull.fetchModels('vol1', [{ repo: 'x/y', path: 'vae/a.safetensors', folder: 'vae' }], {}, { ...base({ client: rp.client, ssh: fp.ssh }), fetchFn: hfFetch })).id)
+    expect(j.error ?? '').toBe(''); expect(j).toMatchObject({ state: 'done', fetched: ['a.safetensors'] })
+    const b = await done((await podpull.browseVolume('vol1', base({ client: rp.client, aws, ssh: async (jb) => { jb.onLine('BROWSE 10 /workspace'); jb.onLine('BROWSE-DONE'); return { code: 0 } } }))).id)
+    expect(b.error ?? '').toBe(''); expect(b.state).toBe('done')
+    // and one aws call over its S3 reaches the runner for a read, while a write is stopped by the default runner
+    await expect(podpull.defaultAws(['s3', 'rm', 's3://vol1/comfy-shared/models/vae/a.safetensors'])).rejects.toThrow(/Models Only/)
   })
 })

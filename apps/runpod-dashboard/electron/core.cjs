@@ -138,6 +138,7 @@ const TABLE = {
     remove: (c, id) => c.volumes.remove(id),
     useAsDefault: (c, id) => c.volumes.useAsDefault(id),
     setShared: (c, id) => c.volumes.setShared(id || ''),
+    setModelsOnly: (c, id, on) => c.volumes.setModelsOnly(String(id || ''), on === true),   // docs/ADR-097: the window's switch; mcp/parity.mjs gives it no tool
     getOrder: (c) => c.mounts.getVolumeOrder(),   // the Network Volumes rows' order: volume ids, storage ids, 'local', 'bh' (docs/ADR-070); a plain read of the configuration
     setOrder: (c, ids) => c.mounts.setVolumeOrder(ids),   // saves only this field
     plan: (c, id) => c.podpull.volumePlan(id),   // what a browse or erase on this volume would run on and cost

@@ -11,6 +11,7 @@ import { CoreError, bad } from './errors.js'
 import * as governance from './governance.js'
 import * as history from './history.js'
 import * as imports from './imports.js'
+import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import * as podpull from './podpull.js'
 import * as settings from './settings.js'
@@ -28,7 +29,7 @@ export interface VolumeOpts extends podpull.Opts { now?: () => Date; fresh?: boo
 export interface RoundInfo extends imports.RoundDescription { volume_id: string; /** the graphs' paths as the pod's Workflows panel names them, per shot */ by_shot: Record<string, string[]> }
 
 /** The volume a volume source reads when none is named: the Shared volume, else the default one. */
-export function defaultVolumeId(): string { const c = mounts.load(); return (c.shared_volume_id || c.network_volume_id || '').trim() }
+export function defaultVolumeId(): string { const c = mounts.load(); return modelsonly.usable(c.shared_volume_id, c.network_volume_id) }   // never a Models Only one: it has no outputs (docs/ADR-097)
 
 /** A rounds folder as a clean relative path: one or more plain folder names (`canalv2`, `bh/canalv2`), never `..`; '' for none. */
 export function cleanRoot(raw: string): string {

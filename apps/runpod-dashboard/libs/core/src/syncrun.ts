@@ -37,6 +37,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CoreError, bad } from './errors.js'
 import * as idle from './idle.js'
+import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import * as podconfigs from './podconfigs.js'
 import * as podvolume from './podvolume.js'
@@ -153,6 +154,7 @@ export function validatePaths(paths: unknown): string[] {
 export const effectiveShared = (req: Pick<SyncRequest, 'pod_id' | 'shared' | 'folders' | 'config'>): string[] => req.shared ?? configFor(req.pod_id, req.folders, req.config).sync_shared ?? [...mounts.SYNC_SHARED_DEFAULT]
 /** The request with that choice filled in, so the plan, the counts and the run agree. */
 const resolved = (req: SyncRequest): SyncRequest => {
+  if (req.direction === 'push') modelsonly.assertNotTarget(volumeIdFor(req.pod_id ?? ''), 'a push of files (a sync, an auto sync, a run\'s sync before it)')   // docs/ADR-097: a Models Only volume receives nothing from here but models
   if (String(req.pod_id ?? '').startsWith(STORAGE_ONLY) && (req.direction !== 'push' || req.paths || req.delete_excluded)) throw bad('A storage target takes a push of the mapped folders from this PC: not a pull, not a files list, no removal')
   if (req.exclude !== undefined) mounts.validateExcludes(req.exclude, 'exclude')
   if (req.delete_excluded === true && (req.direction !== 'push' || req.paths)) throw bad('Removing excluded folders from the volume is only for a push of folders (not a pull, not a files list)')

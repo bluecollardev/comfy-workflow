@@ -19,6 +19,7 @@ export const podConfigsFile = () => process.env.POD_CONFIGS_FILE || join(configD
 export const queueFile = () => process.env.QUEUE_FILE || join(configDir(), 'queue.json')
 export const mcpBlocksFile = () => join(configDir(), 'mcp-blocks.json')   // the MCP tools a person blocked (docs/ADR-096): only the window writes it
 export const depthCleanupFile = () => join(configDir(), 'depth-cleanup.json')   // remove a finished depth cache's working passes after a run (docs/ADR-098): only the window writes it
+export const modelsOnlyFile = () => join(configDir(), 'models-only.json')   // the volumes a person marked Models Only (docs/ADR-097): only the window writes it
 export const historyFile = () => process.env.HISTORY_FILE || join(configDir(), 'history.jsonl')
 export const podNamesFile = () => process.env.POD_NAMES_FILE || join(configDir(), 'pod-names.json')
 export const podRoundsFile = () => process.env.POD_ROUNDS_FILE || join(configDir(), 'pod-rounds.json')

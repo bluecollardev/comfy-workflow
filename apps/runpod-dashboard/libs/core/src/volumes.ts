@@ -18,12 +18,14 @@ import * as dry from './dry.js'
 import * as rp from './runpod.js'
 import * as rl from './ratelimit.js'
 import { configDir } from './paths.js'
+import * as modelsonly from './modelsonly.js'
 
 export interface VolumePod { id: string; name: string; status: string; via: 'runpod' | 'config' }
 export interface Volume {
   id: string; name: string; size_gb: number; datacenter: string; cost_per_month: number; s3: boolean
   is_default: boolean       // the Default Configuration's volume
   is_shared: boolean        // the volume that holds the shared models (Shared badge; it cannot be deleted from here)
+  models_only: boolean      // marked Models Only (docs/ADR-097): model files and nothing else; never a destination, nothing deleted from it
   pods: VolumePod[]         // attached on RunPod ('runpod'), or named by a pod's own configuration ('config')
   /** Set when RunPod is limiting requests and this record is the last one seen (or only the stored id): name, size and pods may be old. */
   stale?: true
@@ -71,9 +73,10 @@ export async function list(client?: rp.RunPodClient): Promise<Volume[]> {
       if (own?.network_volume_id && own.network_volume_id !== p.networkVolumeId) add(own.network_volume_id, { id: p.id, name: p.name, status, via: 'config' })
     }
   }
+  const marked = new Set(modelsonly.ids())
   return volumes.map((v) => ({
     id: v.id, name: v.name, size_gb: v.size, datacenter: v.dataCenterId, cost_per_month: volumeCostPerMonth(v.size), s3: S3_DATACENTERS.has(v.dataCenterId),
-    is_default: v.id === cfg.network_volume_id, is_shared: !!cfg.shared_volume_id && v.id === cfg.shared_volume_id, pods: byVolume.get(v.id) || [], ...(stale ? { stale: true as const } : {}),
+    is_default: v.id === cfg.network_volume_id, is_shared: !!cfg.shared_volume_id && v.id === cfg.shared_volume_id, models_only: marked.has(v.id), pods: byVolume.get(v.id) || [], ...(stale ? { stale: true as const } : {}),
   })).sort((a, b) => Number(b.is_default) - Number(a.is_default) || a.name.localeCompare(b.name))
 }
 
@@ -83,7 +86,7 @@ export async function create(input: { name: string; size_gb: number; datacenter:
   if (isDry()) { v = { id: `dry-vol-${Date.now().toString(36)}`, name: input.name.trim(), size: input.size_gb, dataCenterId: input.datacenter }; drySave([...dryLoad(), v]) }
   else v = await rp.createNetworkVolume({ name: input.name.trim(), size: input.size_gb, dataCenterId: input.datacenter }, client)
   history.record({ kind: 'change', area: 'volume', action: 'created', what: input.name.trim(), detail: `${input.size_gb} GB in ${input.datacenter}` })
-  return (await list(client)).find((x) => x.id === v.id) || { id: v.id, name: v.name, size_gb: v.size, datacenter: v.dataCenterId, cost_per_month: volumeCostPerMonth(v.size), s3: S3_DATACENTERS.has(v.dataCenterId), is_default: false, is_shared: false, pods: [] }
+  return (await list(client)).find((x) => x.id === v.id) || { id: v.id, name: v.name, size_gb: v.size, datacenter: v.dataCenterId, cost_per_month: volumeCostPerMonth(v.size), s3: S3_DATACENTERS.has(v.dataCenterId), is_default: false, is_shared: false, models_only: false, pods: [] }
 }
 
 /** A volume only grows (RunPod never shrinks one). */
@@ -102,6 +105,7 @@ export async function resize(id: string, size_gb: number, client?: rp.RunPodClie
 export async function remove(id: string, client?: rp.RunPodClient): Promise<{ removed: string; was_default: boolean }> {
   const current = (await list(client)).find((v) => v.id === id)
   if (!current) throw bad(`No network volume ${id}`)
+  modelsonly.assertNotDeletable(id, 'Delete Volume', current.name)
   if (current.is_shared) throw bad(`${current.name} is the Shared volume (it holds the models): choose another Shared volume, or none, before deleting it.`)
   const attached = current.pods.filter((p) => p.via === 'runpod')
   if (attached.length) throw bad(`${current.name} is attached to ${attached.map((p) => p.name).join(', ')}: delete or recreate those pods first`)
@@ -126,8 +130,24 @@ export async function setShared(id: string, client?: rp.RunPodClient): Promise<V
 export async function useAsDefault(id: string, client?: rp.RunPodClient): Promise<Volume> {
   const current = (await list(client)).find((v) => v.id === id)
   if (!current) throw bad(`No network volume ${id}`)
+  modelsonly.assertNotTarget(id, 'making it the default volume (every output, push and pod would go to it)', current.name)
   const cfg = mounts.load()
   mounts.put({ ...cfg, network_volume_id: id, data_center_id: current.datacenter }, { quiet: true })
   history.record({ kind: 'change', area: 'volume', action: 'made the default', what: current.name, detail: current.datacenter })
   return { ...current, is_default: true }
+}
+
+/**
+ * Mark a volume Models Only, or unmark it (docs/ADR-097). The window's switch: no MCP tool calls this. The mark is its own file (modelsonly.ts), so no configuration
+ * save, import or reset touches it. The Default Configuration's volume cannot be marked (every output goes there): make another one the default first.
+ */
+export async function setModelsOnly(id: string, on: boolean, client?: rp.RunPodClient): Promise<Volume> {
+  if (typeof on !== 'boolean') throw bad('Models Only is on or off')
+  const current = (await list(client)).find((v) => v.id === id)
+  if (!current) throw bad(`No network volume ${id}`)
+  if (on && current.is_default) throw bad(`${current.name} is the Default Configuration's volume: outputs, pushes and pods go to it. Choose another default volume first, then mark this one Models Only.`)
+  const was = current.models_only
+  modelsonly.set(id, on)
+  if (was !== on) history.record({ kind: 'change', area: 'volume', action: on ? 'marked Models Only' : 'no longer Models Only', what: current.name, detail: on ? 'model files only: never a destination, nothing deleted from it' : current.datacenter })
+  return { ...current, models_only: on }
 }

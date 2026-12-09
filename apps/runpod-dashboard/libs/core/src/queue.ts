@@ -13,6 +13,7 @@ import * as cards from './cards.js'
 import * as history from './history.js'
 import * as autosyncstore from './autosyncstore.js'
 import * as autogenerate from './autogenerate.js'
+import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import * as outputseen from './outputseen.js'
 import { queueFile } from './paths.js'
@@ -411,6 +412,7 @@ function addSyncTask(q: QueueFile, imp: ImportRec): string[] {
 
 /** What importing the round would do and cost, before it does anything. */
 export async function planImport(round: string, o: ImportOpts = {}): Promise<ImportPlan> {
+  refuseModelsOnly(o)
   const out = checkOutputs(o)
   checkGpus(o)
   const dest = checkDest(o)
@@ -488,9 +490,12 @@ function refuseOverwrite(o: ImportOpts) {
   if (o.replace || o.overwrite) throw new CoreError(400, 'A volume round is run in place and never overwritten: there is no Replace for a volume source (Binc: nothing is overwritten, moved or deleted).')
 }
 const volumeIdOf = (o: ImportOpts) => (o.volume_id || volumeround.defaultVolumeId()).trim()
+/** An import pulls onto, and runs its shots on, one volume: never a Models Only one (docs/ADR-097). */
+const refuseModelsOnly = (o: ImportOpts) => modelsonly.assertNotTarget(o.source === 'volume' ? volumeIdOf(o) : o.volume_id || mounts.load().network_volume_id, 'an import (its round, its runs and their outputs are written there)')
 
 /** What running a volume round's shots would do and cost, before it does anything: the shots (locked ones listed and refused when asked for), the graphs as the Workflows panel names them, and the estimate against the caps. Reads the volume's listing only. */
 export async function planVolumeImport(round: string, o: ImportOpts = {}): Promise<ImportPlan> {
+  refuseModelsOnly({ ...o, source: 'volume' })
   checkRoundName(round)
   refuseOverwrite(o)
   checkCards(o)
@@ -567,6 +572,7 @@ const newId = (p: string) => `${p}-${deps.now().getTime().toString(36)}-${(seq++
 
 /** Queue the import: one pull, one run per shot. `approved_by` is the one approval for everything it starts. */
 export async function importRound(round: string, o: ImportOpts = {}): Promise<ImportRec> {
+  refuseModelsOnly(o)
   checkRoundName(round)
   if (o.source === 'volume') return importVolumeRound(round, o)
   const by = (o.approved_by || '').trim()
@@ -595,6 +601,7 @@ export interface RoundItem extends VideoChoice { sync_to_pc?: boolean; push_to?:
 /** Several rounds on one approval (the window's and MCP's one path): each round is its own import; `cost_cap_usd` is the TOTAL and is split evenly, so the caps never add up to more.
  *  Every round is planned first, so a bad round or card queues nothing; `max_pods` (per round) may be set per item. */
 export async function importRounds(items: RoundItem[], o: Omit<ImportOpts, 'shots' | 'cards'> = {}): Promise<ImportRec[]> {
+  refuseModelsOnly(o)
   if (!Array.isArray(items) || !items.length) throw new CoreError(400, 'Which rounds? Give at least one.')
   if (!(o.approved_by || '').trim()) throw new CoreError(400, 'An import spends money on pods: say who approves it (approved_by).')
   const names = items.map((i) => i.round)

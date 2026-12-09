@@ -9,6 +9,7 @@ import * as gpus from './gpus.js'
 import * as idle from './idle.js'
 import * as outputruns from './outputruns.js'
 import * as autosyncstore from './autosyncstore.js'
+import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import * as podconfigs from './podconfigs.js'
 import * as podvolume from './podvolume.js'
@@ -176,10 +177,12 @@ export function roundNameProblem(r: unknown): string | null {
   return v.length > 120 || v.includes('\\') || parts.length > 3 || parts.some((x) => !x || x === '.' || x === '..') ? ROUND_BAD : null
 }
 
-export async function create(req: CreatePodRequest, client?: rp.RunPodClient, credentialsEnv: Record<string, string> = {}, note?: string): Promise<PodStatus> {
+/** `internal.service` is for the app's own short-lived service pods (podpull: browse, fetch, clone source), which attach a volume to read or fetch onto it and write no outputs: the only way a pod may name a Models Only volume (docs/ADR-097). No request field can set it; the window, MCP and HTTP callers never pass it. */
+export async function create(req: CreatePodRequest, client?: rp.RunPodClient, credentialsEnv: Record<string, string> = {}, note?: string, internal: { service?: boolean } = {}): Promise<PodStatus> {
   if (!req.name?.trim()) throw bad('A pod needs a name')
   { const bad1 = roundNameProblem(req.round); if (bad1) throw bad(bad1) }   // before anything is spent
   const { cfg, own } = effectiveConfig(req)
+  if (!internal.service && (req.apply_mounts == null ? cfg.apply_by_default : req.apply_mounts)) modelsonly.assertNotTarget(cfg.network_volume_id, 'creating a pod on it (its outputs would be written there)')   // docs/ADR-097: before anything is spent
   // ADR-076: on only when the Custom Nodes folder is mapped on this PC (the user's opt-in); a pod without it costs no S3 call. Bounded: a slow volume never holds a create.
   const nodesOn = (req.apply_mounts == null ? cfg.apply_by_default : req.apply_mounts) && !!cfg.network_volume_id && mounts.folderRows(cfg).some((r) => r.key === mounts.NODES_FOLDER.name && r.custom && !!r.local)
   const nodes = nodesOn ? await Promise.race([(await import('./nodespaths.js')).prepare(cfg.network_volume_id), new Promise<{ args: string; note: string }>((r) => setTimeout(() => r({ args: '', note: 'timed out' }), 15_000).unref())]) : { args: '', note: '' }
@@ -189,7 +192,7 @@ export async function create(req: CreatePodRequest, client?: rp.RunPodClient, cr
   const autoSync = req.local_sync === false ? (cfg.auto_sync?.push ? { ...cfg.auto_sync, pull: false } : undefined) : cfg.auto_sync
   if (mounts.dryRun(cfg)) {
     const p = dry.create({ name: req.name, gpu: req.gpu, gpu_count: input.gpuCount, image: input.imageName, idle_stop_minutes: idleMinutes > 0 ? idleMinutes : 0 })
-    if (own) podconfigs.set(p.id, cfg)
+    if (own) podconfigs.set(p.id, cfg, internal)
     autosyncstore.applyFromConfig(p.id, autoSync)   // Auto sync from the configuration (ADR-046), best effort
     const rd = putInRound(p.id, req.round)
     history.record({ kind: 'pod', action: 'created', pod_id: p.id, name: req.name, gpu: p.gpu, cost_per_hr: 0, ...(rd || note ? { detail: [note, rd ? `in round ${rd}` : ''].filter(Boolean).join('; ') } : {}) })
@@ -197,7 +200,7 @@ export async function create(req: CreatePodRequest, client?: rp.RunPodClient, cr
   }
   const { pod, gpuId } = await deployWithFallback(input, client, ranked)
   if (idleMinutes > 0) idle.register(pod.id, idleMinutes)
-  if (own) podconfigs.set(pod.id, cfg)
+  if (own) podconfigs.set(pod.id, cfg, internal)
   autosyncstore.applyFromConfig(pod.id, autoSync)   // Auto sync from the configuration (ADR-046), best effort
   putInRound(pod.id, req.round)
   const key = gpuKey(gpuId)
@@ -317,9 +320,13 @@ export function stats(pods: PodStatus[]) {
 /** RunPod's network volume price: USD 0.07 per GB a month for the first TB, 0.05 beyond (docs.runpod.io/storage/s3-api, 2026-10-21). */
 export const volumeCostPerMonth = (sizeGb: number) => Math.round((Math.min(sizeGb, 1000) * 0.07 + Math.max(sizeGb - 1000, 0) * 0.05) * 100) / 100
 
-export interface VolumeInfo { id: string; name: string; size_gb: number; datacenter: string; cost_per_month: number; s3: boolean; /** the last record seen while RunPod limits requests */ stale?: true }
+export interface VolumeInfo { id: string; name: string; size_gb: number; datacenter: string; cost_per_month: number; s3: boolean; /** marked Models Only (docs/ADR-097) */ models_only?: boolean; /** the last record seen while RunPod limits requests */ stale?: true }
 /** The configured network volume (or the one asked for) with what it costs a month; null when RunPod has no such volume. */
 export async function volumeInfo(id?: string, client?: rp.RunPodClient): Promise<VolumeInfo | null> {
+  const v = await volumeInfoOf(id, client)
+  return v && modelsonly.is(v.id) ? { ...v, models_only: true } : v
+}
+async function volumeInfoOf(id?: string, client?: rp.RunPodClient): Promise<VolumeInfo | null> {
   const vid = (id ?? (mounts.load().network_volume_id || '')).trim()
   if (!vid) return null
   if (isDry()) return { id: vid, name: 'simulated', size_gb: 100, datacenter: 'CA-MTL-1', cost_per_month: volumeCostPerMonth(100), s3: false }

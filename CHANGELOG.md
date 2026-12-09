@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.12 (unreleased)
+
+- **feat(volume): Models Only volumes** (ADR-097). A switch on a volume's row marks it as holding model files and nothing else. A marked volume is left out of every destination list (Configure Sync, the Sync window's To list, Clone, a new pod, Import Round, Default Configuration) and the core and MCP refuse it as the target of a sync rule, push, Auto Sync push, import, clone, pod, workflow run or render, and refuse Delete Volume, Erase, empty-file removal, round removal, model deletion, depth-cache clearing and `rm` or `sync --delete` against it, saying it is Models Only. Reading it, fetching models onto it and growing it still work. The mark is its own 0600 file in the config folder (a damaged one falls back to its copy), is set from the window only (no MCP tool), and `list_volumes` and `get_volume_info` show `models_only`. Not built: pods fetching models from it.
+
 ## v1.11.11 (2026-12-09)
 
 - **feat(volume): Clear Depth Working Passes After a Run** (ADR-098), a switch in Default Configuration, off by default: after a shot run that succeeded, `raw/`, `med/` and `fwd/` of its finished depth cache are removed from the network volume; `depth/` and the report stay, so the cache is still reused. Anything unclear removes nothing and the History says why. Every removed key is written down. Window only: no MCP tool can switch it.

@@ -20,9 +20,11 @@ import * as idle from './idle.js'
 import * as jobsregistry from './jobsregistry.js'
 import * as failures from './failures.js'
 import * as journal from './journal.js'
+import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
 import * as outputroots from './outputroots.js'
 import * as podconfigs from './podconfigs.js'
+import * as podvolume from './podvolume.js'
 import * as podnames from './podnames.js'
 import * as podpull from './podpull.js'
 import * as autosyncstore from './autosyncstore.js'
@@ -858,7 +860,7 @@ async function reviewVersionsOf(ad: RenderAdapter | null, vol: string, shot: str
 export async function proxies(o: { pod_id?: string; volume_id?: string; items: { dir: string; name: string; clip_name?: string }[]; width?: unknown }): Promise<{ items: (ProxyItem & { clip_name: string; deliverables: Deliverable[] })[] }> {
   if (!Array.isArray(o.items) || o.items.length > 500) throw bad('items is a list of { dir, name, clip_name? } (at most 500)')
   const wantWidth = o.width === undefined || o.width === null || o.width === '' || o.width === 0 ? null : validateWidth(o.width)
-  const vol = o.volume_id || (o.pod_id ? deps.volumeId(o.pod_id) : '') || mounts.load().shared_volume_id || mounts.load().network_volume_id || ''
+  const vol = o.volume_id || (o.pod_id ? deps.volumeId(o.pod_id) : '') || modelsonly.usable(mounts.load().shared_volume_id, mounts.load().network_volume_id)
   const proots = localProxyRoots(o.pod_id ?? ''), droots = localDeliverRoots(o.pod_id ?? ''), out: (ProxyItem & { clip_name: string; deliverables: Deliverable[] })[] = []
   for (const it of o.items) {
     const s = validateSequence({ ...it, first: 0, last: 0, frames: 1, pad: 1 }), clip = clipOf(s)
@@ -1104,6 +1106,7 @@ export function status(jobId?: string): { jobs: JobView[] } {
 
 export interface StartRequest extends PlanRequest { /** a run's own folders on this PC: where its videos come down (docs/ADR-095) */ pull_to?: { shared?: string; output?: string }; /** storages that something else already sends these videos to (an import's Push To Storage, docs/ADR-095): the Generated rules leave them out */ skip_storages?: string[]; /** what started it: a person ('manual', the default) or Auto-publish's generation */ trigger?: 'manual' | 'auto-publish'; pull?: boolean; approved_by?: string; /** ADR-050: publish the finished files once they are on this PC. Per run only, never a stored default; needs approved_by (also for a proxy). */ publish?: { targets: publish.Target[]; message?: string; /** the BKK return: the round, and sequence stem -> clip name */ round?: string; clip_names?: Record<string, string>; /** a sequence stem -> true: deliver it although its frame count differs from the EDL cut */ edl_override?: Record<string, boolean> } }
 export async function start(o: StartRequest): Promise<{ job_id: string }> {
+  if (o.pod_id) modelsonly.assertNotTarget(podconfigs.get(o.pod_id)?.network_volume_id || podvolume.recall(o.pod_id), 'rendering on this pod (the videos are written to its volume)')   // docs/ADR-097
   await edl.ensure()
   const ov = overrides(o.edl_override)
   const st = effectiveSettings(o.pod_id), cmode = colourModeOf(o.colour_mode, st), preset = presetOf(o.preset, st), tunnel = preset === 'tunnel', kind: Kind = tunnel ? 'proxy' : kindOf(o.kind, st.kind), configured = (tunnel && cmode === 'format' ? st.colour?.format : undefined) as tunnelj.ColourIn | undefined, seqs = withColour(clean(o.sequences), o.colour_in), width: Width = tunnel ? 'tunnel' : widthFor(kind, o.width, st), want = whereOf(o.where, st.where), codecs = kind === 'review' ? codecsOf(o.codecs, st.codecs) : ['h264' as Codec]
