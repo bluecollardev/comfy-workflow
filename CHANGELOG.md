@@ -3,7 +3,13 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## v1.11.15 (unreleased)
+## v1.11.16 (unreleased)
+
+- **fix(core): simulated (no-spend) volumes get unique ids** (volumes.ts): the id was `dry-vol-<ms>`, so two volumes made in the same millisecond collided and the MCP tests (Models Only, models volume) failed at random. A random suffix is added; found by the gate run on v1.11.15.
+
+## v1.11.15 (2026-12-09)
+
+- **Released with the gate skipped** on Lucas's say-so ("fuck the gate", 2026-12-09; `.gate/skips.log`). The gate run afterwards: core 2295 passed; the MCP suite failed at random on the id collision fixed in v1.11.16.
 
 - **fix(volumes): Models Only is an icon button in the row's action group, not a switch under the name** (VolumesModal): a cubes button, lit (warning) while it is on, `aria-pressed`, with the explanation as its tooltip (and why it is off on the default volume). Click marks or unmarks, the same store call as the switch. `e2e/models-only.spec.js` updated.
 - **feat(mcp): `storage_adapters` can remove a storage** (docs/ADR-063 amendment): `action: remove` with `id` and `approved_by` (the named yes; it deletes the storage's keys) deletes a storage you added and drops it from every sync rule, through the same core `remove` as the window. The built-in publish and Panama storages and the default storage are refused, and no key comes back. Entering a destination or keys is still only the window's. Parity map: `storage.remove` is now covered by the tool. Test: `mcp/server.test.mjs`.
