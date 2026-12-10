@@ -24,4 +24,6 @@ export function visible(item, now = Date.now(), doneMs = 8000) {
   return ['waiting', 'syncing', 'needs_approval', 'error'].includes(item.state)
 }
 /** An item that wants the 2 s poll. */
+/** True when a job knows how many files it will send. A folder push compares sizes as it goes and never counts up front, so its total is 0: show "97 files so far", not "97 of 0 files" (Lucas, 2026-12-10). */
+export const hasTotal = (total) => Number(total) > 0
 export const isActive = (item) => !!item && ['waiting', 'syncing', 'needs_approval'].includes(item.state)
