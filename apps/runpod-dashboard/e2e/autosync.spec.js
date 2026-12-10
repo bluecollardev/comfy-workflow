@@ -111,6 +111,15 @@ test('Banner: a progress update arrives by itself', async ({ page, api }) => {
   await expect(page.getByTestId('autosync-item')).toContainText('20 of 25 files', { timeout: 15000 })
 })
 
+test('Banner: a folder push that has not counted its files says "N file(s) so far", never "of 0 files"', async ({ page, api }) => {
+  setStatus(api, [item({ direction: 'push', files_done: 97, files_total: 0, bytes_done: 0, bytes_total: 0, current: '139659.exr' })])
+  await page.goto('/')
+  const row = page.getByTestId('autosync-item')
+  await expect(row).toContainText('97 file(s) so far')
+  await expect(row).not.toContainText('of 0')
+  await expect(row).toContainText('139659.exr')
+})
+
 test('Banner: waiting says which pod', async ({ page, api }) => {
   setStatus(api, [item({ state: 'waiting' })])
   await page.goto('/')

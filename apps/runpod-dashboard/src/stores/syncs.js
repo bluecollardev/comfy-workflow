@@ -42,5 +42,13 @@ export const useSyncsStore = defineStore('syncs', () => {
   function use() { users.value++; if (users.value === 1) { gen++; lastRecent = 0; tick(gen) } }
   function release() { users.value = Math.max(0, users.value - 1); if (!users.value) { gen++; clearTimeout(timer); timer = null } }
   const count = computed(() => active.value.length)
-  return { active, watch, recent, old, error, loaded, count, use, release, refresh: () => Promise.all([pollFast(), pollRecent()]) }
+  /** Cancel one run (the Queue's Cancel; docs/ADR-099) and show the result at once. */
+  async function cancel(runId) { try { await syncsAPI.cancel(runId) } catch (e) { error.value = errText(e) } await pollFast() }
+  /** Cancel what Auto sync is running for a pod: the banner knows the pod, not the run, and is up when the Queue's poll is not, so the runs are asked for fresh. */
+  async function cancelPod(podId) {
+    const a = await syncsAPI.active()
+    for (const r of a.items) if (r.pod_id === podId && String(r.trigger || '').startsWith('auto-sync')) await syncsAPI.cancel(r.run_id)
+    if (users.value) await pollFast()
+  }
+  return { active, watch, recent, old, error, loaded, count, cancel, cancelPod, use, release, refresh: () => Promise.all([pollFast(), pollRecent()]) }
 })

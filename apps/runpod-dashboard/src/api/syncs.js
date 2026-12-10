@@ -17,12 +17,14 @@ const ipc = core && {
   recent: guard((podId, limit) => core.invoke('syncs', 'recent', [podId || null, limit]), OLD),
   log: guard((runId, o) => core.invoke('syncs', 'log', [runId, o]), mustRestart),
   watch: guard(() => core.invoke('syncs', 'watch', []), OLD),
+  cancel: guard((runId) => core.invoke('syncs', 'cancel', [runId]), mustRestart),
 }
 const http = {
   active: guard(async () => (await axios.get(`${API_BASE}/syncs/active`)).data, OLD),
   recent: guard(async (podId, limit) => (await axios.get(`${API_BASE}/syncs/recent`, { params: { ...(podId ? { pod_id: podId } : {}), limit } })).data, OLD),
   log: guard(async (runId, o) => (await axios.get(`${API_BASE}/syncs/log`, { params: { run_id: runId, ...o } })).data, mustRestart),
   watch: guard(async () => (await axios.get(`${API_BASE}/syncs/watch`)).data, OLD),
+  cancel: guard(async (runId) => (await axios.post(`${API_BASE}/syncs/cancel`, { run_id: runId })).data, mustRestart),
 }
 const raw = ipc || http
 const list = (x) => (Array.isArray(x) ? x : Array.isArray(x?.items) ? x.items : [])
@@ -32,4 +34,6 @@ export const syncsAPI = {
   recent: async (podId, limit = 30) => { const r = await raw.recent(podId, limit); return { old: !!r?.old, runs: Array.isArray(r) ? r : [] } },
   log: async (runId, { offset = 0, limit = 500, level = '' } = {}) => { const r = (await raw.log(runId, { offset, limit, ...(level ? { level } : {}) })) || {}; return { run_id: runId, lines: Array.isArray(r.lines) ? r.lines : [], total: r.total ?? 0, truncated: !!r.truncated } },
   watch: async () => { const r = (await raw.watch()) || {}; return { old: !!r.old, paused: !!r.paused, pull: r.pull || [], push: r.push || [], events: r.events || [] } },
+  /** Cancel a run in flight (docs/ADR-099); cancelled is false when it had ended already. */
+  cancel: async (runId) => { const r = (await raw.cancel(runId)) || {}; return { run_id: runId, cancelled: !!r.cancelled } },
 }

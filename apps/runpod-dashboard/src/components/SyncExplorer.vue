@@ -12,6 +12,7 @@
           <span class="badge" :class="isAuto(r.trigger) ? 'text-bg-info' : 'text-bg-secondary'" data-testid="syncs-trigger">{{ isAuto(r.trigger) ? $t('syncs.trigger_auto') : $t('syncs.trigger_manual') }}</span>
           <span class="badge" :class="r.state === 'running' ? 'text-bg-primary' : 'text-bg-secondary'" data-testid="syncs-state">{{ $t(`syncs.state_${r.state}`) }}</span>
           <a href="#" class="ms-auto" data-testid="syncs-card-logs" @click.prevent="openLogs(r)">{{ $t('syncs.logs') }}</a>
+          <BButton size="sm" variant="outline-warning" data-testid="syncs-card-cancel" @click="syncs.cancel(r.run_id)">{{ $t('syncs.cancel') }}</BButton>
         </div>
         <div class="d-flex align-items-center gap-2">
           <BProgress :value="runPercent(r)" :max="100" height="8px" variant="success" striped :animated="r.state === 'running'" class="flex-grow-1" data-testid="syncs-bar" :data-percent="runPercent(r)" />
@@ -118,7 +119,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSyncsStore } from '../stores/syncs'
 import { useAutosyncStore } from '../stores/autosync'
-import { fmtBytes, fmtRate } from '../utils/autosync'
+import { fmtBytes, fmtRate, hasTotal } from '../utils/autosync'
 import { whenShort, whenText } from '../utils/when'
 import { filePercent, fmtEta, isAuto, runPercent, secondsLeft, shortCursor } from '../utils/syncs'
 import SyncLogsModal from './SyncLogsModal.vue'
@@ -133,9 +134,9 @@ const logsOpen = computed({ get: () => !!logs.value, set: (v) => { if (!v) logs.
 const openLogs = (r) => { logs.value = { run_id: r.run_id, pod_id: r.pod_id, pod_name: r.pod_name } }
 const feed = computed(() => (syncs.watch.events || []).slice(0, 30))
 const stateLabel = (s) => (te(`syncs.watchState_${s}`) ? t(`syncs.watchState_${s}`) : s || '')
-/** '12 of 25 files · 1.1 GB of 1.2 GB · 38 MB/s · ETA 3 s' */
+/** '12 of 25 files · 1.1 GB of 1.2 GB · 38 MB/s · ETA 3 s'; a folder push that has not counted its files says '97 file(s) so far' */
 function numbers(r) {
-  const parts = [t('syncs.filesOf', { done: r.files_done ?? 0, total: r.files_total ?? 0 })]
+  const parts = [hasTotal(r.files_total) ? t('syncs.filesOf', { done: r.files_done ?? 0, total: r.files_total }) : t('syncs.filesSoFar', { done: r.files_done ?? 0 })]
   if (r.bytes_total > 0) parts.push(t('syncs.bytesOf', { done: fmtBytes(r.bytes_done || 0), total: fmtBytes(r.bytes_total) }))
   if (fmtRate(r.rate_bps)) parts.push(t('syncs.rate', { rate: fmtRate(r.rate_bps) }))
   if (fmtEta(r.eta_s)) parts.push(t('syncs.eta', { eta: fmtEta(r.eta_s) }))

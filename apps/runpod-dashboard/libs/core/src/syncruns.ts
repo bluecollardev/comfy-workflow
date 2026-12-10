@@ -37,11 +37,12 @@ interface Run {
   listingLogged?: Map<string, number>
   view: ActiveRun; head: Line[]; tail: Line[]; omitted: number; written: number; pending: Line[]; flushing: Promise<void>
   timer: ReturnType<typeof setTimeout> | null; perStream: Map<string, Flight>; sizes: Record<string, number>; stepNow: string; problems: number; failed: number; warned: number; ended: boolean
+  /** stops the run's copies; set by the run itself (docs/ADR-100: every run in the Queue can be cancelled) */ cancel?: () => void
 }
 const pad = (a: number) => String(a).padStart(2, '0')
 const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`)
 
-export interface Handle { run_id: string; event(e: SyncEvent): void; end(r: { cancelled?: boolean; failed?: number; warned?: number; steps?: number } | null, error?: string): void }
+export interface Handle { run_id: string; /** the run says how it is stopped */ onCancel(fn: () => void): void; event(e: SyncEvent): void; end(r: { cancelled?: boolean; failed?: number; warned?: number; steps?: number } | null, error?: string): void }
 
 export class Registry {
   private runs = new Map<string, Run>()
@@ -83,7 +84,7 @@ export class Registry {
     const run: Run = { view, head: [], tail: [], omitted: 0, written: 0, pending: [], flushing: Promise.resolve(), timer: null, perStream: new Map(), sizes, stepNow: '', problems: 0, failed: 0, warned: 0, ended: false }
     this.runs.set(id, run)
     this.line(run, 'info', `${view.trigger === 'manual' ? 'Sync' : 'Auto sync'} ${req.direction} on ${view.pod_name} queued${req.paths ? `: ${req.paths.length} files` : ''}`)
-    return { run_id: id, event: (e) => { try { this.onEvent(run, e) } catch { /* the registry never breaks a sync */ } }, end: (r, error) => { try { this.finish(run, r, error) } catch { /* ditto */ } } }
+    return { run_id: id, onCancel: (fn) => { run.cancel = fn }, event: (e) => { try { this.onEvent(run, e) } catch { /* the registry never breaks a sync */ } }, end: (r, error) => { try { this.finish(run, r, error) } catch { /* ditto */ } } }
   }
 
   private line(run: Run, level: Line['level'], text: string, path?: string): void {
@@ -206,6 +207,14 @@ export class Registry {
   // ----- the reads -----
 
   /** The runs in flight, answered from memory. */
+  /** Cancel a run in flight (the Queue's and the banner's Cancel, and the MCP tool's): its copies stop, it ends as cancelled and nothing already sent is removed. `cancelled: false` when it is not running any more (it ended meanwhile). */
+  cancel(runId: string): { run_id: string; cancelled: boolean } {
+    const run = this.runs.get(runId)
+    if (!run || run.ended || !run.cancel) return { run_id: runId, cancelled: false }
+    this.line(run, 'warn', 'Cancel requested')
+    try { run.cancel() } catch { /* the run is ending anyway */ }
+    return { run_id: runId, cancelled: true }
+  }
   active(): { items: ActiveRun[] } { return { items: [...this.runs.values()].map((r) => ({ ...r.view, steps: r.view.steps.map((s) => ({ ...s })), current_files: r.view.current_files.map((f) => ({ ...f })), recent_files: [...r.view.recent_files] })) } }
   /** The finished runs, newest first. */
   recent(podId?: string, limit = 20): FinishedRun[] { return this.finished.filter((r) => !podId || r.pod_id === podId).slice(0, Math.max(1, Math.min(limit, MAX_INDEX))) }

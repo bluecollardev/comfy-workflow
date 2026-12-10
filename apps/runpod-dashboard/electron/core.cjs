@@ -179,6 +179,7 @@ const TABLE = {
     active: (c) => c.syncruns.registry.active(),
     recent: (c, podId, limit) => c.syncruns.registry.recent(podId || undefined, limit ? Number(limit) : 20),
     log: (c, runId, o) => c.syncruns.registry.log(String(runId || ''), o || {}),
+    cancel: (c, runId) => c.syncruns.registry.cancel(String(runId || '')),   // docs/ADR-099: any run in flight, a person's or Auto sync's
     watch: (c) => c.autosync.watch(),
   },
   videopreview: {   // docs/ADR-083: an H.264 preview copy of a video the viewer cannot play, made by ffmpeg on this PC
@@ -190,7 +191,7 @@ const TABLE = {
   },
   storage: {   // docs/ADR-063 Storage adapters: S3-compatible places files go to (publish mirrors) and come from; Wasabi and your own are records, never code
     list: (c) => c.storage.list(),
-    save: (c, o) => c.storage.save(o || {}),   // a destination and its keys are entered by a person in the window
+    save: (c, o) => c.storage.save(o || {}),   // a destination is entered by a person in the window; the MCP sets only the keys (storage_adapters set_keys)
     setEnabled: (c, id, on) => c.storage.setEnabled(String(id || ''), !!on),
     remove: (c, id) => c.storage.remove(String(id || '')),
     reorder: (c, ids) => c.storage.reorder(ids),
