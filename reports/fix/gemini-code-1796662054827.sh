@@ -1,0 +1,1 @@
+find /workspace -maxdepth 6 \( -name "*.dpx" -o -name "*.npy" -o -name "*.pt" -o -name "*.exr" \) -size 0 -ls
