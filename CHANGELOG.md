@@ -3,7 +3,7 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## v1.11.17 (unreleased)
+## v1.11.17 (2026-12-10)
 
 - **Released with the gate skipped** on Lucas's say-so ("patch release skip tests", 2026-12-10; `.gate/skips.log`). Nothing in this release has been through `./start.sh test`.
 - **feat(queue): every item in the Queue can be cancelled** ([ADR-099](./docs/ADR-099-every-queue-item-can-be-cancelled.md)). Auto sync's runs (a banner push or pull) had no Cancel anywhere; the sync run registry now stops any run in flight (`syncs.cancel`, MCP `sync_runs` action `cancel`). Cancel is on the Queue Overview's sync, volume-job and publish-child rows, on the Sync explorer's cards and on Auto sync's banner row. A cancelled auto run is no longer reported "done" and is not retried by itself.
