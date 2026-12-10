@@ -201,6 +201,15 @@ test.describe('Sync logs', () => {
 })
 
 test.describe('Sync explorer', () => {
+  test('active folder push with no counted total says "N file(s) so far", never "of 0 files"', async ({ page, api }) => {
+    setSyncs(api, { active: [active({ direction: 'push', files_done: 97, files_total: 0, bytes_done: 0, bytes_total: 0, eta_s: null })], watch: watchState() })
+    await page.goto('/')
+    const q = await openQueue(page)
+    const nums = q.getByTestId('queue-syncs').getByTestId('syncs-card').getByTestId('syncs-numbers')
+    await expect(nums).toContainText('97 file(s) so far')
+    await expect(nums).not.toContainText('of 0')
+  })
+
   test('active sync: pod, direction, trigger, state, overall bar with percent, numbers, streams, steps', async ({ page, api }) => {
     setSyncs(api, { active: [active()], watch: watchState() })
     await page.goto('/')

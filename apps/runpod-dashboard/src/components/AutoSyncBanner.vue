@@ -62,7 +62,7 @@ import { openSyncForPod } from '../utils/syncfor'
 import { useAutosyncStore } from '../stores/autosync'
 import { usePodsStore } from '../stores/pods'
 import { useToastStore } from '../stores/toast'
-import { fmtBytes, fmtRate, percent, visible } from '../utils/autosync'
+import { fmtBytes, fmtRate, hasTotal, percent, visible } from '../utils/autosync'
 import { t } from '../i18n'
 
 const DONE_MS = 8000   // a test shortens it: window.__autosyncDoneMs
@@ -91,7 +91,7 @@ const icon = (it) => ({ done: 'fa-solid fa-circle-check', error: 'fa-solid fa-tr
 const label = (it) => (it.direction === 'push' ? 'push' : 'pull')
 function text(it) {
   if (it.state === 'syncing') {
-    const parts = [t(`autosync.${label(it)}Progress`), t('autosync.files', { done: it.files_done ?? 0, total: it.files_total ?? 0 })]
+    const parts = [t(`autosync.${label(it)}Progress`), hasTotal(it.files_total) ? t('autosync.files', { done: it.files_done ?? 0, total: it.files_total }) : t('autosync.filesSoFar', { done: it.files_done ?? 0 })]
     if (it.bytes_total) parts.push(t('autosync.bytes', { done: fmtBytes(it.bytes_done), total: fmtBytes(it.bytes_total) }))
     if (fmtRate(it.rate_bps)) parts.push(fmtRate(it.rate_bps))
     if (it.current) parts.push(it.current)

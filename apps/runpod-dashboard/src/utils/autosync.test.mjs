@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fmtBytes, fmtRate, percent, visible, isActive } from './autosync.js'
+import { fmtBytes, fmtRate, percent, visible, isActive, hasTotal } from './autosync.js'
 
 test('fmtBytes: binary units, one decimal above bytes, empty when unknown', () => {
   assert.equal(fmtBytes(0), '0 B')
@@ -37,4 +37,13 @@ test('isActive: waiting, syncing and needs_approval keep the fast poll', () => {
   assert.equal(isActive({ state: 'syncing' }), true)
   assert.equal(isActive({ state: 'done' }), false)
   assert.equal(isActive({ state: 'error' }), false)
+})
+
+test('hasTotal: a folder push does not count its files up front, so a total of 0 (or missing) is unknown, not "0 files"', () => {
+  assert.equal(hasTotal(25), true)
+  assert.equal(hasTotal('25'), true)
+  assert.equal(hasTotal(0), false)
+  assert.equal(hasTotal(undefined), false)
+  assert.equal(hasTotal(null), false)
+  assert.equal(hasTotal(NaN), false)
 })
