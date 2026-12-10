@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## Unreleased
+
+- **fix(image): a round pack that cannot import is not linked into ComfyUI** ([ADR-040](./docs/ADR-040-node-packs-shipped-with-a-round.md) amendment 2026-12-10). The `IMPORT FAILED` lines for `ComfyUI-LTXVideo-5122208afffb8f6f` and `fal-api-v2.5.0` were an incomplete round copy of a pack the image already runs (the LTX nodes were registered; the broken copy added none). `round-nodes.sh` now checks the pack's `__init__.py` and its module-level relative imports and says why it left a pack out. Needs a new image to reach pods.
+
 ## v1.11.17 (2026-12-10)
 
 - **Released with the gate skipped** on Lucas's say-so ("patch release skip tests", 2026-12-10; `.gate/skips.log`). Nothing in this release has been through `./start.sh test`.
