@@ -190,7 +190,7 @@ const TABLE = {
   },
   storage: {   // docs/ADR-063 Storage adapters: S3-compatible places files go to (publish mirrors) and come from; Wasabi and your own are records, never code
     list: (c) => c.storage.list(),
-    save: (c, o) => c.storage.save(o || {}),   // a destination and its keys are entered by a person in the window
+    save: (c, o) => c.storage.save(o || {}),   // a destination is entered by a person in the window; the MCP sets only the keys (storage_adapters set_keys)
     setEnabled: (c, id, on) => c.storage.setEnabled(String(id || ''), !!on),
     remove: (c, id) => c.storage.remove(String(id || '')),
     reorder: (c, ids) => c.storage.reorder(ids),

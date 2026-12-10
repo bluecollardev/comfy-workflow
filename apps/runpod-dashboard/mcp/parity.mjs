@@ -26,7 +26,7 @@ export const PARITY = {
   'volumesync.plan': 'volume_sync', 'volumesync.planStatus': 'volume_sync', 'volumesync.cancelPlan': 'volume_sync', 'volumesync.start': 'volume_sync', 'volumesync.status': 'volume_sync', 'volumesync.cancel': 'volume_sync', 'volumesync.retry': 'volume_sync',
   'bucketsync.plan': 'bucket_sync', 'bucketsync.planStatus': 'bucket_sync', 'bucketsync.cancelPlan': 'bucket_sync', 'bucketsync.start': 'bucket_sync', 'bucketsync.status': 'bucket_sync', 'bucketsync.cancel': 'bucket_sync', 'bucketsync.retry': 'bucket_sync',
   'sourcesync.plan': 'source_sync', 'sourcesync.planStatus': 'source_sync', 'sourcesync.cancelPlan': 'source_sync', 'sourcesync.start': 'source_sync', 'sourcesync.status': 'source_sync', 'sourcesync.cancel': 'source_sync', 'sourcesync.retry': 'source_sync',
-  'storage.save': "window: where files go and which keys sign it is entered by a person in Configuration > Adapters; an agent never sets a destination (docs/ADR-063)",
+  'storage.save': "window: where files go (bucket, endpoint, region, directory) is entered by a person in Configuration > Adapters; an agent never sets a destination. The keys that sign it can be set with storage_adapters set_keys (docs/ADR-063, amendment 2026-12-10)",
   'videopreview.make': "window: a preview copy of a video the viewer cannot play is a person's click (docs/ADR-083); an agent reads the file itself", 'videopreview.clear': 'window: clears the preview cache (docs/ADR-083)',
   'localoutputs.browse': "window: the Outputs window's Local source; this PC's output folder is on the agent's own disk too",
   'storage.setDefault': 'storage_adapters', 'storage.reorder': "window: the order of the cards is dragged by a person",

@@ -874,6 +874,33 @@ test('run_report and run_analysis read, and a send is refused without a name, a 
   assert.equal(none.result.isError, true); assert.match(textOf(none), /No analysis is kept/)
 })
 
+test('storage_adapters set_keys: replaces the keys of Wasabi or your own, changes nothing else, and returns no secret', async () => {
+  const rec = (id, name) => ({ id, name, endpoint: 'https://s3.ap-southeast-1.wasabisys.com', region: 'ap-southeast-1', bucket: `${id}-bkt`, prefix: 'p/', enabled: true, access_key_id: 'AKIAOLDKEY0001', secret_access_key: 'old-secret-0000000000', events: ['generated'] })
+  writeFileSync(join(dir, 'storage-adapters.json'), JSON.stringify({ flags: {}, adapters: [rec('wasabi', 'Wasabi'), rec('extra-bucket', 'Extra bucket')], default: 'wasabi' }))
+  const stored = () => JSON.parse(readFileSync(join(dir, 'storage-adapters.json'), 'utf8')).adapters
+  const noId = await call('storage_adapters', { action: 'set_keys', access_key_id: 'AKIANEWKEY0002', secret_access_key: 'new-secret-1111111111' })
+  assert.equal(noId.result.isError, true); assert.match(textOf(noId), /id is needed/)
+  const noSecret = await call('storage_adapters', { action: 'set_keys', id: 'wasabi', access_key_id: 'AKIANEWKEY0002' })
+  assert.equal(noSecret.result.isError, true); assert.match(textOf(noSecret), /both needed/)
+  const noKeyId = await call('storage_adapters', { action: 'set_keys', id: 'wasabi', secret_access_key: 'new-secret-1111111111' })
+  assert.equal(noKeyId.result.isError, true); assert.match(textOf(noKeyId), /both needed/)
+  const publish = await call('storage_adapters', { action: 'set_keys', id: 'publish-s3', access_key_id: 'AKIANEWKEY0002', secret_access_key: 'new-secret-1111111111' })
+  assert.equal(publish.result.isError, true); assert.match(textOf(publish), /edited where its values live/)
+  const unknown = await call('storage_adapters', { action: 'set_keys', id: 'nope', access_key_id: 'AKIANEWKEY0002', secret_access_key: 'new-secret-1111111111' })
+  assert.equal(unknown.result.isError, true); assert.match(textOf(unknown), /no storage adapter nope/)   // keys alone never create a storage
+  assert.equal(stored().some((a) => a.id === 'nope'), false)
+  const bad = await call('storage_adapters', { action: 'set_keys', id: 'wasabi', access_key_id: 'short', secret_access_key: 'new-secret-1111111111' })
+  assert.equal(bad.result.isError, true); assert.match(textOf(bad), /access_key_id looks wrong/)
+  assert.equal(stored().find((a) => a.id === 'wasabi').access_key_id, 'AKIAOLDKEY0001')   // every refusal left the keys alone
+  const ok = await call('storage_adapters', { action: 'set_keys', id: 'wasabi', access_key_id: 'AKIANEWKEY0002', secret_access_key: 'new-secret-1111111111' })
+  assert.notEqual(ok.result.isError, true)
+  const w = stored().find((a) => a.id === 'wasabi')
+  assert.equal(w.access_key_id, 'AKIANEWKEY0002'); assert.equal(w.secret_access_key, 'new-secret-1111111111')
+  assert.deepEqual({ bucket: w.bucket, endpoint: w.endpoint, region: w.region, prefix: w.prefix, enabled: w.enabled }, { bucket: 'wasabi-bkt', endpoint: 'https://s3.ap-southeast-1.wasabisys.com', region: 'ap-southeast-1', prefix: 'p/', enabled: true })   // only the keys moved
+  assert.equal(stored().find((a) => a.id === 'extra-bucket').access_key_id, 'AKIAOLDKEY0001')   // the other storage is untouched
+  assert.doesNotMatch(textOf(ok), /new-secret-1111111111|AKIANEWKEY0002|old-secret/); assert.match(textOf(ok), /0002/)   // no secret and no full ID back, only the last four
+})
+
 test('storage_adapters remove: a storage you added goes, with a named yes; the built-in and the default stay', async () => {
   const rec = (id, name) => ({ id, name, endpoint: '', region: 'us-east-1', bucket: `${id}-bkt`, prefix: '', enabled: false, access_key_id: 'AKIATEST', secret_access_key: 'secret-test', events: [] })
   writeFileSync(join(dir, 'storage-adapters.json'), JSON.stringify({ flags: {}, adapters: [rec('wasabi', 'Wasabi'), rec('extra-bucket', 'Extra bucket')], default: 'wasabi' }))
