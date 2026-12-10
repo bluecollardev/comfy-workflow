@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## Unreleased
+
+- **chore(nodes): pin comfy-node-packs `packs-2026-12-10`** (`ef076fb`): adds Binc's v033 non-NF runtime as two packs, both kept, `ComfyUI-Canal-NonNF-v033` (V033DepthAnythingV2, V033FrameRange, V033Curve, V033FractionalRIFE, OCIO nodes that take `config_path`) and `ComfyUI-V033-Finishing-Nodes` (the four V033 nodes only). `build.sh` stages every non-ShotPipe pack, so the next image carries both. Both define the four V033 node names with identical code; `OCIOVAEEncode`, `OCIORead`, `OCIOWrite` and `OCIOColorSpace` in the first differ from `ComfyUI-OCIO`'s, and ComfyUI keeps whichever pack loads last (`os.listdir` order). Not tested on a pod.
+
 ## v1.11.17 (2026-12-10)
 
 - **Released with the gate skipped** on Lucas's say-so ("patch release skip tests", 2026-12-10; `.gate/skips.log`). Nothing in this release has been through `./start.sh test`.
