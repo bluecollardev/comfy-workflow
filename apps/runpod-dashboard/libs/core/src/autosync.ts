@@ -208,6 +208,8 @@ function transientFail(rt: Rt, podId: string, e: unknown): boolean {
   Object.assign(rt.item, { state: 'waiting', summary: WAITING_STORAGE, error: '' })
   return true
 }
+/** A run the person cancelled (Cancel in the Queue or on the banner): shown like a stop (Retry, Dismiss), never tried again by itself; Retry (syncNow) clears the hold. */
+function cancelled(rt: Rt, message: string): void { fail(rt, message); rt.retryAt = Number.MAX_SAFE_INTEGER }
 function fail(rt: Rt, message: string, current = ''): void {
   const it = rt.item
   it.state = 'error'; it.error = message; it.current = current || it.current; it.finished_at = iso(deps.now()); it.pending_bytes = 0
@@ -412,11 +414,11 @@ async function execute(rt: Rt, podId: string, cursorKey: string, held: Held): Pr
   }
   const sizes: Record<string, number> = {}
   for (const f of files) sizes[f.path] = f.bytes
-  let thrown = ''
+  let thrown = '', byPerson = false
   try {
     const r = await deps.run({ pod_id: podId, direction: 'pull', paths: files.map((f) => f.path), path_sizes: sizes, existing: 'size', trigger: held.trigger, ...(held.note ? { note: held.note } : {}) }, send, ac.signal)
     if (r.code && r.message) thrown = r.message   // disk_full on this PC: the same words as the Sync window
-    else if (r.cancelled && !stalled) thrown = 'The pull was cancelled.'
+    else if (r.cancelled && !stalled) { thrown = 'The pull was cancelled.'; byPerson = true }
   } catch (e) { thrown = (e as Error).message } finally { clearInterval(watchdog) }
   if (stalled) thrown = `No progress for ${Math.round(STALL_MS / 60000)} minutes: the pull was stopped (it is tried again in ${Math.round(RETRY_MS / 60000)} minutes).`
   // what actually landed, whatever the exit codes said
@@ -439,6 +441,7 @@ async function execute(rt: Rt, podId: string, cursorKey: string, held: Held): Pr
     missing.sort()
     const why = thrown || (problems[0] ?? '')
     fail(rt, `${missing.length ? `${plural(missing.length, 'file')} of ${total} did not arrive` : 'The pull failed'}${why ? `: ${why}` : ''}`, missing[0] ?? '')
+    if (byPerson) rt.retryAt = Number.MAX_SAFE_INTEGER   // cancelled by the person: not tried again at the next tick
     it.files_done = Math.max(it.files_done, n); it.summary = n ? `Pulled ${plural(n, 'file')} before it stopped` : ''
     for (const p of asQueued(files, missing)) rt.queued.set(p, 0)
   } else {
@@ -575,6 +578,7 @@ export async function pushFiles(podId: string, paths: string[]): Promise<number>
         if (e.kind === 'file' && e.path) { started++; it.current = e.path.split('/').pop() || e.path; it.files_done = Math.max(it.files_done, Math.min(total, started)) }
         else if (e.kind === 'progress') { if (e.run_bytes_done !== undefined) it.bytes_done = Math.max(it.bytes_done, Math.min(bytes, e.run_bytes_done)); if (e.rate_bps !== undefined) it.rate_bps = e.rate_bps }
       }, ac.signal)
+      if (r.cancelled) { cancelled(rt, 'The push was cancelled.'); it.summary = it.files_done ? `Pushed ${plural(it.files_done, 'file')} before it was cancelled` : ''; return }
       if (r.failed) throw new Error(`${plural(r.failed, 'folder')} failed to push`)
       it.state = 'done'; it.files_done = total; it.bytes_done = bytes; it.finished_at = iso(deps.now()); rt.lastPushAt = it.finished_at
       it.summary = `Pushed ${plural(total, 'file')} (${fmt(bytes)}) to ${[...new Set(send.map((f) => `${f.path.split('/')[0]}/`))].join(', ')}`
@@ -626,6 +630,7 @@ export async function pushFolders(podId: string): Promise<number> {
         else if (e.kind === 'line' && e.streams) it.streams = e.streams
         else if (e.kind === 'progress') { if (e.run_bytes_done !== undefined) it.bytes_done = Math.max(it.bytes_done, e.run_bytes_done); if (e.rate_bps !== undefined) it.rate_bps = e.rate_bps }
       }, ac.signal)
+      if (r.cancelled) { cancelled(rt, 'The folder push was cancelled.'); it.summary = it.files_done ? `Pushed ${plural(it.files_done, 'file')} before it was cancelled` : ''; return }
       if (r.failed) throw new Error(`${plural(r.failed, 'folder')} failed to push`)
       it.state = 'done'; it.finished_at = iso(deps.now()); rt.lastPushAt = it.finished_at; it.summary = `Pushed ${keys.join(', ')} (what the volume lacked)`
     } catch (e) { fail(rt, `Folder push failed: ${(e as Error).message}`) } finally { rt.abort = undefined; rt.busy = false; if (vol && folderPushing.get(vol) === podId) folderPushing.delete(vol) }

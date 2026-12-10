@@ -884,6 +884,7 @@ export async function run(request: SyncRequest, send: (e: SyncEvent) => void, si
   const seen = (e: SyncEvent) => { if (e.text) noteS3(e.text); if (e.kind === 'step' && e.streams) streams = Math.max(streams, e.streams); else if (e.kind === 'file') moved++; else if (e.kind === 'progress' && e.run_bytes_done !== undefined) movedBytes = Math.max(movedBytes, e.run_bytes_done); else if (e.kind === 'delete' && e.state === 'removed') deleted.push({ path: `${e.key}/${e.path}`, bytes: Number(e.bytes ?? 0) }); reg.event(e); send(e) }
   // visible to the other processes while it runs (the Queue shows an MCP-started sync), and cancellable from them
   const ac = new AbortController(), fwd = () => ac.abort(); if (signal.aborted) ac.abort(); else signal.addEventListener('abort', fwd, { once: true })
+  reg.onCancel(() => ac.abort())   // the Queue's Cancel on this run (syncruns.ts Registry.cancel): the same stop as the Sync window's
   const who = history.currentOrigin(), origin: jobsregistry.Origin = auto ? 'auto-publish' : who?.source === 'mcp' ? 'mcp' : 'window'
   const stopTrack = jobsregistry.track({ id: `sync-${request.pod_id ?? 'local'}-${Date.parse(started).toString(36)}`, kind: 'sync', trigger: request.trigger ?? 'manual', origin: origin === 'auto-publish' ? 'script' : origin, ...(origin === 'mcp' && who?.client ? { client: who.client } : {}), label: what, started_at: started, view: () => ({ state: 'syncing' }), pods: () => request.pod_id ? [request.pod_id] : [], cancel: () => ac.abort() })
   try {

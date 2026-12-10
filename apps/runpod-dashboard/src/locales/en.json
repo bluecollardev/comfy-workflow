@@ -2889,6 +2889,7 @@
   },
   "syncs": {
     "title": "Syncs",
+    "cancel": "Cancel",
     "noneRunning": "No syncs running",
     "old": "Restart the app to use the sync explorer",
     "error": "Could not read the syncs: {why}",
@@ -2985,6 +2986,7 @@
     "saved": "Saved",
     "needName": "Auto sync needs the name of who says yes",
     "last": "Auto sync: {summary}",
+    "cancel": "Cancel",
     "pause": "Pause auto sync",
     "resume": "Resume",
     "paused": "Auto sync is paused.",

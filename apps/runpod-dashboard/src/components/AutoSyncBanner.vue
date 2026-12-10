@@ -39,6 +39,7 @@
           <BButton size="sm" variant="outline-danger" data-testid="autosync-retry" @click="run(() => auto.syncNow(it.pod_id))">{{ $t('autosync.retry') }}</BButton>
           <BButton size="sm" variant="outline-secondary" data-testid="autosync-dismiss" @click="run(() => auto.dismiss(it.pod_id))">{{ $t('autosync.dismiss') }}</BButton>
         </template>
+        <BButton v-if="it.state === 'syncing'" size="sm" variant="outline-warning" data-testid="autosync-cancel" @click="run(() => syncs.cancelPod(it.pod_id))">{{ $t('autosync.cancel') }}</BButton>
         <BButton v-if="it.state !== 'error' && it.state !== 'needs_approval'" size="sm" variant="outline-secondary" data-testid="autosync-hide" :aria-label="$t('autosync.hide')" :title="$t('autosync.hide')" @click="hide(it)"><i class="fa-solid fa-xmark"></i></BButton>
         <BButton v-if="expanded && n === 0 && quiet.length > GROUP_AT" size="sm" variant="outline-secondary" data-testid="autosync-collapse" @click="expanded = false">{{ $t('autosync.collapse') }}</BButton>
         <a v-if="n === 0 && !grouped" href="#" class="text-nowrap" data-testid="autosync-pause" @click.prevent="run(() => auto.pause(!auto.paused))">{{ auto.paused ? $t('autosync.resume') : $t('autosync.pause') }}</a>
@@ -60,6 +61,7 @@
 import { computed, ref } from 'vue'
 import { openSyncForPod } from '../utils/syncfor'
 import { useAutosyncStore } from '../stores/autosync'
+import { useSyncsStore } from '../stores/syncs'
 import { usePodsStore } from '../stores/pods'
 import { useToastStore } from '../stores/toast'
 import { fmtBytes, fmtRate, hasTotal, percent, visible } from '../utils/autosync'
@@ -67,6 +69,7 @@ import { t } from '../i18n'
 
 const DONE_MS = 8000   // a test shortens it: window.__autosyncDoneMs
 const auto = useAutosyncStore()
+const syncs = useSyncsStore()
 const pods = usePodsStore()
 const toast = useToastStore()
 const doneMs = () => (typeof window !== 'undefined' && Number(window.__autosyncDoneMs)) || DONE_MS

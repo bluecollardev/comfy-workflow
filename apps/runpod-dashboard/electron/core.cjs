@@ -179,6 +179,7 @@ const TABLE = {
     active: (c) => c.syncruns.registry.active(),
     recent: (c, podId, limit) => c.syncruns.registry.recent(podId || undefined, limit ? Number(limit) : 20),
     log: (c, runId, o) => c.syncruns.registry.log(String(runId || ''), o || {}),
+    cancel: (c, runId) => c.syncruns.registry.cancel(String(runId || '')),   // docs/ADR-099: any run in flight, a person's or Auto sync's
     watch: (c) => c.autosync.watch(),
   },
   videopreview: {   // docs/ADR-083: an H.264 preview copy of a video the viewer cannot play, made by ffmpeg on this PC
