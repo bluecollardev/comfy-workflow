@@ -345,6 +345,7 @@ All of `docs/`: <https://github.com/bluecollardev/comfy-workflow/tree/develop/do
 | [`docs/ADR-096-blocking-mcp-tools.md`](docs/ADR-096-blocking-mcp-tools.md) | Blocking MCP tools from Connect > MCP |
 | [`docs/ADR-097-a-separate-models-volume.md`](docs/ADR-097-a-separate-models-volume.md) | Proposed: a protected volume for models, and the one-volume-per-pod limit |
 | [`docs/ADR-098-clearing-depth-working-passes.md`](docs/ADR-098-clearing-depth-working-passes.md) | Off by default: after a successful run, remove a depth cache's working passes from the volume |
+| [`docs/ADR-101-canalv2-volume-tree-and-pack-folders.md`](docs/ADR-101-canalv2-volume-tree-and-pack-folders.md) | The CANALV2 volume tree (project first), the `_incoming` / `_library` / `_superseded` folders inside a pack, the v050a round Bryn staged, and what was built and tested for it |
 | [`docs/ISSUES-2026-12-08-sync-and-mcp.md`](docs/ISSUES-2026-12-08-sync-and-mcp.md) | Outputs not arriving on this PC, and agents going around the MCP: what was found |
 | [`docs/DECISIONS-2026-12-08.md`](docs/DECISIONS-2026-12-08.md) | What was decided, proposed and left open on 2026-12-08 |
 | [`docs/CANALV2-V020-NOTES-2026-12-07.md`](docs/CANALV2-V020-NOTES-2026-12-07.md) | Client job: the v020 review videos, frame counts against the EDL, errors and warnings with their state, questions open |
@@ -401,6 +402,7 @@ All of `docs/`: <https://github.com/bluecollardev/comfy-workflow/tree/develop/do
 | [`apps/comfy-app/README.md`](apps/comfy-app/README.md) | The ComfyUI server project: what is upstream and what is ours (`check.sh`), running from a fresh clone, the Docker image, pointing the `comfy` CLI at it, targets and open approvals. |
 | [`apps/runpod-dashboard/README.md`](apps/runpod-dashboard/README.md) | The Vue dashboard for the pod manager: features, architecture, API integration, dev and production builds, the Electron desktop app. |
 | [`apps/runpod-dashboard/COMPONENTS.md`](apps/runpod-dashboard/COMPONENTS.md) | Component-by-component reference for the dashboard UI, styling conventions and the Electron packaging. |
+| [`docs/AVAILABILITY-REPORT.md`](docs/AVAILABILITY-REPORT.md) | `./start.sh availability`: a PDF of every card type in every RunPod datacenter (available + unavailable = total), the pod sizes (1, 2, 4, 8 GPUs) RunPod will place now, S3-compatible datacenters first and the rest greyed out; read-only. What RunPod does not report (physical GPU counts) and how to read the numbers. |
 
 ### Testing
 
@@ -418,6 +420,7 @@ All of `docs/`: <https://github.com/bluecollardev/comfy-workflow/tree/develop/do
 | [`shared/governance/README.md`](shared/governance/README.md) | Governance for agents: Binc's 33 policy pages, workflow rules and operator brief copied in by `sync.sh` with a manifest, precedence between their rules and ours, what Claude Code loads automatically, and the hook that blocks writes into the mirror. |
 | [`docs/MOUNT-POINTS.md`](docs/MOUNT-POINTS.md) | Every path the project assumes, from a scan of the whole tree: the three real mounts and how each runtime (binc-PC, Mac, Compose/Swarm, RunPod) makes them resolve; what is legacy, what is not a mount; the data version in `shared/shapes/mount-points.json`. |
 | [`docs/CANALV2-STRUCTURE.md`](docs/CANALV2-STRUCTURE.md) | Binc's CANALV2 tree explained: the numbered top level, the fixed shot-folder shape, how a shot moves from inbox to delivery, naming and versioning in short, what lives outside the root on binc-PC, and why the tree is read-only for us. |
+| [`docs/CANALV2-VOLUME-CONTRACT.md`](docs/CANALV2-VOLUME-CONTRACT.md) | The volume contract for Binc and Bryn: project-first folders under `comfy-shared`, rounds and graph names, free relative paths for inputs and outputs, node packs and how the loader treats them, how a v051 release is placed, what is decided, built and open |
 | [`docs/PROMPTS.md`](docs/PROMPTS.md) | Where every kind of prompt is: the ComfyUI graphs (what ComfyUI calls a prompt) by location, count and format; the Gemini 3 Pro Image text prompts beside each generated paint patch; and the agent briefs, policies and job queue in Binc's tree. |
 | [`projects/README.md`](projects/README.md) | Inventory of the ignored client trees under `projects/desktop/`: the CANALV2 VFX job (shots, scripts, node packs, tracker) and the ComfyUI-Shared input/output/models folders. |
 | [`NEXT-STEPS.md`](NEXT-STEPS.md) | Plan for importing the CANALV2 shot graphs into this repo, plus open items including what still needs Binc's approval. |

@@ -116,7 +116,10 @@ export async function startPrefix(volumeId: string, ctx: OutputCtx, opts: ListOp
   if (!hasShot && !hasRound) return { prefix: '' }
   const top = (await volumeround.listPrefix(volumeId, OUTPUT_ROOT, { recursive: false }, opts)).filter((k) => k.key.endsWith('/')).map((k) => k.key.slice(OUTPUT_ROOT.length + 1, -1)).sort()
   // every top-level folder is a candidate (a volume holds dozens: the round's folder is usually under one that does not carry its name, e.g. canalv2-production); the ones named like the round go first, the rest are read eight at a time
-  const ordered = [...top.filter((t) => !t.startsWith('.') && round && t.includes(round)), ...top.filter((t) => !t.startsWith('.') && !(round && t.includes(round))).reverse()]
+  // the volume source names a round with its project folder (`canalv2/<round>`, ADR-073; docs/CANALV2-VOLUME-CONTRACT.md): its outputs are then at output/<project>/<round>/
+  const cut = hasRound ? round.indexOf('/') : -1, project = cut > 0 ? round.slice(0, cut) : '', bare = cut > 0 ? round.slice(cut + 1) : round
+  const named = (t: string) => !!bare && t.includes(bare)
+  const ordered = [...(project && top.includes(project) ? [project] : []), ...top.filter((t) => t !== project && !t.startsWith('.') && named(t)), ...top.filter((t) => t !== project && !t.startsWith('.') && !named(t)).reverse()]
   const subs = new Map<string, string[]>()
   const subOf = async (t: string) => { if (!subs.has(t)) subs.set(t, (await volumeround.listPrefix(volumeId, `${OUTPUT_ROOT}/${t}`, { recursive: false }, opts)).map((k) => k.key)); return subs.get(t)! }
   const firstWith = async (want: (t: string, keys: string[]) => boolean): Promise<string | null> => {
@@ -127,13 +130,13 @@ export async function startPrefix(volumeId: string, ctx: OutputCtx, opts: ListOp
     return null
   }
   if (hasRound) {
-    const t = await firstWith((t, keys) => keys.includes(`${OUTPUT_ROOT}/${t}/${round}/`))
+    const t = await firstWith((t, keys) => keys.includes(`${OUTPUT_ROOT}/${t}/${bare}/`))
     if (t) {
       if (hasShot) {
-        const inner = (await volumeround.listPrefix(volumeId, `${OUTPUT_ROOT}/${t}/${round}`, { recursive: false }, opts)).map((k) => k.key)
-        if (inner.includes(`${OUTPUT_ROOT}/${t}/${round}/${shot}/`)) return { prefix: `${t}/${round}/${shot}`, note: `Started in ${t}/${round}/${shot}, the pod's round and shot.` }
+        const inner = (await volumeround.listPrefix(volumeId, `${OUTPUT_ROOT}/${t}/${bare}`, { recursive: false }, opts)).map((k) => k.key)
+        if (inner.includes(`${OUTPUT_ROOT}/${t}/${bare}/${shot}/`)) return { prefix: `${t}/${bare}/${shot}`, note: `Started in ${t}/${bare}/${shot}, the pod's round and shot.` }
       }
-      return { prefix: `${t}/${round}`, note: `Started in ${t}/${round}, the pod's round.` }
+      return { prefix: `${t}/${bare}`, note: `Started in ${t}/${bare}, the pod's round.` }
     }
   }
   if (hasRound) {
