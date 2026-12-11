@@ -8,6 +8,7 @@
  * sign the read; the keys and the signature stay in the main process. Nothing here writes, renames or deletes on the volume.
  */
 import { CoreError, bad } from './errors.js'
+import { isOcio } from './ocionodes.js'
 import * as comfyruns from './comfyruns.js'
 import * as imports from './imports.js'
 import * as mounts from './mounts.js'
@@ -176,7 +177,7 @@ async function writtenFolder(volumeId: string, round: string, opts: ListOpts): P
 export function graphColourOf(text: string): string {
   try {
     const g = JSON.parse(text), nodes = [...(g.nodes ?? []), ...(g.definitions?.subgraphs ?? []).flatMap((s: { nodes?: unknown[] }) => s.nodes ?? [])] as { type?: string; mode?: number; widgets_values?: unknown[] }[]
-    return [...new Set(nodes.filter((n) => n.type === 'OCIOWrite' && !n.mode && n.widgets_values?.[3] === 'sequence').map((n) => String(n.widgets_values?.[2] ?? '').trim()).filter(Boolean))].join(', ')
+    return [...new Set(nodes.filter((n) => isOcio(n.type, 'OCIOWrite') && !n.mode && n.widgets_values?.[3] === 'sequence').map((n) => String(n.widgets_values?.[2] ?? '').trim()).filter(Boolean))].join(', ')
   } catch { return '' }
 }
 const colourCache = new Map<string, { at: number; colours: Record<string, string> }>()

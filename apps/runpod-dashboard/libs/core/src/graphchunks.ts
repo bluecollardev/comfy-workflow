@@ -15,6 +15,7 @@
  * Pure over injected deps: no pod is touched here.
  */
 import { CoreError } from './errors.js'
+import { isOcio } from './ocionodes.js'
 
 export const DEFAULT_CHUNK_FRAMES = 50
 export const DEFAULT_PAD = 8
@@ -34,7 +35,7 @@ const WRITE = { first: 9, last: 10, startNumber: 11, sourceStart: 12, folder: 15
 /** The frame window and the numbering a graph has now. Throws when it is not the one-read, one-write shape the planner understands. */
 export function describeGraph(ui: unknown): GraphWindow {
   if (!isUi(ui)) throw new CoreError(422, 'Not a UI graph (no nodes): chunking edits the Workflows panel format.')
-  const reads = ui.nodes.filter((n) => n.type === 'OCIORead'), writes = ui.nodes.filter((n) => n.type === 'OCIOWrite')
+  const reads = ui.nodes.filter((n) => isOcio(n.type, 'OCIORead')), writes = ui.nodes.filter((n) => isOcio(n.type, 'OCIOWrite'))
   if (reads.length !== 1 || writes.length !== 1) throw new CoreError(422, `Chunking needs exactly one OCIORead and one OCIOWrite; this graph has ${reads.length} and ${writes.length}.`)
   const r = reads[0].widgets_values ?? [], w = writes[0].widgets_values ?? []
   if (r[1] !== 'video') throw new CoreError(422, `OCIORead frame_mode is ${JSON.stringify(r[1])}: only video windows are chunked.`)
@@ -119,7 +120,7 @@ export function narrowGraph(ui: unknown, c: GraphChunk): UiGraph {
 /** The same for an API graph (inputs by name), in place on a copy. */
 export function narrowApi(api: Record<string, unknown>, c: GraphChunk, sourceStart = 1): Record<string, unknown> {
   const copy = JSON.parse(JSON.stringify(api)) as Record<string, { class_type?: string; inputs: Record<string, unknown> }>
-  const reads = Object.values(copy).filter((n) => n?.class_type === 'OCIORead'), writes = Object.values(copy).filter((n) => n?.class_type === 'OCIOWrite')
+  const reads = Object.values(copy).filter((n) => isOcio(n?.class_type, 'OCIORead')), writes = Object.values(copy).filter((n) => isOcio(n?.class_type, 'OCIOWrite'))
   if (reads.length !== 1 || writes.length !== 1) throw new CoreError(422, `Chunking needs exactly one OCIORead and one OCIOWrite; this API graph has ${reads.length} and ${writes.length}.`)
   reads[0].inputs.start_frame = c.readFirst; reads[0].inputs.end_frame = c.readLast
   const x = writeNumbers(c, sourceStart)
@@ -144,7 +145,7 @@ const isApi = (g: unknown): g is Record<string, ApiNode> => !!g && typeof g === 
 export function apiGroups(api: unknown): ApiGroup[] {
   if (!isApi(api)) throw new CoreError(422, 'Not an API graph.')
   const nodes = Object.entries(api).filter(([, n]) => n && typeof n === 'object') as [string, ApiNode][]
-  const isRead = (n: ApiNode) => n.class_type === 'OCIORead', isWrite = (n: ApiNode) => n.class_type === 'OCIOWrite'
+  const isRead = (n: ApiNode) => isOcio(n.class_type, 'OCIORead'), isWrite = (n: ApiNode) => isOcio(n.class_type, 'OCIOWrite')
   const reads = nodes.filter(([, n]) => isRead(n)), writes = nodes.filter(([, n]) => isWrite(n))
   if (!reads.length || !writes.length) throw new CoreError(422, `Chunking needs at least one OCIORead and one OCIOWrite; this graph has ${reads.length} and ${writes.length}.`)
   const ancestors = (id: string): Set<string> => { const seen = new Set<string>(), stack = [id]; while (stack.length) { const k = stack.pop()!; if (seen.has(k)) continue; seen.add(k); const n = api[k] as ApiNode | undefined; if (n) stack.push(...refsOf(n)) } return seen }
@@ -183,7 +184,7 @@ export function apiGroups(api: unknown): ApiGroup[] {
 /** The API graph with only this group's Writes (the other groups' Writes are removed; ComfyUI runs what feeds an output, so their branches do not run). */
 export function reduceApi(api: Record<string, unknown>, g: ApiGroup): Record<string, unknown> {
   const keep = new Set(g.writes.map((w) => w.id)), copy = JSON.parse(JSON.stringify(api)) as Record<string, ApiNode>
-  for (const [k, n] of Object.entries(copy)) if (n?.class_type === 'OCIOWrite' && !keep.has(k)) delete copy[k]
+  for (const [k, n] of Object.entries(copy)) if (isOcio(n?.class_type, 'OCIOWrite') && !keep.has(k)) delete copy[k]
   return copy
 }
 
@@ -204,7 +205,7 @@ export function narrowGroup(api: Record<string, unknown>, g: ApiGroup, c: GraphC
     }
     Object.assign(copy[w.id].inputs, { first_frame: w.sourceStart + (a - c.readFirst), last_frame: w.sourceStart + (b - c.readFirst), start_number: w.startNumber + (a - w.first) })
   }
-  if (!Object.values(copy).some((n) => n?.class_type === 'OCIOWrite')) throw new CoreError(422, `chunk ${c.first}-${c.last}: no Write has frames in it`)
+  if (!Object.values(copy).some((n) => isOcio(n?.class_type, 'OCIOWrite'))) throw new CoreError(422, `chunk ${c.first}-${c.last}: no Write has frames in it`)
   return { api: copy, droppedVideo: dropped }
 }
 

@@ -55,6 +55,11 @@ have no variant.
   `canalv2/<round>`, and found nothing; it now takes the first part as the project folder. Plain round names behave as before. Whether the app's fallback
   (reading a round's graphs) already covered this on the real volume was not checked.
 - `libs/core/tests/canalvolume.test.ts` lays a fake volume out as above and runs the app's own round listing, round description, output lookup and path checks.
+- **The Manager recognises `CanalV2_vNNN[a]_OCIORead` and `_OCIOWrite`** as the OCIO nodes it already handles (`libs/core/src/ocionodes.ts`): chunking in both
+  graph formats, the preflight and the colour reader all go through one test. Basis: a v050a API graph read from the volume shows the v051 writer's and reader's
+  inputs in the same order as the positions the Manager uses (writer: container 3, auto_range 8, first_frame 9, last_frame 10, start_number 11, source_start 12,
+  output_folder 15, filename 16; reader: start_frame 5, end_frame 6). A prefix other than `CanalV2_vNNN` is refused. Nine of the eleven new tests fail when the
+  recognition is switched off. Not proven on a worker.
 - **Tried and removed:** a loader rule in `round-nodes.sh` skipping `_` folders under a project. It was written for a misreading of the tree (lifecycle folders
   beside the packs); they are inside the pack, where the loader does not look. Checked with the real script in a sandbox: a pack folder holding only `_incoming/`
   is not linked; unpacked, it links once with the three folders inside.
@@ -72,6 +77,6 @@ a graph is cut and a change is a new folder. With the folders inside the pack, t
 - Unpacking a pack from `_incoming/` into the pack's root, and checking `Pack_manifest.json` against the files: by hand or by Bryn; no adapter does it.
 - Whether the round is v050a or v051a (the volume says v050a; the chat said v051a).
 - Where releases are staged: `/workspace/canal-release-staging/` is outside the tree, and a sync cannot carry it.
-- The Manager still matches `OCIORead`/`OCIOWrite` exactly, so `CanalV2_v051_OCIOWrite` is not chunked or found; Bryn's `manager-v051-aliases.patch` is the base.
+- Bryn's `manager-v051-aliases.patch` was not available and was not used (see the Manager change above). Originals as uploaded, with the source's directory structure mirrored in `_incoming/`, and a mapped (absolute to relative) copy in the normal folders: decided by Lucas, not built beyond the ZIP and manifest.
 - A worker has not been asked to list the v051 classes, the 110 input links are unverified, and no proof shot has run (a pod costs money and needs a named yes).
 - The running MCP server and the released app still use the old adapters: the 79-shot listing appears only after the next build.

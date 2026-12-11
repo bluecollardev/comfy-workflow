@@ -118,6 +118,9 @@ node-packs/canalv2/<pack>/
   unpacked into its root with `_incoming/`, `_library/v050/` and `_superseded-20261211/old/` inside, it links as one pack, and nothing inside the
   lifecycle folders is linked on its own. Not tested on a worker. The lifecycle folders ride inside the linked pack, so a ZIP in `_incoming/` is
   on the pod's disk, unused.
+- **Originals are kept as uploaded** (Lucas, 2026-12-12; all uploaded packs are portable): what arrives is kept as the original in `_incoming/`, with the source's
+  directory structure mirrored, and where a path is mapped from absolute to relative, the mapped files go in the normal folders. Today the release adapter
+  copies the ZIP and the manifest into `_incoming/` (the ZIP holds the structure); an unpacked pack folder is not planned yet, and nothing writes a mapped copy.
 - **What stays as it is.** The 47 old packs already on the volume sit in a scanned folder and all link at every start. Nothing is moved (section 7).
   `ACTIVE.json` (a list of packs to link) is not part of this contract.
 - **v051** (`ComfyUI-CanalV2-v051`): one pack, two subpackages (`nf/` 27 files and 34 classes, `nonnf/` 17 files and 14 classes), 46 files,
@@ -135,9 +138,12 @@ node-packs/canalv2/<pack>/
 | Check the worker lists `CanalV2_v051_OCIOWrite` and its schema in `/object_info`, and validate the staged API graphs against it | Manager, on a pod | Not done; costs a pod. Bryn's static audit (79 of 79 pass) is not a substitute |
 | One proof shot at proxy, never a locked shot | Lucas | Not done |
 
-The Manager also has to learn the v051 class names: today it matches `OCIORead` and `OCIOWrite` exactly (14 comparisons in
-`graphchunks`, `autochunk`, `preflight` and `outputsources`), so `CanalV2_v051_OCIOWrite` would not be chunked or found. Bryn's
-`manager-v051-aliases.patch` (made against 1.11.17) is the starting point. Not built yet.
+The Manager recognises the v051 class names (built 2026-12-12, in 1.11.19): `CanalV2_vNNN[a]_OCIORead` and `CanalV2_vNNN[a]_OCIOWrite` count as `OCIORead` and
+`OCIOWrite` wherever the Manager looks for them by type: chunking a frame range (both graph formats), the preflight, and the colour a graph states. Read from a
+v050a API graph on the volume: the v051 writer's inputs are `profile, input_colorspace, output_colorspace, container, still_format, video_codec, bit_depth,
+compression, auto_range, first_frame, last_frame, start_number, source_start, raw_data, colorspace_in_name, output_folder, filename, ...` and the reader's are
+`source, frame_mode, input_colorspace, output_colorspace, raw_data, start_frame, end_frame, ...`: the same order as the positions the Manager uses, so nothing
+else changes. Any other prefix is not accepted. Bryn's `manager-v051-aliases.patch` was not available here and was not used; it is not proven on a worker.
 
 ## 7. Binc's rules, which hold for everything on this volume
 
@@ -160,11 +166,11 @@ Dispatch is on hold: 110 input paths still need their `COMFY_LINKS` links applie
 - `canal-release-rounds-layout`: lists a placed round in Run Workflows (root `canalv2`), reads `<shot>__<variant>__<round>.json` and `<shot>__<round>.json`,
   counts NF and non-NF shots, and leaves the older pod rounds to `nf-rounds-layout`.
 - The output lookup for a round under a project folder (`output/canalv2/<round>/<shot>/`).
+- The Manager recognises `CanalV2_vNNN[a]_OCIORead` and `_OCIOWrite` (section 6): `libs/core/src/ocionodes.ts`, tests in `ocionodes.test.ts`.
 - `libs/core/tests/canalvolume.test.ts` runs the adapters, the round listing and the output lookup on a fake volume laid out as in section 1, with a
   round shaped like v050a.
 **Open:** a same-name node fix (section 9, question 5); unpacking a pack from its `_incoming/`; checking `Pack_manifest.json` against the files; where
 releases are staged (`/workspace/canal-release-staging/` is outside the tree and a sync cannot carry it).
-**Not built:** v051 class-name handling in the Manager (`CanalV2_v051_OCIOWrite` is not matched; Bryn's patch is the starting point).
 **Unverified:** that a worker discovers `CanalV2_v051_OCIOWrite` (Bryn says the same); how the v051 readers and writers resolve a relative
 path (the pack's code has not been read here); the cause of the v033 writer error.
 
