@@ -303,6 +303,8 @@ How the run's videos are made (ADR-090): `sbs?` (`both`, `review`, `full`, `off`
 | `git_accounts` | `action`, `id?`, `q?` | The git accounts connected (GitHub etc.): list, disconnect one, or list its repositories (q filters). |  |
 | `repositories` | `action`, `url?`, `branch?`, `id?`, `q?` | The repositories attached to pods: list, add (url, branch), remove, search (GitHub), branches (of a url), folders (of a url and branch) |  |
 | `remote_mcp` | `action` | The MCP servers this app uses (BH's console): status, or check (ask it for its tools). |  |
+| `panama_console_list_shots` | `filter?`, `limit?`, `offset?`, `all?` | BH's Panama console: the list of shots (read-only; the console's write tools are not exposed). `all: true` pages through every shot. |  |
+| `panama_console_get_shot` | `shot` | BH's Panama console: one shot (read-only; the console's write tools are not exposed). |  |
 | `mcp_endpoints` | `comfy?` | The two MCP endpoints the app offers (this pod manager and the ComfyUI bridge) with their client configuration snippets, and what the bridge can point at. |  |
 
 #### Documentation

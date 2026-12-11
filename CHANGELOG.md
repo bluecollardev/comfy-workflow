@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## Unreleased (feature/panama-readonly-tools)
+
+- **feat(mcp): Claude can read BH's shot list through the app, read-only** ([ADR-019](./docs/ADR-019-remote-mcp-connector.md) amendment 2026-12-11). `remote.call` (`libs/core/src/remote.ts`) calls the console's `list_shots` and `get_shot` and nothing else: an allowlist in code, so the console's write tools (`set_shot_stage`, `mark_step_done` and the rest, which the `partner` key can use) are refused before any request. Two MCP tools, `panama_console_list_shots` (`all: true` pages through every shot) and `panama_console_get_shot`; the Connect > MCP > Remote servers card says so. Tests: `remote-readonly.test.ts` (mocked fetch) and a fake-console test in `mcp/server.test.mjs`.
+
 ## v1.11.18 (2026-12-11)
 
 - **feat(queue): a Graph Generations card's button is View Run Logs and opens the pod's Logs window** (`RunJobCard.vue`, `PodCard.vue`, `Dashboard.vue`, `ui.podLogsFor`, label `queue.run.viewLogs`; `9583113d`). It read Open and opened the pod's Run Workflows window. The reason given in the code: that window reads ComfyUI's own log endpoint, which times out while the pod is busy, and the Logs window is RunPod's stream of ComfyUI's output, which still answers. Like `runFlowsFor`, the new `podLogsFor` asks the pod's card to open, and the dashboard mounts a card that sits inside a closed stack so it can hear it. No spec covers the button or the new route.
