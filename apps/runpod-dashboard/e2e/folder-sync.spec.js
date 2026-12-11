@@ -95,6 +95,8 @@ test('new pod: the folders come filled from the Default Configuration; untouched
   await expect(row(f, 'plates').getByTestId('folders-sync')).not.toBeChecked()
   await expect(f.getByTestId('folders-up-output')).not.toBeChecked()
   await expect(f.getByTestId('folders-down-output')).toBeChecked()
+  await expect(f.getByTestId('folders-up-plates')).not.toBeChecked()   // plates ride in the same Up and Down lists, off until chosen
+  await expect(f.getByTestId('folders-down-plates')).not.toBeChecked()
   await expect(f.getByTestId('folders-reset')).toHaveCount(0)
   await submit(page)
   await expect.poll(() => created(api).length).toBe(1)
@@ -109,10 +111,11 @@ test('new pod: changed paths and ticks go with this pod only; the Default Config
   await row(f, 'plates').getByTestId('folders-pod').fill('/workspace/served'); await row(f, 'plates').getByTestId('folders-pod').blur()
   await row(f, 'comfy-shared').getByTestId('folders-sync').uncheck()
   await f.getByTestId('folders-down-workflows').check()
+  await f.getByTestId('folders-down-plates').check()
   await expect(page.getByTestId('pod-folders-changed')).toBeVisible()
   await submit(page)
   await expect.poll(() => created(api).length).toBe(1)
-  expect(created(api)[0].body.folders).toEqual({ local: { project: '/Users/me/other' }, container: { plates: '/workspace/served' }, sync: { 'comfy-shared': false }, pull_shared: ['output', 'workflows'] })
+  expect(created(api)[0].body.folders).toEqual({ local: { project: '/Users/me/other' }, container: { plates: '/workspace/served' }, sync: { 'comfy-shared': false }, pull_shared: ['output', 'workflows', 'plates'] })
   expect(api.state.mountPuts || []).toHaveLength(0)
 })
 

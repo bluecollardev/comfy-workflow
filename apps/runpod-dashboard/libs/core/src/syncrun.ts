@@ -161,7 +161,10 @@ const resolved = (req: SyncRequest): SyncRequest => {
   if (req.existing === 'keep' && (req.direction !== 'push' || req.paths)) throw bad("existing 'keep' (never overwrite) is for a push of folders")
   if (req.existing === 'keep' && req.delete_excluded === true) throw bad("existing 'keep' never deletes: leave delete_excluded off")
   const withPaths = req.paths === undefined ? req : { ...req, paths: validatePaths(req.paths) }
-  return withPaths.direction === 'push' ? { ...withPaths, shared: withPaths.paths ? withPaths.shared ?? [...SHARED_DIRS] : effectiveShared(withPaths) } : withPaths
+  if (withPaths.direction !== 'push') return withPaths
+  const shared = withPaths.paths ? withPaths.shared ?? [...SHARED_DIRS] : effectiveShared(withPaths)
+  // `plates` in the Up list is the same choice as the plates switch: either one sends them, and either one needs the named yes (planFor refuses without it)
+  return { ...withPaths, shared, ...(!withPaths.paths && shared.includes('plates') ? { plates: true } : {}) }
 }
 /** The folder of ComfyUI-Shared a step carries a `paths` file under ('' for the push of the whole root), and the file relative to the step. */
 const stepDir = (req: SyncRequest, step: sync.Step): string => (req.direction === 'push' ? '' : step.key === 'output' ? 'output' : step.key.replace(/^shared\//, ''))

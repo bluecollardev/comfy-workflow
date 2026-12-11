@@ -140,8 +140,8 @@ const realDeps = (): Deps => ({
   run: (req, send, signal) => syncrun.run(req, send, signal),
   reconcile: (vol, extra) => changes.reconcile(vol, { extra }),
   parallel: (id) => syncrun.parallelFor(id),
-  pullDirs: (id) => [...(cfgOf(id).pull_shared ?? mounts.PULL_SHARED_DEFAULT)],
-  pushDirs: (id) => [...syncrun.effectiveShared({ pod_id: id })],
+  pullDirs: (id) => (cfgOf(id).pull_shared ?? [...mounts.PULL_SHARED_DEFAULT]).filter((d) => d !== 'plates'),   // Auto sync never moves plates: they are pulled or pushed by a person, with the yes
+  pushDirs: (id) => syncrun.effectiveShared({ pod_id: id }).filter((d) => d !== 'plates'),
   watch: nodeWatch,
   sendsTo: (vol) => syncrules.sendsTo(vol),
   toStorages: sendToStorages,

@@ -14,16 +14,17 @@ reference any relative path; the app carries those paths and never rewrites or r
     workflows/canalv2/<round>/<shot>/        GUI graph, API twin, manifests, shot subfolders
     input/canalv2/                           project media and contracts; free-form below here
     output/canalv2/<round>/<shot>/           take, eye, cache and review folders as needed
-    node-packs/canalv2/<pack>/               a pack: its node files at the root (__init__.py ...), and its lifecycle folders:
+    node-packs/canalv2/<round>/<pack>/       a pack: its node files at the root (__init__.py ...), and its lifecycle folders:
       _incoming/                               a fixed copy or a release waiting to go live (ZIP, Pack_manifest.json)
       _library/                                older versions of this pack, kept
       _superseded-<date>/                      what a fix replaced on that date; parked, never deleted
     models/<comfy folder>/                   shared weights by type: vae/, unet/, loras/ ...
     .journal/  temp/  output_scripts/        runtime
-  canalv2/plates                             the plates the graphs read (outside comfy-shared, so a sync does not carry it)
+  plates/canalv2/<round>/<shot>/    the plates the graphs read: DPX, linked, never copied (its own mount, outside comfy-shared, so a sync does not carry it)
 ```
 
-`canalv2` is the project folder (`<project>`) under `workflows/`, `input/`, `output/` and `node-packs/`. `models/` has no project folder.
+`canalv2` is the project folder (`<project>`) under `workflows/`, `input/`, `output/`, `node-packs/` and `plates/`. Workflows, output, node packs and plates all go project, then round: `<project>/<round>/...`. `models/` has no project folder.
+The same tree as data, with a filled example: `docs/canalv2-expected-tree.json`.
 
 **Existing content stays where it is** (Binc's rule, section 7): about 80 older rounds sit flat in
 `workflows/<round>/<shot>/`, about 50 older pod and QC rounds sit in `workflows/canalv2/<round>/nf-NN/...`, and inputs sit in
@@ -41,7 +42,7 @@ The worker (verified against our container entrypoint, 2026-12-12): ComfyUI at `
 | Graphs in `workflows/<project>/<round>/<shot>/` | Any relative path a graph reads or writes |
 | The round name is the folder name and the file suffix | Folder names under `input/<project>/` and `output/<project>/<round>/<shot>/` |
 | A GUI graph always has its `_api.json` twin | |
-| Packs at `node-packs/<project>/<pack>/`, `__init__.py` directly inside | |
+| Packs at `node-packs/<project>/<round>/<pack>/`, `__init__.py` directly inside | |
 | Inside a pack folder, a name that starts with `_` is a lifecycle folder (`_incoming`, `_library`, `_superseded-<date>`) | |
 
 ## 3. Rounds and graphs
@@ -90,7 +91,7 @@ A node pack is a folder that ComfyUI loads from `custom_nodes` because its `__in
 from the volume into `custom_nodes` before ComfyUI starts (`round-nodes.sh`, ADR-040).
 
 ```
-node-packs/canalv2/<pack>/
+node-packs/canalv2/<round>/<pack>/
   __init__.py          required, directly in the pack folder
   requirements.txt     required
   pyproject.toml       required by our pack shape: [project], and [tool.packs] requires / supersedes
@@ -102,11 +103,12 @@ node-packs/canalv2/<pack>/
 - **The folder name carries the version** (`ComfyUI-CanalV2-v051`) and **the classes carry it too** (`CanalV2_v051_OCIOWrite`). Two versions
   can sit side by side and never clash; the graph chooses by class name.
 - **A release is a new folder.** A pack's code is not edited once a graph was cut against it.
-- **The loader links every folder at `<project>/<pack>/` that has an `__init__.py`**, at every start, and installs its requirements.
+- **Agreed 2026-12-12: packs sit per round, `node-packs/<project>/<round>/<pack>/`. Not built:** the pod loader (`round-nodes.sh`) and the release adapter still use `<project>/<pack>/` and have to change.
+- **Today the loader links every folder at `<project>/<pack>/` that has an `__init__.py`**, at every start, and installs its requirements.
   Anything else in `node-packs/` is ignored. Tested in a sandbox with the real script: a pack unzipped one level too high
   (`node-packs/<pack>/`) or with no wrapper folder links its `nf/` subpackage instead of the pack; a `.zip` is never read; a stray
   `__MACOSX/` is harmless.
-- **A pack is one folder, `node-packs/canalv2/<pack>/`, with its node files at the root** (Bryn: "the comfy nodes do" live in the root). Inside
+- **A pack is one folder, `node-packs/canalv2/<round>/<pack>/`, with its node files at the root** (Bryn: "the comfy nodes do" live in the root). Inside
   it, three lifecycle folders (decided, Lucas and Bryn, 2026-12-12) hold what is not live. The `_` is the signal; they are for **a node-level
   revision, when a node has to be fixed and uploaded under the same name**:
   - `_incoming/`: the fixed copy, or a release, waiting to go live (the ZIP, `Pack_manifest.json`, notes). The `canal-release-rounds`
@@ -134,7 +136,7 @@ node-packs/canalv2/<pack>/
 | Plan the graph copies with `canal-release-rounds` | Manager | Built and tested. On the 167-file tree: 158 graph copies (44 + 54 + 60), 2 pack release files into `_incoming/v051/`, 7 files left as release records, no warnings |
 | Put the graphs at `workflows/canalv2/<round>/<shot>/` | Bryn, 2026-12-12: round `v050a`, 79 pairs, hash readback passed (her message). Not through the adapter | Done |
 | The pack's ZIP and manifest at `node-packs/canalv2/ComfyUI-CanalV2-v051/_incoming/` | Bryn | Done (seen on the volume 2026-12-12) |
-| Unpack the pack into `node-packs/canalv2/ComfyUI-CanalV2-v051/` itself, with `__init__.py` directly in it | Bryn, or Lucas | Not done |
+| Unpack the pack into `node-packs/canalv2/v050a/ComfyUI-CanalV2-v051/` (per round), with `__init__.py` directly in it | Bryn, or Lucas | Not done |
 | Check the worker lists `CanalV2_v051_OCIOWrite` and its schema in `/object_info`, and validate the staged API graphs against it | Manager, on a pod | Not done; costs a pod. Bryn's static audit (79 of 79 pass) is not a substitute |
 | One proof shot at proxy, never a locked shot | Lucas | Not done |
 

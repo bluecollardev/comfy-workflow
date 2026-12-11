@@ -252,6 +252,18 @@ describe('sync from the app', () => {
     expect(syncrun.effectiveShared({ pod_id: 'p1', shared: ['models'] })).toEqual(['models'])   // what the Sync window sends wins
   })
 
+  it('plates in the Up list send the plates folder like the plates switch does: only with the named yes, never by default', () => {
+    const cfg = mounts.defaults(); cfg.folders['comfy-shared'] = sharedTree(); cfg.folders.plates = join(dir, 'plates'); mkdirSync(cfg.folders.plates, { recursive: true }); mounts.save(cfg)
+    expect(syncrun.planFor({ pod_id: 'p1', direction: 'push' }).map((s) => s.key)).not.toContain('plates')   // off by default
+    expect(() => syncrun.planFor({ pod_id: 'p1', direction: 'push', shared: ['input', 'plates'] })).toThrow(/named yes/)   // ticked without the yes: refused, not sent
+    const steps = syncrun.planFor({ pod_id: 'p1', direction: 'push', shared: ['input', 'plates'], approved_by: 'Lucas' })
+    expect(steps.map((s) => s.key)).toContain('plates')
+    const own = mounts.load(); own.sync_shared = ['input', 'plates']; podconfigs.set('p1', own)   // saved on the pod: the same
+    expect(() => syncrun.planFor({ pod_id: 'p1', direction: 'push' })).toThrow(/named yes/)
+    expect(syncrun.planFor({ pod_id: 'p1', direction: 'push', approved_by: 'Lucas' }).map((s) => s.key)).toContain('plates')
+    expect(syncrun.excludesFor({ pod_id: 'p1', direction: 'push', shared: ['input', 'plates'] }, { key: 'comfy-shared', local: '/a/', remote: '/b/' })).not.toContain('/plates/')   // plates is not a ComfyUI-Shared subfolder: nothing to leave out of that step
+  })
+
   it('without Workflows ticked the repo\'s workflows step goes too', () => {
     const cfg = mounts.defaults(); cfg.folders['comfy-shared'] = sharedTree(); mounts.save(cfg)
     expect(syncrun.planFor({ pod_id: 'p1', direction: 'push' }).map((s) => s.key)).toEqual(['comfy-shared', 'workflows'])

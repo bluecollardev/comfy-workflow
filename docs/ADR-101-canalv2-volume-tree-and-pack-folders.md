@@ -65,6 +65,15 @@ have no variant.
   is not linked; unpacked, it links once with the three folders inside.
 - Core suite and the fast gate pass (see CHANGELOG).
 
+## Amendment 2026-12-12 (night): node packs per round, and plates
+
+Decided (Lucas). It supersedes the pack path in the Decision above (`node-packs/canalv2/<pack>/`).
+
+- **Node packs go per round:** `node-packs/<project>/<round>/<pack>/`, with `_incoming/`, `_library/` and `_superseded-<date>/` inside the pack, as before.
+- **Plates follow the same shape:** `/workspace/plates/<project>/<round>/<shot>/` (its own read-only mount, so a sync never carries it): DPX frames, linked, never copied.
+- The whole tree, with a filled example for `canalv2/v050a`: `docs/canalv2-expected-tree.json`.
+- **Not built:** the pod loader `round-nodes.sh` reads `node-packs/<project>/<pack>/` and does not look in a round folder; the release adapter `canal-release-rounds` plans a pack's ZIP and manifest into `node-packs/canalv2/<pack>/_incoming/`; no link makes the graphs' plate path (`/workspace/comfy-shared/input/canalv2/plates/<shot>`) reach `/workspace/plates/...`. v051 as Bryn staged it, at `node-packs/canalv2/ComfyUI-CanalV2-v051/_incoming/`, is one level above where this puts it.
+
 ## Tension to settle
 
 A fix uploaded under the **same name** changes the code of a pack that graphs were already cut against. The node-pack shape says a pack's code is never edited once
