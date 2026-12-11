@@ -384,6 +384,7 @@ const hostFor = async (key) => {
 watch(() => ui.outputsFor, () => hostFor('outputsFor'))
 watch(() => ui.outputsHeld > 0, (on) => { heldView.value = on ? { sections: liveSections.value, stackedPods: liveStackedPods.value, hostPods: liveHostPods.value } : null })
 watch(() => ui.runFlowsFor, () => hostFor('runFlowsFor'))
+watch(() => ui.podLogsFor, () => hostFor('podLogsFor'))
 /** The stack's Outputs: through a running pod of it, else its latest run. */
 const stackOutputs = (list) => { const p = list.find((x) => x.status === 'running') || list[list.length - 1]; ui.outputsFor = { pod_id: p.id } }
 const deleteStack = (list) => deletePods(list.filter((p) => p.status === 'stopped').map((p) => p.id))

@@ -91,6 +91,29 @@ file and line) and fails if a pack's contents disagree with its folder;
   source and `sync-nodes.sh` the import. When they do, it becomes the
   `upstream` remote of `comfy-node-packs` and the sync script retires.
 
+## Pre-flight check (run before a pod is rented)
+
+`shared/nodes/tools/preflight.py` loads a `custom_nodes` folder the way ComfyUI does, in three load
+orders, and fails on what has already cost a run: a pack that does not import, a pair of packs listed
+in `tools/known-conflicts.json` (add a line there whenever a pair breaks a run), a base-pack name a pack
+uses but the base file lacks (`bs.RESAMPLE`), and, with `--graphs <dir of *_api.json>`, every class and
+input a round's graphs pass against the pack that defines it. It also warns about duplicate classes
+(the later pack silently wins), a pack that executes another pack's file, and classes whose winner
+depends on load order.
+
+```bash
+# Inside the image (CI does this after the build, without graphs):
+docker run --rm -v "$PWD/shared/nodes/tools:/tools:ro" <image> \
+  python /tools/preflight.py --nodes /opt/ComfyUI/custom_nodes --comfy /opt/ComfyUI --external BH_ReadSequence
+# With a round's graphs, before queueing it (Mac, ComfyUI's venv):
+apps/comfy-app/ComfyUI/.venv/bin/python shared/nodes/tools/preflight.py --nodes <staged packs> \
+  --comfy apps/comfy-app/ComfyUI --graphs <round's *_api.json folder> --external BH_ReadSequence
+```
+
+Exit 1 means a run on this set will fail. A pod also links the volume's own packs at start
+(`docker/round-nodes.sh`: ShotPipe versions, `node-packs/<project>/`); the check does not see those,
+so a copy of a baked pack left on the volume is still a duplicate (2026-12-11: four NF packs).
+
 ## Releasing a new set
 
 ```bash

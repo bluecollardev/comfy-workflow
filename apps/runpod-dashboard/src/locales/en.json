@@ -1881,7 +1881,7 @@
     "dismissFailed": "Dismiss Failed ({n})",
     "col": { "started": "Started", "id": "Id", "kind": "Kind", "trigger": "Trigger", "state": "State", "progress": "Progress", "step": "Now", "open": "Open" },
     "trigger": { "auto": "auto", "manual": "manual" },
-    "run": { "title": "Graph Generations ({n} running)", "pod": "Pod", "element": "Element", "noLive": "no live progress", "waiting": "waiting for the next step", "external": "outside the app", "externalTip": "Started by another process (the tool server or a script): shown from the shared running-jobs record; Cancel asks its owner.", "confirmCancel": "Cancel the generation of {element} on {pod}? The chunk running on the pod is interrupted; the frames already written stay." },
+    "run": { "title": "Graph Generations ({n} running)", "viewLogs": "View Run Logs", "pod": "Pod", "element": "Element", "noLive": "no live progress", "waiting": "waiting for the next step", "external": "outside the app", "externalTip": "Started by another process (the tool server or a script): shown from the shared running-jobs record; Cancel asks its owner.", "confirmCancel": "Cancel the generation of {element} on {pod}? The chunk running on the pod is interrupted; the frames already written stay." },
     "pjob": {
       "title": "Previews ({n} running)",
       "kind": { "frames": "Frame Previews", "thumbnails": "Thumbnails", "posters": "Posters", "auto": "Auto Previews" },

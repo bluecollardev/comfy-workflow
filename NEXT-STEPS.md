@@ -24,6 +24,12 @@ Not scheduled. Binc, relayed by Lucas: "the serious fix is to do it separate and
 - **Why:** `ComfyUI-BincDepthCache-v003` smooths forwards and backwards over the whole shot, so `raw`, `med` and `fwd` pile up on the volume. Blocks would lower the peak during a run; clearing the working passes after a successful shot only frees space afterwards.
 - **Before building:** ask Binc what they mean, with block size and overlap. The depth output may change, so compare side by side with a whole-shot cache.
 
+## Open from 2026-12-11: node packs on the pod (v1.11.18, `docs/ADR-040` amendment, `docs/NODE-PACKS.md`)
+
+- The image is not rebuilt by v1.11.18. Until it is built and pushed (`apps/comfy-app/build.sh --remote`), a pod keeps the `round-nodes.sh` and the packs of the image it already runs (the old script links a second `<name>-<hash>` copy of a same-named pack). The workflow's new pre-flight step runs for the first time on that build: a red step means do not run on that image.
+- The volume's `node-packs/canalv2/ComfyUI-OCIO` is older than the repo's (no odd-frame pad for 4:2:0 / 4:2:2 encoders) and, with the new rule, replaces the image's copy. Sync the repo's copy to the volume before a graph writes odd-sized frames through OCIO Write.
+- No spec covers the Queue's View Run Logs button (`queue-runjob-open`) or `ui.podLogsFor`.
+
 ## Open from 2026-12-09: a pod with two volumes (v1.11.15, `docs/ADR-097` amendment)
 
 - Built, never run on RunPod. Build and push the image (it carries `docker/models-volume.sh`), then make ONE pod with the Models Volume set and check: `df -h /workspace /models-volume`; `ls /models-volume/comfy-shared/models`; the ComfyUI log's "Adding extra search path" lines (the models volume first); a loader's file list; the History note; the `networkVolumeId` RunPod reports. Then stop, resume, recreate and delete it. Spends money (a minute or two of a cheap card).

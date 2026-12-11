@@ -404,6 +404,7 @@ watch(() => ui.outputsFor, (r) => {
 })
 // The Queue's Generations asks for this pod's Run Workflows window (the Open of a render run).
 watch(() => ui.runFlowsFor, (r) => { if (!r || r.pod_id !== props.pod.id) return; showRunFlows.value = true; ui.runFlowsFor = null })
+watch(() => ui.podLogsFor, (r) => { if (!r || r.pod_id !== props.pod.id) return; showLogs.value = true; ui.podLogsFor = null })
 watch(outputVolumeId, loadOutputs)
 
 async function toggleDetails() {
