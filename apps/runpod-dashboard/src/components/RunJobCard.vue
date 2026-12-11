@@ -7,7 +7,7 @@
       <span v-if="j.external" class="badge text-bg-secondary fw-normal" :title="$t('queue.run.externalTip')" data-testid="queue-runjob-external">{{ j.client || $t('queue.run.external') }}</span>
       <span class="badge" :class="chip(j)" data-testid="queue-runjob-state">{{ j.state }}</span>
       <span class="ms-auto d-inline-flex align-items-center gap-2">
-        <BButton v-if="j.pod_id && !j.external" size="sm" variant="outline-light" data-testid="queue-runjob-open" @click="openRun(j)">{{ $t('queue.col.open') }}</BButton>
+        <BButton v-if="j.pod_id && !j.external" size="sm" variant="outline-light" data-testid="queue-runjob-open" @click="openRun(j)">{{ $t('queue.run.viewLogs') }}</BButton>
         <BButton v-if="j.state === 'running'" size="sm" variant="outline-warning" data-testid="queue-runjob-cancel" @click="cancel(j)"><i class="fa-solid fa-stop me-1"></i>{{ $t('queue.cancel') }}</BButton>
         <BButton v-else size="sm" variant="outline-light" data-testid="queue-runjob-dismiss" @click="runjobs.dismiss([j.job_id])">{{ $t('queue.gen.dismiss') }}</BButton>
       </span>
@@ -44,7 +44,7 @@ const runjobs = useRunJobsStore(), ui = useUiStore(), confirm = useConfirmStore(
 const cardOf = (j) => { const p = (podsStore.pods || []).find((x) => x.id === j.pod_id); if (!p?.gpu) return ''; const g = gpuLine(p); return `${g.name} · ${g.vram}` }
 const when = (at) => whenText(at)
 const chip = (j) => (j.state === 'running' ? 'text-bg-primary' : j.state === 'done' ? 'text-bg-success' : j.state === 'cancelled' ? 'text-bg-secondary' : 'text-bg-danger')
-const openRun = (j) => { ui.runFlowsFor = { pod_id: j.pod_id } }
+const openRun = (j) => { ui.podLogsFor = { pod_id: j.pod_id } }   // the pod's Logs window: RunPod's stream of ComfyUI's output, which answers while the pod is busy (the Run Workflows window reads ComfyUI's own log endpoint and times out then)
 async function cancel(j) {
   if (!(await confirm.ask(t('queue.run.confirmCancel', { element: j.element, pod: podLabel(j) }), { okLabel: t('queue.cancel') }))) return
   await runjobs.cancel(j)

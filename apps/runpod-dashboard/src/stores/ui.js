@@ -24,7 +24,8 @@ export const useUiStore = defineStore('ui', () => {
   const modelsOpen = ref(false)    // the Models window: Hugging Face search, load onto the Shared volume
   const importRoundPreset = ref('')   // Import Round opens with this round chosen (re-import)
   const importRoundOpen = ref(false)  // Import Round (ADR-038)
-  const runFlowsFor = ref(null)       // { pod_id } the Queue asks the pod's card to open its Run Workflows window (a render run's Open)
+  const runFlowsFor = ref(null)       // { pod_id } the Queue asks the pod's card to open its Run Workflows window
+  const podLogsFor = ref(null)        // { pod_id } the Queue asks the pod's card to open its Logs window (a render run's View Run Logs: RunPod's own stream, which still answers while ComfyUI is busy)
   const outputsHeld = ref(0)          // Outputs windows open: the dashboard holds its cards still, so a refresh never unmounts the card that owns one
   const outputsFor = ref(null)        // { pod_id, play? } a window asks the pod's card to open its Outputs window (and the viewer on a sequence)
   const queueListLoaded = ref(false), queueListError = ref(''), queueRetry = ref(0)   // the Queue window's own first fetch (the banner under the nav bar reads them)
@@ -49,5 +50,5 @@ export const useUiStore = defineStore('ui', () => {
   watch(connectTab, (v) => { if (v === 'accounts') connectTab.value = 'repositories' })   // the old key
   const accountsOpen = computed({ get: () => connectOpen.value && connectTab.value === 'repositories', set: (v) => { if (v) connectTab.value = 'repositories'; connectOpen.value = v } })
   const repositoriesOpen = computed({ get: () => connectOpen.value && connectTab.value === 'repositories', set: (v) => { if (v) connectTab.value = 'repositories'; connectOpen.value = v } })
-  return { outputsHeld, publishingFocus, showPublishing, failureFocus, queueTab, queueListLoaded, queueListError, queueRetry, openPublish, openFolder, queueFocus, outputsFor, runFlowsFor, connectOpen, importOpen, importPod, importSource, importShown, connectTab, accountsOpen, repositoriesOpen, repositoriesVersion, configOpen, welcomeOpen, configFocus, volumesOpen, syncFor, sharedOpen, modelsOpen, importRoundOpen, importRoundPreset, queueOpen, queueStarting, queueStartError, queueVersion, historyOpen, volumeDc, hints }
+  return { outputsHeld, publishingFocus, showPublishing, failureFocus, queueTab, queueListLoaded, queueListError, queueRetry, openPublish, openFolder, queueFocus, outputsFor, runFlowsFor, podLogsFor, connectOpen, importOpen, importPod, importSource, importShown, connectTab, accountsOpen, repositoriesOpen, repositoriesVersion, configOpen, welcomeOpen, configFocus, volumesOpen, syncFor, sharedOpen, modelsOpen, importRoundOpen, importRoundPreset, queueOpen, queueStarting, queueStartError, queueVersion, historyOpen, volumeDc, hints }
 })
