@@ -550,7 +550,7 @@ const cfg = ref(null)
 const folders = ref([])
 const dryForced = computed(() => !forPod.value && !!mounts.payload?.dry_run_forced)   // RUNPOD_DRY_RUN=1 in the app's environment: the switch is not the one in charge
 /** The ComfyUI-Shared subfolders a sync can carry (the order they are shown in). */
-const SHARED_DIRS = ['input', 'models', 'node-packs', 'output', 'workflows']
+const SHARED_DIRS = ['input', 'models', 'node-packs', 'output', 'workflows', 'plates']   // plates is not a ComfyUI-Shared subfolder: it is its own folder, listed here so one place picks what goes up and what comes down
 const envRows = ref([])
 const envLoad = reactive({ loading: false, replace: false, summary: '', error: '' })
 /** Load defaults, as in the Create Pod form: the image's ENV and ARGs (or the repo Dockerfile's) become rows. A build ARG reaches the pod as an

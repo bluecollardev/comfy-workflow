@@ -3,6 +3,8 @@
  * { local, container, sync, sync_shared, pull_shared, output }. Nothing here saves anything.
  */
 export const SHARED = ['input', 'models', 'node-packs', 'output', 'workflows']
+/** What the Up and Down lists show: the ComfyUI-Shared subfolders and `plates` (its own mount; a push of it still needs the named yes). */
+export const SHARED_CHOICES = [...SHARED, 'plates']
 const DEFAULT_ON = new Set(['project', 'comfy-shared'])
 const SHARED_DEFAULT = { sync_shared: ['input', 'models', 'node-packs', 'workflows'], pull_shared: ['output'] }
 
@@ -22,7 +24,7 @@ export function withValue(override, map, key, value, saved) {
 export function withShared(config, override, field, dir, on) {
   const have = new Set(sharedOf(config, override, field))
   if (on) have.add(dir); else have.delete(dir)
-  const list = SHARED.filter((d) => have.has(d)), same = list.join() === SHARED.filter((d) => savedShared(config, field).includes(d)).join()
+  const list = SHARED_CHOICES.filter((d) => have.has(d)), same = list.join() === SHARED_CHOICES.filter((d) => savedShared(config, field).includes(d)).join()
   return drop({ ...override, [field]: same ? undefined : list })
 }
 /** The Output Folder of this one only; empty drops it (the saved one is used). */

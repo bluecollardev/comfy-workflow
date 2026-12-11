@@ -140,6 +140,20 @@ describe('the pull plan', () => {
     expect(sync.pullPlan({ ...cfg, pull_shared: [] }, [], new Set()).map((s) => s.key)).toEqual([])
   })
 
+  it('plates in the Down list bring the plates mount down into the Plates folder, and say so when it is not mapped', () => {
+    const cfg = mounts.defaults(); cfg.folders['comfy-shared'] = join(dir, 'shared'); cfg.folders.plates = join(dir, 'plates')
+    const steps = sync.pullPlan({ ...cfg, pull_shared: ['output', 'plates'] }, [], new Set())
+    expect(steps.map((s) => s.key)).toEqual(['output', 'plates'])
+    expect(steps[1]).toEqual({ key: 'plates', local: join(dir, 'plates') + '/', remote: '/workspace/plates/' })
+    expect(sync.pullPlan({ ...cfg, pull_shared: ['plates'] }, [], new Set(['plates'])).map((s) => s.key)).toEqual(['plates'])
+    expect(sync.pullPlan({ ...cfg, pull_shared: ['output', 'plates'] }, [], new Set(['output'])).map((s) => s.key)).toEqual(['output'])   // a run that names only output leaves them
+    expect(sync.pullPlan(cfg, [], new Set()).map((s) => s.key)).toEqual(['output'])   // off by default
+    const warned: string[] = []
+    cfg.folders.plates = ''
+    expect(sync.pullPlan({ ...cfg, pull_shared: ['plates'] }, [], new Set(), (m) => warned.push(m))).toEqual([])
+    expect(warned).toContain('skip plates: the Plates folder is not mapped on this PC')
+  })
+
   it('skips what is not mapped here with a word', () => {
     const warned: string[] = []
     expect(sync.pullPlan(mounts.defaults(), ['10_CORROSION/corrosion-001'], new Set(), (m) => warned.push(m))).toEqual([])

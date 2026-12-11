@@ -508,11 +508,13 @@ test.describe('configuration › folders on this PC: what a sync sends from Comf
     await expect(box('output')).not.toBeChecked()                      // what pods write stays home by default
     const pull = (d) => dialog.getByTestId(`cfg-pull-shared-${d}`)
     await expect(pull('output')).toBeChecked(); await expect(pull('models')).not.toBeChecked()   // a separate row for Pull
-    await box('models').uncheck(); await box('output').check()
+    await expect(box('plates')).toBeVisible(); await expect(box('plates')).not.toBeChecked()      // plates: the same two rows, off until chosen
+    await expect(pull('plates')).toBeVisible(); await expect(pull('plates')).not.toBeChecked()
+    await box('models').uncheck(); await box('output').check(); await pull('plates').check()
     await dialog.getByTestId('config-save').click()
     const put = api.calls.find((c) => c.method === 'PUT' && c.path === '/mounts')
     expect(put.body.sync_shared).toEqual(['input', 'node-packs', 'output', 'workflows'])   // in the panel's order
-    expect(put.body.pull_shared).toEqual(['output'])
+    expect(put.body.pull_shared).toEqual(['output', 'plates'])
     await openConfig(page)
     await cfgTab(dialog, 'folders')
     await expect(box('output')).toBeChecked(); await expect(box('models')).not.toBeChecked()   // kept

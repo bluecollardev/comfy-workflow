@@ -27,6 +27,8 @@ import { folderShapes, shape } from './shape.js'
 
 /** The ComfyUI-Shared subfolders a push can carry, in the order the panel shows them; and what carries by default: not `output`, which pods write and a push of it only sends the PC's own old renders up. */
 export const SYNC_SHARED = ['input', 'models', 'node-packs', 'output', 'workflows'] as const
+/** What the Up and Down lists can name: the ComfyUI-Shared subfolders and `plates`, which is not one of them (its own mount, /workspace/plates, with its own folder row). Up: a push carries the plates, which still need a named yes on each run; Down: a pull brings them to the Plates folder. Off in both by default. */
+export const SYNC_CHOICES = [...SYNC_SHARED, 'plates'] as const
 export const SYNC_SHARED_DEFAULT = ['input', 'models', 'node-packs', 'workflows'] as const
 export const PULL_SHARED_DEFAULT = ['output'] as const
 /** Sync To Storage uploads at once (docs/ADR-066): the default and the most the setting accepts. */
@@ -266,12 +268,12 @@ export interface MountsConfig {
   idle_stop_minutes: number
   /** The VAE and diffusion model a pod's workflows use unless the pod has its own choice (ADR-042); '' = the graph's own */
   models: { vae: string; diffusion_model: string }
-  pull_shared: string[]      // which ComfyUI-Shared subfolders a pull brings back down (default: output)
+  pull_shared: string[]      // which ComfyUI-Shared subfolders (and `plates`) a pull brings back down (default: output)
   /** docs/ADR-095: where outputs come down on this PC; '' or absent: ComfyUI-Shared/output */
   output_folder?: string
   /** Per mapped folder (project, plates, custom names): an explicit on or off for Sync and Auto Sync, set on the Local PC card. A folder not listed keeps its usual default (the project and ComfyUI-Shared on; plates only with a named yes; custom folders only when asked). */
   sync_folders: Record<string, boolean>
-  sync_shared: string[]      // which ComfyUI-Shared subfolders a push carries: input, models, output, workflows (a pod's own configuration can differ from the default)
+  sync_shared: string[]      // which ComfyUI-Shared subfolders (and `plates`, with a named yes per run) a push carries: input, models, node-packs, workflows (a pod's own configuration can differ from the default)
   sync_parallel: number      // rsync streams at a time on a push (1..16); the uplink is the limit, streams keep it full across small files
   /** Fallback for RunPod's S3 API answering SignatureDoesNotMatch on CreateMultipartUpload: every file goes up as ONE request (the AWS CLI's multipart threshold raised to 5 GB); a file over 5 GB then fails. Default off. */
   s3_single_part: boolean
@@ -436,8 +438,8 @@ export function normalize(data: Partial<MountsConfig>): MountsConfig {
     sync_parallel: data.sync_parallel ?? d.sync_parallel,
     s3_single_part: data.s3_single_part === true,
     volume_sync_workers: data.volume_sync_workers ?? d.volume_sync_workers,
-    pull_shared: Array.isArray(data.pull_shared) ? SYNC_SHARED.filter((x) => data.pull_shared!.includes(x)) : d.pull_shared,
-    sync_shared: Array.isArray(data.sync_shared) ? SYNC_SHARED.filter((x) => data.sync_shared!.includes(x)) : d.sync_shared,
+    pull_shared: Array.isArray(data.pull_shared) ? SYNC_CHOICES.filter((x) => data.pull_shared!.includes(x)) : d.pull_shared,
+    sync_shared: Array.isArray(data.sync_shared) ? SYNC_CHOICES.filter((x) => data.sync_shared!.includes(x)) : d.sync_shared,
     sync_folders: data.sync_folders && typeof data.sync_folders === 'object' && !Array.isArray(data.sync_folders) ? Object.fromEntries(Object.entries(data.sync_folders as Record<string, unknown>).filter(([k, v]) => k.trim() && typeof v === 'boolean').map(([k, v]) => [k.trim(), v as boolean])) : {},
     pull_any_card: data.pull_any_card !== false,   // absent means on
     default_gpu: typeof data.default_gpu === 'string' && data.default_gpu.trim() ? data.default_gpu.trim() : d.default_gpu,   // absent or empty: the default; an unknown card is refused by validate
@@ -730,8 +732,8 @@ export function normalizeFolderOverride(raw: unknown): FolderOverride | undefine
   for (const k of ['sync_shared', 'pull_shared'] as const) {
     const v = raw[k]
     if (v === undefined) continue
-    if (!Array.isArray(v) || v.some((x) => !(SYNC_SHARED as readonly string[]).includes(x as string))) throw bad(`folders.${k} is a list of ${SYNC_SHARED.join(', ')}`)
-    out[k] = SYNC_SHARED.filter((x) => (v as string[]).includes(x))
+    if (!Array.isArray(v) || v.some((x) => !(SYNC_CHOICES as readonly string[]).includes(x as string))) throw bad(`folders.${k} is a list of ${SYNC_CHOICES.join(', ')}`)
+    out[k] = SYNC_CHOICES.filter((x) => (v as string[]).includes(x))
   }
   if (raw.output !== undefined) {
     if (typeof raw.output !== 'string') throw bad('folders.output is a folder path on this PC')

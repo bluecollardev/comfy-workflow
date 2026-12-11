@@ -18,7 +18,7 @@
       <div v-if="r.key === 'comfy-shared'" class="folder-shared small pb-1" data-testid="folders-shared">
         <div v-for="s in SHARED_ROWS" :key="s.field" class="d-flex flex-wrap align-items-center gap-3" :data-testid="`folders-${s.field}`">
           <span class="text-body-secondary folder-shared-label">{{ $t(`folders.${s.label}`) }}</span>
-          <label v-for="d in SHARED" :key="d" class="d-inline-flex align-items-center gap-1 mb-0">
+          <label v-for="d in SHARED_CHOICES" :key="d" class="d-inline-flex align-items-center gap-1 mb-0">
             <input type="checkbox" class="form-check-input mt-0" :checked="sharedOf(config, modelValue, s.field).includes(d)" :disabled="!tickOf(config, modelValue, r.key) && s.field === 'sync_shared'" :data-testid="`folders-${s.id}-${d}`" @change="emit('update:modelValue', withShared(config, modelValue, s.field, d, $event.target.checked))" />
             {{ $t(`config.syncShared_${d}`) }}
           </label>
@@ -32,7 +32,7 @@
 <script setup>
 /** The folder list of the new-pod form and Import Rounds (docs/ADR-095): filled from the Default Configuration; what is changed here is for this pod or this run only. */
 import { computed, useId } from 'vue'
-import { SHARED, isOverridden, savedTick, sharedOf, tickOf, withOutput, withShared, withValue } from '../utils/folderoverride'
+import { SHARED_CHOICES, isOverridden, savedTick, sharedOf, tickOf, withOutput, withShared, withValue } from '../utils/folderoverride'
 import OutputFolderField from './OutputFolderField.vue'
 import { useMountsStore } from '../stores/mounts'
 import { t } from '../i18n'

@@ -217,6 +217,13 @@ describe('mcp_http: the MCP servers the app serves over HTTP', () => {
     m.put(cfg)
     expect(m.load().sync_shared).toEqual(['output'])
   })
+
+  it('plates can be named in the Up and Down lists (off by default), after the ComfyUI-Shared folders', () => {
+    expect(m.defaults().sync_shared).not.toContain('plates'); expect(m.defaults().pull_shared).not.toContain('plates')
+    expect(m.normalize({ sync_shared: ['plates', 'input'], pull_shared: ['plates', 'output', 'nonsense'] })).toMatchObject({ sync_shared: ['input', 'plates'], pull_shared: ['output', 'plates'] })
+    expect(m.normalizeFolderOverride({ sync_shared: ['plates'], pull_shared: ['output', 'plates'] })).toEqual({ sync_shared: ['plates'], pull_shared: ['output', 'plates'] })
+    expect(() => m.normalizeFolderOverride({ pull_shared: ['project'] })).toThrow(/input, models, node-packs, output, workflows, plates/)
+  })
 })
 
 describe('pod memory flags', () => {

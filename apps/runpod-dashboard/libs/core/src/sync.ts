@@ -232,7 +232,8 @@ export function pullPlan(cfg: mounts.MountsConfig, shots: string[], only: Set<st
   const out: Step[] = []
   const shared = rows.find((r) => r.key === 'comfy-shared')
   const keyOf = (d: string) => (d === 'output' ? 'output' : `shared/${d}`)
-  const dirs = (cfg.pull_shared ?? [...mounts.PULL_SHARED_DEFAULT]).filter((d) => want(keyOf(d)))
+  const choices = cfg.pull_shared ?? [...mounts.PULL_SHARED_DEFAULT]
+  const dirs = choices.filter((d) => d !== 'plates' && want(keyOf(d)))
   if (shared && dirs.length) {
     // docs/ADR-095: output comes down into the Output Folder when one is set; the other folders stay in ComfyUI-Shared
     const to = mounts.outputDest(cfg)
@@ -243,6 +244,12 @@ export function pullPlan(cfg: mounts.MountsConfig, shots: string[], only: Set<st
       if (!own && !shared.local) continue
       out.push({ key: keyOf(d), local: own ? slash(to.dir!) : slash(shared.local) + d + '/', remote: slash(shared.container) + d + '/' })
     }
+  }
+  // `plates` in the Down list: the pod's plates mount comes down into the Plates folder on this PC (a pull of a folder never needs the named yes a push of plates does)
+  const platesRow = rows.find((r) => r.key === 'plates')
+  if (choices.includes('plates') && want('plates')) {
+    if (!platesRow?.local) warn('skip plates: the Plates folder is not mapped on this PC')
+    else out.push({ key: 'plates', local: slash(platesRow.local), remote: slash(platesRow.container) })
   }
   const project = rows.find((r) => r.key === 'project')
   const shotKeys = Object.entries(SHOT_OUTPUTS).filter(([k]) => want(k))

@@ -517,6 +517,7 @@
     "syncShared_node-packs": "Node Packs",
     "syncShared_output": "Output",
     "syncShared_workflows": "Workflows",
+    "syncShared_plates": "Plates",
     "sharedPush": "Push",
     "sharedPull": "Pull",
     "panamaTitle": "Panama bucket (BH)",

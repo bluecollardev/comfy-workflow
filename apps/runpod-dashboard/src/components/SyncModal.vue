@@ -245,7 +245,7 @@ const anyListing = computed(() => openCards.value.some(([, c]) => c.phase === 'l
 const logsOpen = ref(false)   // the Sync logs window (docs/ADR-046)
 const plates = ref(false)
 const approvedBy = ref('')
-const SHARED = ['input', 'models', 'output', 'workflows']
+const SHARED = ['input', 'models', 'node-packs', 'output', 'workflows']   // the same list as the configuration's: leaving node-packs out dropped it from every push whose boxes were touched here
 const shared = ref(null)   // the ComfyUI-Shared subfolders this run carries: this pod's own configuration, else the default's, until changed here
 const EXISTING = ['update', 'size', 'checksum', 'replace']
 const existing = ref('update')   // what to do with a file already on the pod; the default sends what differs in size or time (rsync's own check)
@@ -387,7 +387,7 @@ function ingest(ev) {
 const request = () => ({ pod_id: pod.value.id, direction: direction.value, plates: plates.value, approved_by: direction.value === 'push' && delDelete.value && delApproved.value ? delApproved.value : approvedBy.value, skip_renders: skipRenders.value, skip_tests: skipTests.value, existing: existing.value, ...(direction.value === 'push' && delDelete.value ? { delete_excluded: true } : {}), ...(runPatterns.value.length ? { exclude: [...runPatterns.value] } : {}), ...(shared.value ? { shared: [...shared.value] } : {}) })
 async function loadPlan() {
   planError.value = null
-  try { const r = await syncAPI.plan(request()); plan.value = r.steps; transport.value = r.transport; if (shared.value === null && r.shared) shared.value = [...r.shared] } catch (e) { plan.value = []; planError.value = e.message }
+  try { const r = await syncAPI.plan(request()); plan.value = r.steps; transport.value = r.transport; if (shared.value === null && r.shared) { shared.value = r.shared.filter((d) => d !== 'plates'); if (r.shared.includes('plates')) plates.value = true } } catch (e) { plan.value = []; planError.value = e.message }
   if (plan.value.length && transport.value.kind !== 'none') loadCounts()
 }
 watch([direction, plates, approvedBy], loadPlan)
