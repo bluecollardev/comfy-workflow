@@ -12,6 +12,7 @@
     { "label": "start: dashboard (Vite hot reload :5173)", "type": "shell", "command": "./start.sh dashboard", "isBackground": true, "problemMatcher": [] },
     { "label": "stop everything", "type": "shell", "command": "./start.sh stop", "problemMatcher": [] },
     { "label": "pod: list", "type": "shell", "command": "./start.sh pod list", "problemMatcher": [] },
+    { "label": "availability: report (PDF)", "detail": "Reads RunPod (read-only) and opens a PDF of every card type per datacenter, available and unavailable, S3 datacenters apart", "type": "shell", "command": "./start.sh availability --open", "problemMatcher": [] },
     { "label": "test (merge gate)", "type": "shell", "command": "./start.sh test", "group": { "kind": "test", "isDefault": true }, "problemMatcher": [] }
   ]
 }

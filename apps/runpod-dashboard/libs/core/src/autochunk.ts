@@ -12,6 +12,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { CoreError } from './errors.js'
+import { isOcio, type OcioKind } from './ocionodes.js'
 import { configDir } from './paths.js'
 import * as gc from './graphchunks.js'
 
@@ -88,7 +89,7 @@ export const resumeStateOf = (cp: Checkpoint): gc.ResumeState => {
 }
 export interface RunSummary { mode: 'whole' | 'chunked' | 'guard-only'; chunks: number; attempts: number; text: string }
 
-const apiNodes = (api: Record<string, unknown>, type: string) => Object.values(api).filter((n): n is { class_type: string; inputs: Record<string, unknown> } => !!n && typeof n === 'object' && (n as { class_type?: string }).class_type === type)
+const apiNodes = (api: Record<string, unknown>, type: OcioKind) => Object.values(api).filter((n): n is { class_type: string; inputs: Record<string, unknown> } => !!n && typeof n === 'object' && isOcio((n as { class_type?: string }).class_type, type))
 
 /** A graph with no window it can narrow: submit it whole and watch the RAM; at the guard interrupt (nothing smaller to try) and fail with the RAM-guard error. */
 async function wholeGuarded(c: RunCtx, why: string): Promise<RunSummary> {

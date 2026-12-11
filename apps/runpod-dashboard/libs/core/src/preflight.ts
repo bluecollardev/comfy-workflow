@@ -7,6 +7,7 @@
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CoreError } from './errors.js'
+import { isOcio } from './ocionodes.js'
 import * as history from './history.js'
 import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
@@ -62,7 +63,7 @@ function nodesOf(g: Record<string, unknown>): Node[] {
     const all = [...(g.nodes as UiNode[]), ...(((g.definitions as { subgraphs?: { nodes?: UiNode[] }[] })?.subgraphs) ?? []).flatMap((s) => s.nodes ?? [])]
     return all.filter((n) => !n.mode).map((n) => {   // mode 2 muted, 4 bypassed: they do not run
       const type = String(n.type), named = (n.inputs ?? []).filter((i) => i.widget).map((i) => String(i.name))
-      const order = type === 'OCIOWrite' ? (named.includes('output_folder') && named.indexOf('output_folder') >= 10 ? named : OCIO_ORDER) : type === 'BincWritePlateDPXChunk' ? ['', 'output_folder'] : type === 'BincDepthCacheBuild' ? ['', 'first_frame', 'last_frame', 'cache_folder'] : named
+      const order = isOcio(type, 'OCIOWrite') ? (named.includes('output_folder') && named.indexOf('output_folder') >= 10 ? named : OCIO_ORDER) : type === 'BincWritePlateDPXChunk' ? ['', 'output_folder'] : type === 'BincDepthCacheBuild' ? ['', 'first_frame', 'last_frame', 'cache_folder'] : named
       const values = n.widgets_values ?? []
       return { type, names: [...new Set([...(n.inputs ?? []).map((i) => String(i.name)), ...order.filter(Boolean)])], values: Array.isArray(values) ? values : Object.values(values), get: (k: string) => (Array.isArray(values) ? values[order.indexOf(k)] : (values as Record<string, unknown>)[k]), wired: (k: string) => (n.inputs ?? []).some((i) => i.name === k && i.link != null) }
     })
@@ -104,7 +105,7 @@ export function targetsOf(text: string): Targets {
   if (!nodes.length) throw new Error('not a workflow graph')
   for (const n of nodes) {
     if (n.type === 'BincDepthCacheBuild') { const k = keyOf(n.get('cache_folder')); if (k) out.caches.push(k) }
-    else if (n.type === 'OCIOWrite') {
+    else if (isOcio(n.type, 'OCIOWrite')) {
       if (n.wired('output_folder') || n.wired('filename')) { out.unreadable.push(n.type); continue }
       const folder = ocioFolder(n.get('output_folder'))
       if (folder) out.writers.push({ node: n.type, folder, mode: 'overwrites', match: ocioNames(n.get('filename'), n.get('container'), n.get('still_format'), n.get('colorspace_in_name') !== false && n.get('colorspace_in_name') !== 'false') })
