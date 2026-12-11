@@ -27,6 +27,7 @@
           </BButton>
         </div>
         <div class="form-text">{{ $t('remoteMcp.keyHelp') }}</div>
+        <div class="form-text" data-testid="remote-readonly"><i class="fa-solid fa-lock me-1"></i>{{ $t('remoteMcp.readOnly') }}</div>
 
         <div v-if="store.result" class="mt-2" data-testid="remote-result" :data-ok="store.result.ok ? 'true' : 'false'">
           <template v-if="store.result.ok">
@@ -44,7 +45,8 @@
 <script setup>
 /**
  * McpRemote — Connect › MCP › Remote servers (docs/ADR-019): MCP servers this app uses, starting with BH's Panama console. The key is saved
- * to the settings file and shown by its last four characters; Check lists the tools the key's role may call and who the key is.
+ * to the settings file and shown by its last four characters; Check lists the tools the key's role may call and who the key is. The app itself
+ * only reads shots from the console (an allowlist in the core, docs/ADR-019 amendment 2026-12-11); the card says so.
  */
 import { onMounted, ref } from 'vue'
 import { useRemoteStore } from '../stores/remote'

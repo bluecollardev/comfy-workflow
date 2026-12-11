@@ -320,6 +320,13 @@ export function appTools({ core, governance, text, json, plain = text }) {
       } },
     { name: 'remote_mcp', description: "The MCP servers this app uses (BH's console): status, or check (ask it for its tools). Its key is a setting: set_settings panama_console_key", inputSchema: obj({ action: S('status or check', { enum: ['status', 'check'] }) }, ['action']),
       run: async ({ action }) => json(action === 'check' ? await remote.check() : remote.status()) },
+    // BH's console key can write (role partner); these two are the only console tools the app can call, an allowlist in libs/core/src/remote.ts (docs/ADR-019, amendment 2026-12-11)
+    { name: 'panama_console_list_shots', description: "BH's Panama console: the list of shots (read-only; the console's write tools are not exposed). filter narrows it (up to 64 characters), limit (1 to 200) and offset page it, all: true pages through every shot itself and returns them in one answer. Needs the console key (remote_mcp status; set_settings panama_console_key)",
+      inputSchema: obj({ filter: S('Narrow the list (up to 64 characters)', { maxLength: 64 }), limit: N('Shots per page, 1 to 200', { minimum: 1, maximum: 200 }), offset: N('Shots to skip, 0 or more', { minimum: 0 }), all: B('Page through every shot and return them all in one answer (limit is then the page size, default 200)') }),
+      run: async (a) => plain(await remote.listShots({ filter: a.filter, limit: a.limit, offset: a.offset, all: a.all })) },
+    { name: 'panama_console_get_shot', description: "BH's Panama console: one shot (read-only; the console's write tools are not exposed). Needs the console key (remote_mcp status; set_settings panama_console_key)",
+      inputSchema: obj({ shot: S('The shot: lower-case letters, digits and hyphens, up to 64 characters', { pattern: '^[a-z0-9-]+$', maxLength: 64 }) }, ['shot']),
+      run: async (a) => plain(await remote.call('get_shot', { shot: a.shot })) },
     { name: 'mcp_endpoints', description: "The two MCP endpoints the app offers (this pod manager and the ComfyUI bridge) with their client configuration snippets, and what the bridge can point at. Serving them from the app and probing them is the window's Connect tab", inputSchema: obj({ comfy: S('A ComfyUI URL for the bridge snippet') }),
       run: async ({ comfy }) => json({ endpoints: mcp.endpoints({ comfy: comfy || null, served: {} }), targets: await mcp.targets() }) },
 

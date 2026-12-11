@@ -17,6 +17,8 @@ test.describe('Connect › MCP › Remote servers', () => {
     const remote = dialog.getByTestId('mcp-remote')
     await expect(remote.getByTestId('remote-url')).toContainText('panama-console.beinghuman.studio/api/mcp')
     await expect(remote.getByTestId('remote-key-state')).toContainText(t('remoteMcp.keyUnset'))
+    await expect(remote.getByTestId('remote-readonly')).toContainText(t('remoteMcp.readOnly'))   // Claude reads the shot list through the app; the console's write tools are blocked (ADR-019 amendment 2026-12-11)
+    await expect(remote.getByTestId('remote-readonly')).toContainText('write tools are blocked')
     await remote.getByTestId('remote-key-input').fill('console-key-abcd1234')
     await remote.getByTestId('remote-key-save').click()
     await expect(remote.getByTestId('remote-key-state')).toContainText('••••1234')

@@ -3,6 +3,7 @@
 // Run: npm run mcp:test (builds the core first) or node --test mcp/server.test.mjs.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -58,7 +59,7 @@ test('initialize hands every client the governance instructions', async () => {
 const POOL = ['list_agents', 'get_pool_status', 'governance', 'create_agent', 'stop_agent', 'resume_agent', 'delete_agent', 'health_check_agent', 'get_agent_info', 'submit_job', 'get_job_status']
 const PODS = ['list_pods', 'get_pod', 'create_pod', 'stop_pod', 'resume_pod', 'delete_pod', 'recreate_pod', 'get_history', 'get_spend_history', 'get_comfy_runs', 'list_outputs', 'get_comfy_logs', 'export_history', 'rename_pod', 'set_pod_round', 'set_pod_shot', 'delete_round', 'rename_round', 'set_idle_stop', 'get_logs', 'list_datacenters', 'list_volumes', 'create_volume', 'delete_volume', 'set_default_volume', 'get_configuration', 'sync', 'sync_status', 'adapter_spec', 'adapters_list', 'adapter_save', 'import_plan', 'import_apply', 'get_credits', 'cost_now']
 // The tools the app's other windows added (docs/ADR-028), in the order app-tools.mjs defines them.
-const APP = ['list_gpus', 'get_volume_info', 'get_pod_config', 'set_pod_config', 'set_configuration', 'preview_configuration', 'reset_configuration', 'get_local_env', 'list_dirs', 'get_settings', 'set_settings', 'adapters_export', 'adapters_import', 'check_anthropic_key', 'config_export', 'config_import_plan', 'config_import_apply', 'config_undo', 'config_backups', 'resize_volume', 'volume_files', 'volume_preflight', 'volume_empty_files', 'volume_erase', 'volume_clone', 'volume_job', 'volume_jobs', 'rate_limit_status', 'agent_guard_status', 'models_search', 'models_files', 'models_fetch', 'models_status', 'models_delete', 'models_wanted', 'models_wanted_add', 'models_wanted_remove', 'models_load_wanted', 'set_shared_volume', 'volume_order', 'panama_status', 'list_rounds', 'round_info', 'panama_rounds', 'panama_round_files', 'panama_bucket_list', 'panama_stage', 'panama_round_size', 'panama_pod_plan', 'panama_pull', 'panama_job', 'panama_cancel', 'panama_remove', 'plan_round_import', 'import_rounds', 'import_round', 'run_report', 'run_analysis', 'queue_list', 'queue_task', 'list_pod_workflows', 'run_pod_workflows', 'run_split', 'pod_models', 'run_workflows_job', 'panama_place', 'panama_import', 'import_detect', 'package_summary', 'package_tree', 'package_file', 'package_describe', 'adapter_draft', 'adapter_document', 'adapter_problems', 'adapter_manage', 'sync_after', 'image_env', 'image_dockerfile', 'image_latest', 'git_accounts', 'repositories', 'remote_mcp', 'mcp_endpoints', 'docs', 'chunk_plan', 'run_shot_chunked', 'chunked_job', 'pod_ram', 'pod_watch', 'run_watch', 'pod_retry_options', 'volume_changes', 'auto_sync', 'sync_runs', 'render_sequences', 'app_logs', 'pod_logs', 'dpx_make', 'frame_previews', 'dpx_fix', 'manifest_check', 'manifest_rebuild', 'publish', 'running_jobs', 'failures', 'generate_existing', 'edl', 'storage_adapters', 'sync_rules', 'volume_sync', 'source_sync', 'bucket_sync', 'autopublish', 'sync_folders']
+const APP = ['list_gpus', 'get_volume_info', 'get_pod_config', 'set_pod_config', 'set_configuration', 'preview_configuration', 'reset_configuration', 'get_local_env', 'list_dirs', 'get_settings', 'set_settings', 'adapters_export', 'adapters_import', 'check_anthropic_key', 'config_export', 'config_import_plan', 'config_import_apply', 'config_undo', 'config_backups', 'resize_volume', 'volume_files', 'volume_preflight', 'volume_empty_files', 'volume_erase', 'volume_clone', 'volume_job', 'volume_jobs', 'rate_limit_status', 'agent_guard_status', 'models_search', 'models_files', 'models_fetch', 'models_status', 'models_delete', 'models_wanted', 'models_wanted_add', 'models_wanted_remove', 'models_load_wanted', 'set_shared_volume', 'volume_order', 'panama_status', 'list_rounds', 'round_info', 'panama_rounds', 'panama_round_files', 'panama_bucket_list', 'panama_stage', 'panama_round_size', 'panama_pod_plan', 'panama_pull', 'panama_job', 'panama_cancel', 'panama_remove', 'plan_round_import', 'import_rounds', 'import_round', 'run_report', 'run_analysis', 'queue_list', 'queue_task', 'list_pod_workflows', 'run_pod_workflows', 'run_split', 'pod_models', 'run_workflows_job', 'panama_place', 'panama_import', 'import_detect', 'package_summary', 'package_tree', 'package_file', 'package_describe', 'adapter_draft', 'adapter_document', 'adapter_problems', 'adapter_manage', 'sync_after', 'image_env', 'image_dockerfile', 'image_latest', 'git_accounts', 'repositories', 'remote_mcp', 'panama_console_list_shots', 'panama_console_get_shot', 'mcp_endpoints', 'docs', 'chunk_plan', 'run_shot_chunked', 'chunked_job', 'pod_ram', 'pod_watch', 'run_watch', 'pod_retry_options', 'volume_changes', 'auto_sync', 'sync_runs', 'render_sequences', 'app_logs', 'pod_logs', 'dpx_make', 'frame_previews', 'dpx_fix', 'manifest_check', 'manifest_rebuild', 'publish', 'running_jobs', 'failures', 'generate_existing', 'edl', 'storage_adapters', 'sync_rules', 'volume_sync', 'source_sync', 'bucket_sync', 'autopublish', 'sync_folders']
 
 test('an agent writes an adapter and tests it on a real folder; the code stays open to read', async () => {
   const spec = textOf(ok(await call('adapter_spec')))
@@ -919,4 +920,62 @@ test('storage_adapters remove: a storage you added goes, with a named yes; the b
   assert.deepEqual(after.adapters.map((a) => a.id), ['wasabi']); assert.doesNotMatch(textOf(gone), /secret-test/)   // no key comes back
   const again = await call('storage_adapters', { action: 'remove', id: 'extra-bucket', approved_by: 'Lucas' })
   assert.equal(again.result.isError, true); assert.match(textOf(again), /no storage adapter/)
+})
+
+// ----- docs/ADR-019, amendment 2026-12-11: the console's shots can be read through the app; nothing of its can be written -----
+// A fake console on 127.0.0.1 and a made-up key: the real console and the real key are never involved.
+test('the console tools are read-only: list_shots (every page) and get_shot reach a fake console; its write tools are not tools here and never reach it', async () => {
+  const KEY = 'fake-console-key-for-this-test-only-7c1e90'
+  const WRITE = ['set_shot_stage', 'set_shot_planning', 'plan_item', 'mark_step_done', 'reopen_step', 'reestimate_item', 'set_rounds_left', 'record_round_done', 'log_day_off', 'log_capacity']
+  const SHOTS = Array.from({ length: 450 }, (_, i) => ({ id: `shot-${i}`, stage: 'plates' }))
+  const seen = []
+  const fake = createServer((req, res) => {
+    let body = ''; req.on('data', (c) => { body += c })
+    req.on('end', () => {
+      const m = JSON.parse(body), a = m.params?.arguments || {}
+      seen.push({ auth: req.headers.authorization, method: m.method, name: m.params?.name, args: a })
+      const out = m.params?.name === 'list_shots' ? { shots: SHOTS.slice(a.offset || 0, (a.offset || 0) + (a.limit || 50)), total: SHOTS.length } : { id: a.shot, stage: 'plates' }
+      res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(out) }] } }))
+    })
+  })
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r))
+  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, RUNPOD_DRY_RUN: '1', POD_MANAGER_CONFIG_DIR: dir, RUNPOD_API_KEY: '', PANAMA_CONSOLE_URL: `http://127.0.0.1:${fake.address().port}/api/mcp`, PANAMA_CONSOLE_KEY: KEY }, stdio: ['pipe', 'pipe', 'pipe'] })
+  const waiting = new Map(), errs = []; let id = 1
+  createInterface({ input: srv.stdout }).on('line', (l) => { const m = JSON.parse(l); if (m.id != null && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id) } })
+  createInterface({ input: srv.stderr }).on('line', (l) => errs.push(l))
+  const ask = (method, params = {}) => new Promise((r) => { const n = id++; waiting.set(n, r); srv.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n') })
+  const tool = (name, args = {}) => ask('tools/call', { name, arguments: args })
+  const outputs = []
+  const out = (r) => { const t = JSON.stringify(r); outputs.push(t); return r }
+  try {
+    out(await ask('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'console-test', version: '1' } }))
+    srv.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
+
+    const list = out(await ask('tools/list')).result.tools
+    for (const n of ['panama_console_list_shots', 'panama_console_get_shot']) assert.match(list.find((t) => t.name === n).description, /read-only; the console's write tools are not exposed/)
+    assert.deepEqual(list.filter((t) => WRITE.includes(t.name) || /^(set_shot|plan_item|mark_step|reopen_step|reestimate|set_rounds|record_round|log_day|log_cap)/.test(t.name)).map((t) => t.name), [])   // no write tool is a tool here
+    assert.deepEqual(list.find((t) => t.name === 'panama_console_get_shot').inputSchema.required, ['shot'])
+
+    const all = out(await tool('panama_console_list_shots', { all: true }))
+    assert.notEqual(all.result.isError, true, textOf(all))
+    const got = JSON.parse(textOf(all))   // not stamped as a pod answer: it is the console's data
+    assert.equal(got.shots.length, 450); assert.equal(got.total, 450); assert.equal(got.pages, 3)
+    assert.deepEqual(got.shots.map((x) => x.id), SHOTS.map((x) => x.id))
+    assert.deepEqual(seen.map((x) => x.args), [{ limit: 200, offset: 0 }, { limit: 200, offset: 200 }, { limit: 200, offset: 400 }])
+    const one = out(await tool('panama_console_list_shots', { filter: 'shot-1', limit: 5 }))
+    assert.equal(JSON.parse(textOf(one)).shots.length, 5)
+    const shot = out(await tool('panama_console_get_shot', { shot: 'shot-7' }))
+    assert.deepEqual(JSON.parse(textOf(shot)), { id: 'shot-7', stage: 'plates' })
+
+    const before = seen.length
+    for (const w of WRITE) { const r = out(await tool(w, { shot: 'shot-7', stage: 'done' })); assert.ok(r.error || r.result?.isError, `${w} must not work`) }
+    for (const bad of [{}, { shot: 'Shot 7' }, { shot: '../x' }, { shot: 'a'.repeat(65) }]) { const r = out(await tool('panama_console_get_shot', bad)); assert.equal(r.result.isError, true) }
+    for (const bad of [{ limit: 500 }, { offset: -1 }, { filter: 'f'.repeat(65) }, { all: 'yes' }]) { const r = out(await tool('panama_console_list_shots', bad)); assert.equal(r.result.isError, true) }
+    assert.equal(seen.length, before, 'nothing refused reached the console')
+
+    await tool('panama_console_list_shots', { filter: 'x', set_shot_stage: 'done', name: 'set_shot_stage' })   // extra arguments are dropped, not forwarded
+    assert.deepEqual(seen.at(-1).args, { filter: 'x' })
+    for (const x of seen) { assert.equal(x.method, 'tools/call'); assert.ok(['list_shots', 'get_shot'].includes(x.name), x.name); assert.equal(x.auth, `Bearer ${KEY}`) }
+    assert.ok(![...outputs, ...errs].some((t) => t.includes(KEY)), 'the key is in no answer and no log line')
+  } finally { srv.kill(); fake.close() }
 })

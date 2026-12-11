@@ -3924,6 +3924,7 @@
     "keyUnset": "No console key yet. Make one on the console's Connect page (shown once) and paste it here.",
     "keyPlaceholder": "Console key",
     "keyHelp": "The key acts as your console login: it is kept in this PC's settings file and sent only to the address above, over https.",
+    "readOnly": "Claude can read the console's shot list through this app (read-only). The console's write tools are blocked here: the app only calls list_shots and get_shot.",
     "save": "Save Key",
     "remove": "Remove",
     "saved": "Console key saved.",
