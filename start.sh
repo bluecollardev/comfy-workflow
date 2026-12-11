@@ -12,6 +12,8 @@
 #   ./start.sh chunk plan --first N --last N [--chunk N] [--project P --shot S] | ram --pod-id ID   frame ranges, queue job files, a pod's RAM (docs/CHUNKING.md)
 #   ./start.sh chunk-live   chunked runs and the RAM guard against RunPod: one real pod, tiny frames (spends)
 #   ./start.sh config export [file] [--no-secrets] | import <file> [--sections a,b] [--dry-run] | undo   the Default Configuration as a JSON file, keys and tokens included unless --no-secrets (docs/ADR-023)
+#   ./start.sh availability [--out DIR] [--no-pdf] [--open] [--from FILE]   the RunPod availability report as a PDF: every card type in every datacenter, available + unavailable = total, S3 datacenters apart (docs/AVAILABILITY-REPORT.md; read-only)
+#   ./start.sh availability-live   the availability report against the real RunPod, checked: read-only, spends nothing, a minute or two
 #   ./start.sh mcp            the MCP server over stdio (what Claude Code launches); `mcp --http <port>` serves it on loopback instead, with no Electron app
 #   ./start.sh e2e | e2e-app | e2e-live | core-test | smoke   browser suite; the app in no-spend mode; the live RunPod proof (spends); core suite; headless boot
 #   ./start.sh comfy-image [--remote --wait] [--push <ref>]   build the ComfyUI server image (on GitHub Actions with --remote)
@@ -27,7 +29,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$HERE"
 APP="$HERE/apps/runpod-dashboard"
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; }
 
 load_env() {
   if [ -f "$HERE/.env" ]; then set -a; # shellcheck disable=SC1091
@@ -141,6 +143,12 @@ case "${1:-help}" in
   run-watch)
     # watch the pods of a run (any pod with workflows on it) and write a report of every run's success or failure (read-only; spends nothing): --every 60 --match <text> --out DIR --hours 12 --once
     shift; load_env; ensure_app; cd "$APP"; npm run core:build --silent >/dev/null 2>&1 || true; exec node scripts/run-watch.mjs "$@" ;;
+  availability)
+    # the RunPod availability report as a PDF (docs/AVAILABILITY-REPORT.md): every card type per datacenter, available + unavailable = total, S3 and not. Read-only; spends nothing. --out DIR, --no-pdf, --open, --from FILE
+    shift; load_env; ensure_app; cd "$APP"; exec node scripts/availability-report.mjs "$@" ;;
+  availability-live)
+    # the availability report against the real RunPod (docs/AVAILABILITY-REPORT.md "Tests"): reads every datacenter twice, checks the sums and the page, writes a real PDF. Read-only; spends nothing. Not in the gate.
+    shift; load_env; ensure_app; cd "$APP"; RUNPOD_LIVE=1 exec node --test --test-timeout=300000 scripts/availability-report.live.test.mjs ;;
   comfy-image)
     # build the ComfyUI server image (apps/comfy-app/build.sh): --remote --wait on GitHub Actions, --push <ref> from here
     shift; cd apps/comfy-app; exec ./build.sh "$@" ;;

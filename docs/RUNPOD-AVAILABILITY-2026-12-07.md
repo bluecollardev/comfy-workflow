@@ -2,6 +2,8 @@
 
 A snapshot, not a reference: stock changes by the minute. Secure cloud only.
 
+A fresh one, with every card as a row, available or not, is `./start.sh availability` ([`AVAILABILITY-REPORT.md`](./AVAILABILITY-REPORT.md)). This page is kept as the record of 2026-12-07.
+
 Read over a few minutes, so a card can move between lists.
 
 ## How to read it
