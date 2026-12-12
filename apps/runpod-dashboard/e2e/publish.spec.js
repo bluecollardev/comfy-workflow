@@ -1,4 +1,4 @@
-import { test, expect, podCard, modal, cfgTab, answerConfirm, openPublishing } from './fixtures'
+import { test, expect, podCard, modal, cfgTab, answerConfirm, openPublishing, touchConfig } from './fixtures'
 import { formatBytes } from '../src/sync-progress'
 import { makeDpx } from '../src/utils/dpx-fixture.mjs'
 import { t } from './i18n'
@@ -53,7 +53,7 @@ test.describe('Settings > Publishing', () => {
     await s.getByTestId('publish-s3-bucket').fill('beinghuman-deliveries'); await s.getByTestId('publish-s3-prefix').fill('/imax/restoration/')
     await expect(s.getByTestId('publish-s3-preview')).toHaveText('Files go to s3://beinghuman-deliveries/imax/restoration/')
     await s.getByTestId('publish-s3-access-key').fill('AKIAEXAMPLE1234'); await s.getByTestId('publish-s3-secret-key').fill('secretsecretsecret')
-    await expect(d.getByTestId('config-unsaved')).toHaveText('Unsaved publishing changes')
+    await expect(d.getByTestId('config-unsaved')).toHaveText('Unsaved changes')
     expect(calls(api, 'PUT', '/publish/settings')).toHaveLength(0)   // nothing is written until Save
     await footerSave(d)
     expect(calls(api, 'PUT', '/mounts')).toHaveLength(1)
@@ -70,7 +70,8 @@ test.describe('Settings > Publishing', () => {
   })
   test('an untouched Publishing section is not written when the window is saved', async ({ page, api }) => {
     const d = await openAdapters(page)
-    await d.getByTestId('cfg-tab-runpod').click().catch(() => {})
+    await expect(d.getByTestId('config-save')).toBeDisabled()   // nothing changed anywhere: nothing to save
+    await touchConfig(d)   // something else in the window changes, and the publishing section is left alone
     await footerSave(d)
     expect(calls(api, 'PUT', '/publish/settings')).toHaveLength(0)
   })

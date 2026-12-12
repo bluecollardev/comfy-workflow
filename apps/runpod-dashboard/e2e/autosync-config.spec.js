@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { test, expect, podCard, modal, cfgTab } from './fixtures'
+import { test, expect, podCard, modal, cfgTab, touchConfig } from './fixtures'
 import { t } from './i18n'
 
 // Auto sync in configuration and import (docs/ADR-046 section 3, 5): the Default Configuration and a pod's own configuration carry `auto_sync`; Import Round's Folders And Sync step can ask for it on the pods an import creates.
@@ -110,7 +110,8 @@ test.describe('Default Configuration', () => {
 
   test('an untouched Default Configuration does not add the object to what is saved', async ({ page, api }) => {
     const dlg = await open(page)
-    await dlg.getByTestId('config-save').click()
+    await expect(dlg.getByTestId('config-save')).toBeDisabled()   // nothing changed: nothing to save
+    await touchConfig(dlg); await dlg.getByTestId('config-save').click()
     await expect(dlg).toBeHidden()
     expect(calls(api, 'PUT', '/mounts')[0].body).not.toHaveProperty('auto_sync')
   })
@@ -122,7 +123,7 @@ test.describe('Default Configuration', () => {
     const [download] = await Promise.all([page.waitForEvent('download'), dlg.getByTestId('cfg-io-export').click()])
     const exp = JSON.parse(readFileSync(await download.path(), 'utf8'))
     expect(exp.config.auto_sync).toEqual({ enabled: true, pull: true, push: false, approved_by: 'Brynley' })
-    await dlg.getByTestId('config-save').click()
+    await touchConfig(dlg); await dlg.getByTestId('config-save').click()
     await expect(dlg).toBeHidden()
     expect(calls(api, 'PUT', '/mounts')[0].body.auto_sync).toEqual({ enabled: true, pull: true, push: false, approved_by: 'Brynley' })
   })

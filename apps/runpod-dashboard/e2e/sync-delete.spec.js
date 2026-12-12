@@ -1,4 +1,4 @@
-import { test, expect, podCard, modal, cfgTab, openVolumeSync } from './fixtures'
+import { test, expect, podCard, modal, cfgTab, openVolumeSync, touchConfig } from './fixtures'
 import { formatBytes } from '../src/sync-progress'
 import { t } from './i18n'
 
@@ -181,7 +181,7 @@ test.describe('Configuration: remove left-out folders', () => {
   test('unticked and untouched: no key is saved; ticked saves true, reloads ticked, and unticking a stored one saves false', async ({ page, api }) => {
     let d = await openDefault(page)
     await expect(d.getByTestId('config-sync-exclude-delete')).not.toBeChecked()
-    await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
+    await touchConfig(d); await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
     expect(calls(api, 'PUT', '/mounts')[0].body).not.toHaveProperty('sync_exclude_delete')
     d = await openDefault(page)
     await d.getByTestId('config-sync-exclude-delete').check()

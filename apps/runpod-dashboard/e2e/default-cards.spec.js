@@ -28,7 +28,8 @@ test('One card at a datacenter: the datacenter and default_gpu save together, an
   expect(lastPut(api)).toMatchObject({ data_center_id: 'EU-RO-1', default_gpu: 'rtx4090' }); expect(lastPut(api).auto_cards || []).toEqual([])
   await page.getByTestId('open-config').click(); const d2 = configModal(page); await cfgTab(d2, 'volume')
   await expect(d2.getByTestId('cfg-cards-chosen')).toContainText('RTX 4090'); await expect(d2.getByTestId('cfg-cards-dc')).toContainText('EU-RO-1')   // kept
-  await d2.getByTestId('config-save').click()
+  await expect(d2.getByTestId('config-save')).toBeDisabled()   // opened and left alone: nothing to save
+  await d2.getByTestId('config-close').click(); await expect(d2).toBeHidden()
   await openCreatePod(page)
   await expect(page.getByTestId('pod-gpu-chosen')).toHaveAttribute('data-value', 'rtx4090')
 })

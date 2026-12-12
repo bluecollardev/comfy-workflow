@@ -354,7 +354,6 @@
     "volumePodHint": "The datacenter, the network volume, the image and the idle stop for this pod only, applied when it is recreated. The Default Configuration is not changed.",
     "podNameLabel": "Pod title",
     "podNameHelp": "Only a name in this app (RunPod keeps {name}). Empty goes back to RunPod's name.",
-    "podNameSave": "Save title",
     "volumeHint": "The datacenter, the network volume that carries the three folders, the image and the idle stop every new pod gets unless its own configuration says otherwise.",
     "volumeId": "Network volume",
     "volumeIdHelp": "This account's volumes in the chosen datacenter; picking one with no datacenter chosen sets the datacenter. Volumes in the navbar makes new ones.",
@@ -439,6 +438,9 @@
     "inDatacenter": " in {dc}",
     "savedIn": "Saved in {store}",
     "nothingSaved": "Nothing saved yet",
+    "unsaved": "Unsaved changes",
+    "sectionNotSaved": "Not saved: the Storage tab says why.",
+    "settingsSection": "App Settings",
     "save": "Save",
     "clear": "Clear",
     "close": "Close",
@@ -3145,6 +3147,8 @@
     "slack": "Slack"
   },
   "storage": {
+    "renameDone": "Done",
+    "unsaved": "Unsaved",
     "dragHandle": "Drag To Reorder",
     "defaultBadge": "Default",
     "defaultSwitch": "Default Storage",

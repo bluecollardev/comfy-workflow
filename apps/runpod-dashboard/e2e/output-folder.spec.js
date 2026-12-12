@@ -1,4 +1,4 @@
-import { test, expect, openCreatePod, cfgTab, modal, podCard } from './fixtures'
+import { test, expect, openCreatePod, cfgTab, modal, podCard, touchConfig } from './fixtures'
 import { t } from './i18n'
 
 // The Output Folder on this PC (docs/ADR-095): Default Configuration > Folders, the new-pod form and Import Rounds' Folders And Sync. The fake core: no disk, no service.
@@ -20,7 +20,8 @@ test('Default Configuration: empty by default, with the folder in use and its fr
   await expect(field(d).getByTestId('output-folder-where')).toContainText(DEFAULT)
   await expect(field(d).getByTestId('output-folder-free')).toContainText('free')
   await expect(field(d).getByTestId('output-folder-clear')).toHaveCount(0)
-  await save(d)
+  await expect(d.getByTestId('config-save')).toBeDisabled()   // nothing changed: nothing to save
+  await touchConfig(d); await save(d)
   await expect.poll(() => api.state.mountPuts?.length).toBe(1)
   expect(api.state.mountPuts[0]).not.toHaveProperty('output_folder')
 })

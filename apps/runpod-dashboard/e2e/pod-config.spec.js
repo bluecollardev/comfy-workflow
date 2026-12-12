@@ -129,8 +129,14 @@ test.describe('a named pod\'s configuration', () => {
     await expect(panel.getByTestId('section-volume')).toHaveText(t('config.volumePod'))
     await expect(panel).not.toContainText('Default Pod Configuration')
     await expect(panel.locator('[data-testid="cfg-tab-volume"]')).toHaveText(t('config.volumePod'))
+    await expect(panel.getByTestId('config-apply')).toBeDisabled()
+    await panel.getByTestId('cfg-pod-name').fill('cgi-042 plates')   // the title is part of the form: it lights Apply, and Apply writes it (there is no check button beside it)
+    await expect(panel.getByTestId('cfg-pod-name-save')).toHaveCount(0)
+    await expect(panel.getByTestId('config-apply')).toBeEnabled()
+    await expect(podCard(page, 'cgi-042 plates')).toHaveCount(0)   // not before Apply
+    await panel.getByTestId('cfg-pod-name').fill('ComfyUI-Dev'); await expect(panel.getByTestId('config-apply')).toBeDisabled()   // put back
     await panel.getByTestId('cfg-pod-name').fill('cgi-042 plates')
-    await panel.getByTestId('cfg-pod-name-save').click()
+    await panel.getByTestId('config-apply').click()
     await expect(podCard(page, 'cgi-042 plates')).toBeVisible()
   })
 })

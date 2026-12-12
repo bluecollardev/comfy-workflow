@@ -1659,6 +1659,13 @@ export const cfgTab = async (root, key) => {
   if (await tab.count()) await tab.click()
 }
 export const modal = (page, text) => page.locator('.modal.show', { hasText: text })
+/** The smallest change in an open Default Configuration or pod configuration: one more idle-stop minute. Its Save (Apply) is off until the form differs from what is saved (Lucas, 2026-12-12), so a test that saves "nothing else" changes this and nothing more. */
+export async function touchConfig(dialog) {
+  await cfgTab(dialog, 'volume')
+  const idle = dialog.getByTestId('cfg-idle')
+  await idle.fill(String((Number(await idle.inputValue()) || 0) + 1))
+  await expect(dialog.getByTestId('config-save').or(dialog.getByTestId('config-apply'))).toBeEnabled()
+}
 
 /** The Shared button, then its Volumes card: what the Volumes button used to be. */
 export async function openVolumes(page) {
