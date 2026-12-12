@@ -45,6 +45,18 @@ describe('settings', () => {
     expect(settings.set({ hf_token: null }).hf_token_set).toBe(false); expect(process.env.HF_TOKEN).toBeUndefined()
   })
 
+  it('stores the FAL API key like the other keys: hint only, in the .env, in the environment (FAL_KEY), removable, no spaces', () => {
+    delete process.env.FAL_KEY
+    expect(settings.get()).toMatchObject({ fal_key_set: false, fal_key_hint: '' })
+    expect(() => settings.set({ fal_api_key: 'short' })).toThrow(/does not look like a FAL API key/)
+    expect(() => settings.set({ fal_api_key: 'id: has a space' })).toThrow(/does not look like a FAL API key/)
+    const r = settings.set({ fal_api_key: 'abcd1234-ef56:SECRETSECRETSECRET9876' })
+    expect(r).toMatchObject({ fal_key_set: true, fal_key_hint: '••••9876' }); expect(JSON.stringify(r)).not.toContain('SECRETSECRET')
+    expect(process.env.FAL_KEY).toBe('abcd1234-ef56:SECRETSECRETSECRET9876'); expect(readFileSync(join(dir, '.env'), 'utf8')).toContain('FAL_KEY=abcd1234-ef56:SECRETSECRETSECRET9876')
+    expect(settings.checkSecret('FAL_KEY', 'abcd1234-ef56:SECRETSECRETSECRET9876')).toBeNull(); expect(settings.secretValues().FAL_KEY).toBe('abcd1234-ef56:SECRETSECRETSECRET9876')
+    expect(settings.set({ fal_api_key: null }).fal_key_set).toBe(false); expect(process.env.FAL_KEY).toBeUndefined()
+  })
+
   it('stores the optional Anthropic key like the others: hint only, in the .env, in the environment, removable', () => {
     delete process.env.ANTHROPIC_API_KEY
     expect(settings.get()).toMatchObject({ anthropic_key_set: false, anthropic_key_hint: '' })

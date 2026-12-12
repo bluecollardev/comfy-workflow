@@ -360,6 +360,7 @@ export async function mockApi(page, state) {
       if (body.rounds_root !== undefined) state.settings = { ...state.settings, rounds_root: body.rounds_root || '' }
       if (body.rounds_adapter !== undefined) state.settings = { ...state.settings, rounds_adapter: body.rounds_adapter || '' }
       if (body.hf_token) state.settings = { ...state.settings, hf_token_set: true, hf_token_hint: '••••' + body.hf_token.slice(-4) }
+      if (body.fal_api_key) state.settings = { ...state.settings, fal_key_set: true, fal_key_hint: '••••' + body.fal_api_key.slice(-4) }
       if (body.anthropic_api_key) state.settings = { ...state.settings, anthropic_key_set: true, anthropic_key_hint: '••••' + body.anthropic_api_key.slice(-4) }
       return json(state.settings)
     }

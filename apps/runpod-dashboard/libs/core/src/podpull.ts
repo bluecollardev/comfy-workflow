@@ -531,7 +531,10 @@ export function fetchScript(items: hf.Resolved[], hfToken = ''): string {
       `  while kill -0 $cp 2>/dev/null; do echo "FETCH-PROGRESS $(stat -c %s "$f.part" 2>/dev/null || echo 0) ${f.bytes} ${f.name}"; sleep 3; done`,
       `  wait $cp || { echo "FETCH-FAILED ${f.name} (curl $?${hfToken ? ': Hugging Face refused it or has no such file; for a gated repo accept its terms with the token account' : ''})"; exit 1; }`,
       `  echo "FETCH-VERIFY ${f.name}"`,
-      `  echo "${f.sha256}  $f.part" | sha256sum -c - >/dev/null 2>&1 || { rm -f "$f.part"; echo "FETCH-FAILED ${f.name} (the checksum does not match)"; exit 1; }`,
+      // a small text file of a model folder has no sha256 from Hugging Face: its size is the check
+      f.sha256
+        ? `  echo "${f.sha256}  $f.part" | sha256sum -c - >/dev/null 2>&1 || { rm -f "$f.part"; echo "FETCH-FAILED ${f.name} (the checksum does not match)"; exit 1; }`
+        : `  [ "$(stat -c %s "$f.part" 2>/dev/null || echo 0)" = "${f.bytes}" ] || { rm -f "$f.part"; echo "FETCH-FAILED ${f.name} (the size does not match)"; exit 1; }`,
       `  mv "$f.part" "$f" && echo "FETCHED ${f.name} ${f.bytes}"`,
       'fi')
   }

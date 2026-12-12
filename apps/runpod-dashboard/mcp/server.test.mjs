@@ -460,6 +460,17 @@ test('the Hugging Face token is a setting: set without a named yes, validated, s
   assert.match(textOf(ok(await call('get_settings'))), /hf_token_set"?: ?false/)
 })
 
+test('the FAL API key is a setting: set without a named yes, validated, shown as a hint only, removed with null', async () => {
+  const short = await call('set_settings', { values: { fal_api_key: 'short' } })
+  assert.equal(short.result.isError, true); assert.match(textOf(short), /does not look like a FAL API key/)
+  const set = jsonOf(ok(await call('set_settings', { values: { fal_api_key: 'abcd1234-ef56:SECRETSECRETSECRET4321' } })))
+  assert.deepEqual(set.changed, ['fal_api_key'])
+  const shown = textOf(ok(await call('get_settings')))
+  assert.match(shown, /fal_key_set"?: ?true/); assert.match(shown, /••••4321/); assert.ok(!shown.includes('SECRETSECRET'), 'the key is never returned')
+  await call('set_settings', { values: { fal_api_key: null } })
+  assert.match(textOf(ok(await call('get_settings'))), /fal_key_set"?: ?false/)
+})
+
 test('spend is gated on the new tools: resize_volume and a pod download need approved_by', async () => {
   for (const [name, args] of [['resize_volume', { volume_id: 'v', size_gb: 500 }], ['panama_pull', { round: 'r1', target: 'pod' }], ['panama_remove', { round: 'r1', target: 'pod' }]]) {
     const r = await call(name, args)
