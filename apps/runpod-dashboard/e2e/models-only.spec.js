@@ -140,29 +140,29 @@ test.describe('Models Only: absent from every destination list, present again wh
     await expect(local.locator('[data-testid="local-pull-on_change"]')).not.toContainText('scratch')
   })
 
-  test('the Sync window: no other volume in the To list, marked or not (volume to volume is not built); this volume stays as the source', async ({ page, api }) => {
+  test('the Sync window lists the volumes with S3 only: scratch (CA-MTL-1, no S3) is in neither dropdown, comfy-workspace is in both', async ({ page, api }) => {
     const win = await openSync(page, api)
-    await expect(win.locator('[data-testid="sync-to-item"][data-kind="storage"]').first()).toBeVisible()
-    await expect(win.locator('[data-testid="sync-to-item"][data-kind="volume"][data-id="vol2"]')).toHaveCount(0)
-    await expect(win.locator('[data-testid="sync-to-item"][data-kind="volume"][data-id="vol1"]')).toHaveCount(1)
+    for (const side of ['from', 'to']) { await expect(win.locator(`[data-testid="sync-${side}-option"][data-kind="volume"][data-id="vol2"]`)).toHaveCount(0); await expect(win.locator(`[data-testid="sync-${side}-option"][data-kind="volume"][data-id="vol1"]`)).toHaveCount(1) }
   })
 
-  test('the Sync window with a Models Only volume: no To entry for it (the other volume stays), and it is still a source in the From list', async ({ page, api }) => {
+  test('the Sync window with a Models Only volume (with S3): it is in neither dropdown, the other volume stays', async ({ page, api }) => {
+    api.state.volumes.vol2.s3 = true
     api.state.modelsOnly = ['vol2']
     const win = await openSync(page, api)
-    await expect(win.locator('[data-testid="sync-to-item"][data-kind="volume"][data-id="vol1"]')).toHaveCount(1)
-    await expect(win.locator('[data-testid="sync-to-item"][data-kind="volume"][data-id="vol2"]')).toHaveCount(0)
-    await expect(win.locator('[data-testid="sync-from-option"][data-kind="volume"][data-id="vol2"]')).toHaveCount(1)   // reading it stays
+    for (const side of ['from', 'to']) { await expect(win.locator(`[data-testid="sync-${side}-option"][data-kind="volume"][data-id="vol2"]`)).toHaveCount(0); await expect(win.locator(`[data-testid="sync-${side}-option"][data-kind="volume"][data-id="vol1"]`)).toHaveCount(1) }
   })
 
-  test('the Sync window opened on the Models Only volume offers only the volume itself as the source, with the reason', async ({ page, api }) => {
+  test('the Sync window opened on the Models Only volume reads from it: the volume to Local PC, nothing is copied to it (Swap is off, with the reason)', async ({ page, api }) => {
     api.state.modelsOnly = ['vol2']
     const win = await openSync(page, api, 'vol2')
+    await expect(win.locator('.modal-title, header').first()).toHaveText('Sync scratch to Local PC')
+    await expect(win.getByTestId('sync-from')).toHaveValue('volume:vol2'); await expect(win.getByTestId('sync-to')).toHaveValue('pc')
     await expect(win.getByTestId('sync-models-only-note')).toBeVisible()
-    await expect(win.locator('[data-testid="sync-from-option"][data-kind="pod"]')).toHaveCount(0)
-    await expect(win.locator('[data-testid="sync-from-option"][data-kind="direct"]')).toHaveCount(0)
-    await expect(win.locator('[data-testid="sync-from-option"][data-kind="volume"][data-id="vol2"]')).toHaveCount(1)
-    await expect(win.locator('[data-testid="sync-to-item"][data-kind="volume"][data-id="vol2"]')).toHaveCount(0)
+    await expect(win.locator('[data-testid="sync-from-option"][data-kind="volume"][data-id="vol2"]')).toHaveCount(1)   // reading it stays
+    await expect(win.locator('[data-testid="sync-to-option"][data-kind="volume"][data-id="vol2"]')).toBeDisabled()   // the source is not its own target
+    await expect(win.getByTestId('sync-swap')).toBeDisabled()
+    await expect(win.getByTestId('sync-swap-reason')).toHaveText('Swap is off: Models Only: nothing is copied to it')
+    await expect(win.getByTestId('sync-from-pod')).toHaveCount(0)   // no pod on it
   })
 
   test('Clone: the target list leaves a marked volume out; the marked one can still be the source', async ({ page, api }) => {

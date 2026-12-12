@@ -41,7 +41,7 @@ test('over capacity: a red alert with the sizes, Start off; it follows the switc
 test('over capacity with an unknown free figure leaves the free part out; a pull is never blocked', async ({ page }) => {
   const d = await openSync(page, { pending: false, all: { total_files: 10, total_bytes: 2 * TB, capacity_bytes: TB, free_bytes: null, over_capacity: true } })
   await expect(d.getByTestId('sync-over-capacity')).toHaveText(`This is larger than the volume: ${formatBytes(2 * TB)} to send, volume ${formatBytes(TB)}. It will be refused. Untick the project tree, or enlarge the volume.`)
-  await d.getByTestId('sync-direction').getByText('Pull').click().catch(async () => { await d.getByTestId('sync-direction').locator('label').last().click() })
+  await d.getByTestId('sync-swap').click()   // the volume to Local PC is a pull
   await expect(d.getByTestId('sync-over-capacity')).toHaveCount(0)
   await expect(startBtn(d)).toBeEnabled()
 })

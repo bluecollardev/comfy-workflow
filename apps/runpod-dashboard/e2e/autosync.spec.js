@@ -207,11 +207,15 @@ test('Banner: rows for several pods stack; conflicts are a small line with a tit
   await expect(c).toHaveAttribute('title', /output\/x\.png/)
 })
 
-test('Banner: a click on a row opens the Sync window of that pod\'s volume', async ({ page, api }) => {
+test('Banner: a click on a row opens the Sync window of that pod\'s volume: Local PC to it, through that pod', async ({ page, api }) => {
   setStatus(api, [item()])
+  await page.addInitScript(() => { window.__e2eSync = { plan: async () => ({ steps: [{ key: 'project', local: '/p', remote: '/w/p' }], transport: { kind: 'ssh', reason: 'ssh' }, shared: null }), count: async () => ({ pending: false, all: { total_files: 1, total_bytes: 1 } }), start: async () => ({ ok: true }), cancel: async () => ({ ok: true }), state: async () => ({ running: false, events: [] }), onEvent: () => () => {}, folders: async () => ({ steps: [] }) } })
   await page.goto('/')
   await page.getByTestId('autosync-row').click()
-  await expect(page.getByTestId('sync-modal')).toContainText('Sync comfy-workspace')   // the volume the pod is on
+  const d = page.getByTestId('sync-modal')
+  await expect(d.locator('.modal-title, header').first()).toHaveText('Sync Local PC to comfy-workspace')   // the volume the pod is on, Local PC on the other side
+  await expect(d.getByTestId('sync-from')).toHaveValue('pc'); await expect(d.getByTestId('sync-to')).toHaveValue('volume:vol1')
+  await expect(d.getByTestId('sync-from-pod')).toHaveValue('pod-aaaaaaaa')
 })
 
 test('Failing status calls and an older core cause no errors and no banner', async ({ page, api }) => {
