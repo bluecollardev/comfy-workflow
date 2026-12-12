@@ -42,23 +42,21 @@ test('Default Configuration: the project and plates pod paths are editable, Comf
   await expect(d.getByTestId('folder-sync-custom-nodes')).not.toBeChecked()
 })
 
-test('Default Configuration: a changed pod path and tick are saved; an untouched configuration gets neither', async ({ page, api }) => {
+test('Default Configuration: a changed pod path and tick are saved; an untouched configuration cannot be saved', async ({ page, api }) => {
   withFolders(api)
-  let d = await openFoldersTab(page)
-  await d.getByRole('button', { name: t('config.save'), exact: true }).click()
-  await expect.poll(() => api.state.mountPuts?.length).toBe(1)
-  expect(api.state.mountPuts[0]).not.toHaveProperty('containers')
-  expect(api.state.mountPuts[0].sync_folders || {}).toEqual({})
-  await page.getByTestId('open-config').click()
-  d = modal(page, t('config.title')); await cfgTab(d, 'folders')
+  const d = await openFoldersTab(page)
+  const save = d.getByRole('button', { name: t('config.save'), exact: true })
+  await expect(save).toBeDisabled()   // nothing changed, nothing to save (Lucas, 2026-12-12: "if form is not dirty (unchanged) it should be disabled")
+  expect(api.state.mountPuts?.length || 0).toBe(0)
   await cfgRow(d, 'project').getByTestId('folder-pod-path').fill('/workspace/show/project')
   await cfgRow(d, 'project').getByTestId('folder-pod-path').blur()
   await cfgRow(d, 'plates').getByTestId('folder-sync').check()
-  await d.getByRole('button', { name: t('config.save'), exact: true }).click()
-  await expect.poll(() => api.state.mountPuts.length).toBe(2)
-  expect(api.state.mountPuts[1].containers).toEqual({ project: '/workspace/show/project' })
-  expect(api.state.mountPuts[1].sync_folders).toEqual({ plates: true })
-  expect(api.state.mountPuts[1].folders).toMatchObject(FOLDERS)   // the whole configuration is put, not a piece of it
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect.poll(() => api.state.mountPuts?.length).toBe(1)
+  expect(api.state.mountPuts[0].containers).toEqual({ project: '/workspace/show/project' })
+  expect(api.state.mountPuts[0].sync_folders).toEqual({ plates: true })
+  expect(api.state.mountPuts[0].folders).toMatchObject(FOLDERS)   // the whole configuration is put, not a piece of it
 })
 
 test('Default Configuration: typing the usual pod path again removes the saved other one', async ({ page, api }) => {
