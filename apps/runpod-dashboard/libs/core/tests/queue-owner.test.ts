@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { join } from 'node:path'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import * as mounts from '../src/mounts.js'
 import * as queue from '../src/queue.js'
 import * as owner from '../src/queueowner.js'
@@ -38,6 +38,24 @@ describe('one owner', () => {
     otherOwns()
     await expect(queue.send('cancelTask', 't1')).rejects.toThrow(/did not answer: nothing was changed/)
     expect(onDisk().tasks[0].state).toBe('waiting')
+  })
+  it('says which process did not answer and when it was last heard from', async () => {
+    write([imp('a')], [task('t1', 'a')])
+    otherOwns()
+    await expect(queue.send('cancelTask', 't1')).rejects.toThrow(/\(a background process, such as the MCP server, pid 999999, last sign of life \d+ s ago\) did not answer: nothing was changed/)
+  })
+  it('a request the owner has taken is waited for past the pick-up time: queueing a round takes longer than that, and the work is not lost', async () => {
+    write([imp('a')], [task('t1', 'a')])
+    otherOwns()   // timeoutMs 100: the time to pick a request up
+    const done = owner.ask('cancelTask', ['t1'])
+    done.catch(() => undefined)
+    const dir = `${file()}.requests`
+    await new Promise((r) => setTimeout(r, 30))
+    const req = readdirSync(dir).find((n) => n.endsWith('.req.json'))!
+    renameSync(join(dir, req), join(dir, req.replace(/\.req\.json$/, '.taken.json')))   // the owner took it...
+    await new Promise((r) => setTimeout(r, 350))   // ...and is still working well after the pick-up time
+    writeFileSync(join(dir, req.replace(/\.req\.json$/, '.res.json')), JSON.stringify({ ok: true, value: { id: 't1', state: 'cancelled' } }))
+    await expect(done).resolves.toMatchObject({ id: 't1', state: 'cancelled' })
   })
   it('the owner carries out a request and answers it, including a refusal', async () => {
     write([imp('a')], [task('t1', 'a')])

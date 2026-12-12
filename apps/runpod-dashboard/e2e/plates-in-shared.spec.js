@@ -31,7 +31,7 @@ test.describe('Local PC card: the two plates items', () => {
     expect(await y(card.locator('[data-testid="local-folder"][data-key="comfy-shared"]'))).toBeLessThan(await y(inShared(card)))
   })
 
-  test('the Plates folder row is always listed: unmapped it says where to map it, with the switch off and disabled, and the yes it needs', async ({ page, api }) => {
+  test('the Plates folder row is always listed: unmapped it says where to map it, with the switch off, and the yes it needs', async ({ page, api }) => {
     state(api)
     const card = await localPc(page)
     const row = custom(card)
@@ -41,9 +41,43 @@ test.describe('Local PC card: the two plates items', () => {
     await expect(row.getByTestId('local-plates-notmapped')).toHaveText(t('volumes.localNotMapped'))
     await expect(row.getByTestId('local-plates-path')).toHaveCount(0)
     await expect(row.getByTestId('local-folder-switch')).not.toBeChecked()
-    await expect(row.getByTestId('local-folder-switch')).toBeDisabled()
+    await expect(row.getByTestId('local-folder-switch')).toBeEnabled()   // there is nothing to turn on yet, but it can be pressed: it takes you to the field (the next test)
     await expect(row.getByTestId('local-plates-yes')).toHaveText('client material: ticking Plates in the Sync window is the yes')
     await expect(row.getByTestId('local-plates-yes')).toHaveText(t('volumes.platesNeedYes'))
+  })
+
+  test('pressing the unmapped Plates switch, or Map It, opens Default Configuration on the Folders tab with the Plates path in view and focused; the switch stays off', async ({ page, api }) => {
+    state(api)
+    const card = await localPc(page)
+    const row = custom(card)
+    await expect(row.getByTestId('local-plates-map')).toHaveText(t('volumes.platesMap'))
+    await row.getByTestId('local-folder-switch').click()
+    await expect(row.getByTestId('local-folder-switch')).not.toBeChecked()
+    const cfg = configModal(page)
+    await expect(cfg).toBeVisible()
+    await expect(cfg.locator('#cfg-folder-plates')).toBeFocused()
+    await expect(cfg.locator('[data-section="folders"]')).toBeVisible()
+    await cfg.locator('.btn-close').click()
+    await expect(configModal(page)).toHaveCount(0)
+    await expect(modalOf(page)).toBeVisible()   // the Network volumes window is still there underneath
+    await row.getByTestId('local-plates-map').click()
+    await expect(configModal(page).locator('#cfg-folder-plates')).toBeFocused()
+  })
+
+  test('a Plates folder mapped in Default Configuration after the window was last open is there when it opens again, and its switch can be pressed', async ({ page, api }) => {
+    state(api)
+    let card = await localPc(page)
+    await expect(custom(card).getByTestId('local-plates-notmapped')).toBeVisible()
+    await modalOf(page).locator('.btn-close').click()
+    await expect(modalOf(page)).toHaveCount(0)
+    state(api, { plates: '/Volumes/Client/plates' })   // mapped and saved in Default Configuration meanwhile
+    await openVolumes(page)
+    card = page.getByTestId('volume-local').getByTestId('local-folders')
+    await expect(custom(card).getByTestId('local-plates-path')).toHaveText('/Volumes/Client/plates')
+    await expect(custom(card).getByTestId('local-plates-notmapped')).toHaveCount(0)
+    await expect(custom(card).getByTestId('local-folder-switch')).toBeEnabled()
+    await custom(card).getByTestId('local-folder-switch').check()
+    await expect(custom(card).getByTestId('local-folder-switch')).toBeChecked()
   })
 
   test('a mapped Plates folder shows its path; if it is not on the disk it says so; its switch is off until turned on', async ({ page, api }) => {

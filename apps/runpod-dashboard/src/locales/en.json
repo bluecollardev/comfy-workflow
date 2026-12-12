@@ -2685,6 +2685,7 @@
     "localFacts": "{path}",
     "localFree": "{size} free",
     "localNotMapped": "Not mapped: set it in Default Configuration > Folders",
+    "platesMap": "Map It",
     "localNote": "Read-only. The outputs of this PC are listed here: your Output Folder, ComfyUI-Shared/output and any Output Folder used before.",
     "sync": "Sync",
     "syncTitle": "Sync this volume: choose where it is read from and where it goes (this PC, storages)",

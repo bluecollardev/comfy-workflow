@@ -167,6 +167,13 @@ describe('importing a volume round: in place', () => {
     await queue.importRound('proxy_v005', { source: 'volume', volume_id: VOL, shots: ['archival-080'], cards: { 'archival-080': ['a40', 'rtx5090'] }, approved_by: 'Lucas', cost_cap_usd: 50 })
     expect(queue.list().tasks.find((t) => t.shot === 'archival-080')).toMatchObject({ gpu: 'a40', gpus: ['a40', 'rtx5090'], price: 0.72 })
   })
+  it('queueing a round reads it once, not once for each plan it makes (three reads ran the adapters three times and the window gave up waiting)', async () => {
+    let reads = 0
+    world({ describeVolumeRound: (v, r) => { reads++; return volumeround.describeRound(v, r, opts()) } })
+    await queue.importRounds([{ round: 'proxy_v005', shots: ['archival-080'] }], { source: 'volume', volume_id: VOL, approved_by: 'Lucas', cost_cap_usd: 50 })
+    expect(reads).toBe(1)
+    expect(queue.list().tasks.filter((t) => t.kind === 'run').map((t) => t.shot)).toEqual(['archival-080'])
+  })
   it('plans the shots, the graphs as the panel names them and the estimate with its assumption; locked shots are listed, not planned', async () => {
     world()
     const p = await queue.planImport('proxy_v005', { source: 'volume', volume_id: VOL })
