@@ -3,7 +3,7 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## v1.11.23 (unreleased)
+## v1.11.23 (2026-12-12)
 
 - **feat(volumes): a volume's Configure Sync is Push only, in two columns** (`VolumeSyncRules.vue`; [ADR-069](./docs/ADR-069-sync-rules-per-event-destinations.md) amendment 2026-12-12). The Pull block is gone from the volume rows (On Change from This PC, Mapped Folders Too, the Not Built Yet rows): Local PC > Configure Sync handles push and pull to the volumes and which folders sync. The unused labels `volumes.pullHelp`, `volumes.onChangePullHelp` and `volumes.pullEvent` are removed.
 - **feat(volumes): Network Volumes lists This PC first**, then the volumes, the storages and the BH bucket (`VolumesModal.vue`; a saved drag order still wins). `volumes-order.spec.js` and `volumes-local.spec.js` follow.
