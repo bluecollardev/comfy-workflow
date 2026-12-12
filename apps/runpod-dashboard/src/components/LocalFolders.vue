@@ -6,10 +6,11 @@
     <div v-if="!rows.length" class="small text-body-secondary" data-testid="local-folders-none">{{ $t('volumes.localNotMapped') }}</div>
     <template v-for="r in rows" :key="r.key">
       <div class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0 py-1 flex-wrap" data-testid="local-folder" :data-key="r.key">
-        <input :id="`lf-${r.key}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="on(r)" :disabled="busy || !r.local" data-testid="local-folder-switch" @change="setFolder(r, $event.target.checked)" />
+        <input :id="`lf-${r.key}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="on(r) && !!r.local" :disabled="busy || (!r.local && r.key !== PLATES)" data-testid="local-folder-switch" @change="onSwitch(r, $event)" />
         <label class="mb-0 fw-semibold" :for="`lf-${r.key}`">{{ label(r) }}</label>
         <code v-if="r.local" class="text-body-secondary text-break" :data-testid="r.key === PLATES ? 'local-plates-path' : undefined">{{ r.local }}</code>
         <span v-else class="text-body-secondary" :data-testid="r.key === PLATES ? 'local-plates-notmapped' : undefined">{{ $t('volumes.localNotMapped') }}</span>
+        <BButton v-if="r.key === PLATES && !r.local" variant="outline-light" size="sm" class="py-0 text-nowrap" data-testid="local-plates-map" @click="mapPlates">{{ $t('volumes.platesMap') }}</BButton>
         <!-- the Plates folder mapped in Default Configuration (plates on another drive or folder): client material, so its own switch and the yes of the Sync window's Plates tick -->
         <template v-if="r.key === PLATES">
           <span v-if="r.local && !r.exists" class="text-body-secondary" data-testid="local-plates-absent">{{ $t('volumes.platesNotThere') }}</span>
@@ -46,7 +47,8 @@
  * `sync_folders.plates`, off until turned on, and the Sync window's Plates tick is the yes), and the plates inside ComfyUI-Shared (the sixth entry of the group: `<ComfyUI-Shared>/plates` and the plates folders of rounds and shots, they go with the sync of
  * ComfyUI-Shared; switch `sync_folders['comfy-shared/plates']`, on until turned off). Both are what the core says (mounts.platesSources, the payload's `plates_in_shared`).
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useUiStore } from '../stores/ui'
 import { mountsAPI } from '../api/mounts'
 import { errorText } from '../stores/toast'
 import { t } from '../i18n'
@@ -93,6 +95,18 @@ async function saveDraft() {
     error.value = ''; await load(); emit('changed'); return true
   } catch (e) { error.value = errorText(e); return false } finally { busy.value = false }
 }
+/** The Plates folder mapped in Default Configuration has no path until it is mapped, so its switch has nothing to turn on: pressing it (or Map It) opens Default Configuration on the Folders tab with the Plates path field focused, instead of a switch that does not move (Lucas, 2026-12-13: "can't click plates"). */
+const ui = useUiStore()
+const mapPlates = () => { ui.configFocus = PLATES; ui.configOpen = true }
+const onSwitch = (r, e) => { if (r.key === PLATES && !r.local) { e.target.checked = false; mapPlates(); return } setFolder(r, e.target.checked) }
+// The window stays mounted once it has been shown, so a folder mapped (or unmapped) in Default Configuration since the last time it was open was not seen until the app was restarted (Lucas, 2026-12-13: "i did configure folder with plates and it's still not clickable"): read it again each time the window opens (the window's own open() has just discarded its drafts).
+watch(() => ui.volumesOpen, (open) => { if (open) load() })
+// Default Configuration closed (it may have mapped a folder): read what the core says about the folders again. The ticks of this window are a draft, so they are only replaced when none is unsaved.
+watch(() => ui.configOpen, async (open) => {
+  if (open) return
+  if (!dirty.value) return load()
+  try { const res = await mountsAPI.get(); all.value = res?.folders || []; inShared.value = res?.plates_in_shared || inShared.value } catch { /* the list stays as it was */ }
+})
 const setFolder = (r, v) => { foldersDraft.value = { ...foldersDraft.value, [r.key]: v } }
 const setShared = (d, v) => { sharedDraft.value = v ? [...new Set([...sharedDraft.value, d])] : sharedDraft.value.filter((x) => x !== d) }
 useWindowSave(() => dirty.value, saveDraft)
