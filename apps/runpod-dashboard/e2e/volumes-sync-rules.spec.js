@@ -125,8 +125,8 @@ test('This PC row: each volume ticks which events come down; On Change pushes up
   await expect(s1.getByTestId('volume-autosync-error')).toContainText('needs the name')
   await s1.getByTestId('volume-autosync-approved-by').fill('Lucas'); await page.getByTestId('volumes-save').click()
   await expect(page.getByTestId('volumes-saved')).toBeVisible()
-  expect(api.state.autosync.volumeCalls.at(-1)).toMatchObject({ volume_id: 'vol1', enabled: true, pull: false, push: true, folders: true, approved_by: 'Lucas' })
-  // Lucas, 2026-12-12: "we don't need Mapped Folders Too": the Folders list decides which folders go with Push, so there is no switch for it and the saved flag stays on
+  expect(api.state.autosync.volumeCalls.at(-1)).toMatchObject({ volume_id: 'vol1', enabled: true, pull: false, push: true, approved_by: 'Lucas' })
+  // Lucas, 2026-12-12: "we don't need Mapped Folders Too": the Folders list decides which folders go with Push, so there is no switch for it and no flag
   await expect(s1.getByTestId('volume-autosync-folders')).toHaveCount(0)
 })
 

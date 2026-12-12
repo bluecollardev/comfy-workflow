@@ -49,7 +49,7 @@
 <script setup>
 /**
  * VolumeSyncRules: a RunPod volume's Configure Sync, Push only (docs/ADR-069 amendment): what leaves this volume. Auto Sync's On Change -> This PC (its pull flag), and Generated, Approved, Published -> storages (syncrules, built)
- * and This PC, in two columns. What comes in from This PC (Auto Sync's push flag, Mapped Folders Too) and what folders sync are the Local PC row's: Local PC > Configure Sync (LocalSyncRules.vue). Volume to volume copy is not built and is not listed (v1.11.14).
+ * and This PC, in two columns. What comes in from This PC (Auto Sync's push flag) and what folders sync are the Local PC row's: Local PC > Configure Sync (LocalSyncRules.vue). Volume to volume copy is not built and is not listed (v1.11.14).
  */
 import { computed, onMounted, ref } from 'vue'
 import CollapsibleSection from './CollapsibleSection.vue'

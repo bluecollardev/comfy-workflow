@@ -15,7 +15,7 @@
         <div class="sync-boxes">
         <div v-if="!volumes.length" class="small text-body-secondary" data-testid="local-receives-none">{{ $t('volumes.none') }}</div>
         <div data-testid="local-pull-on_change">
-          <!-- one box per volume, built like Push's: the volume's Auto Sync switch, and under it (indented where Push has Mapped Folders Too) the events whose files come down -->
+          <!-- one box per volume, built like Push's: the volume's Auto Sync switch, and under it (indented where Push has the approver) the events whose files come down -->
           <div v-for="v in volumes" :key="v.id" class="border rounded p-2 mb-2" data-testid="local-receives" :data-id="v.id">
             <div v-if="forms[v.id]" class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0" data-testid="local-onchange-pull" :data-id="v.id">
               <input :id="`lp-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="forms[v.id].pull" data-testid="volume-autosync-pull" @change="setFlag(forms[v.id], 'pull', $event.target.checked)" />
@@ -85,7 +85,7 @@ import { t } from '../i18n'
 
 const props = defineProps({ /** the destination volumes: a Models Only one is never listed, whoever passes it (docs/ADR-097) */ volumes: { type: Array, default: () => [] }, auto: { type: Object, default: () => ({}) }, /** volume id -> its Auto Sync form, owned by the window */ forms: { type: Object, default: () => ({}) }, rules: { type: Object, default: () => ({}) }, /** the S3 storages (Wasabi, your own): pulled from on demand */ storages: { type: Array, default: () => [] }, storageReason: { type: Function, default: () => '' } })
 const emit = defineEmits(['changed', 'pull', 'rule'])   // 'rule' (id, event, destinations): a tick is a draft the window's one Save writes
-const volumes = computed(() => props.volumes.filter((v) => !v.models_only))   // no Pull from, Push to, Mapped Folders Too or event row for a Models Only volume: nothing is pulled from it or pushed to it
+const volumes = computed(() => props.volumes.filter((v) => !v.models_only))   // no Pull from, Push to or event row for a Models Only volume: nothing is pulled from it or pushed to it
 // a volume with no list of its own for an event follows All Volumes: its first change starts from that list, so no storage is dropped
 const effective = (vol, ev) => props.rules[vol]?.[ev] ?? props.rules['*']?.[ev] ?? []
 const has = (vol, ev) => effective(vol, ev).some((d) => d.type === 'local')
