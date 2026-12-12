@@ -61,7 +61,11 @@
             <div v-show="!collapsed[v.id]" class="small mt-1" data-testid="volume-pods">
               <template v-if="v.pods.length">
                 <span class="text-body-secondary me-1">{{ $t('volumes.attachedTo') }}</span>
-                <BBadge v-for="p in v.pods" :key="p.id" :variant="p.status === 'running' ? 'success' : p.status === 'starting' ? 'warning' : 'secondary'" class="me-1 fw-normal" :title="p.via === 'config' ? $t('volumes.viaConfig') : $t('volumes.viaRunpod', { status: p.status })" data-testid="volume-pod" :data-pod="p.id">
+                <template v-if="v.pods.length > PODS_INLINE">   <!-- a long list (87 pods on the shared volume) starts folded: the summary and the pods that are on; Show All Pods lists the stopped ones too -->
+                  <span class="text-body-secondary me-1" data-testid="volume-pods-summary">{{ podsSummary(v) }}</span>
+                  <BButton variant="link" size="sm" class="p-0 align-baseline me-2" :aria-expanded="!!podsOpen[v.id]" data-testid="volume-pods-toggle" @click="podsOpen[v.id] = !podsOpen[v.id]">{{ podsOpen[v.id] ? $t('volumes.hidePods') : $t('volumes.showPods') }}</BButton>
+                </template>
+                <BBadge v-for="p in shownPods(v)" :key="p.id" :variant="p.status === 'running' ? 'success' : p.status === 'starting' ? 'warning' : 'secondary'" class="me-1 fw-normal" :title="p.via === 'config' ? $t('volumes.viaConfig') : $t('volumes.viaRunpod', { status: p.status })" data-testid="volume-pod" :data-pod="p.id">
                   {{ p.name }} · {{ p.status }}<span v-if="p.via === 'config'"> · {{ $t('volumes.configOnly') }}</span>
                 </BBadge>
               </template>
@@ -308,6 +312,11 @@ const syncTitle = (state, rest) => (state ? `${t(state === 'auto' ? 'volumes.syn
 const COLLAPSED_KEY = 'volumes.collapsed'
 const readCollapsed = () => { try { return Object.fromEntries(JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]').map((id) => [id, true])) } catch { return {} } }
 const collapsed = ref(readCollapsed())
+// The Attached To list: up to PODS_INLINE pods are shown as they are; a longer list is folded to its summary and the pods that are running or starting, and Show All Pods opens the rest (per volume, this window only).
+const PODS_INLINE = 3
+const podsOpen = ref({})
+const shownPods = (v) => (v.pods.length <= PODS_INLINE || podsOpen.value[v.id] ? v.pods : v.pods.filter((p) => p.status !== 'stopped'))
+const podsSummary = (v) => { const active = v.pods.filter((p) => p.status !== 'stopped').length; return t('volumes.podsSummary', { n: v.pods.length, active, stopped: v.pods.length - active }) }
 function setCollapsed(next) { collapsed.value = next; try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(Object.keys(next).filter((id) => next[id]))) } catch { /* not remembered */ } }
 const toggle = (id) => setCollapsed({ ...collapsed.value, [id]: !collapsed.value[id] })
 const setAll = (v) => setCollapsed(v ? Object.fromEntries(rows.value.map((r) => [r.id, true])) : {})
