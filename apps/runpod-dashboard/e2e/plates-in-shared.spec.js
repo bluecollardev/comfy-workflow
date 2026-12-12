@@ -10,6 +10,7 @@ const state = (api, { shared = SHARED, plates = '', there = false } = {}) => {
 }
 const localPc = async (page) => { await page.goto('/'); await openVolumes(page); return page.getByTestId('volume-local').getByTestId('local-folders') }
 const plates = (card) => card.locator('[data-testid="local-shared-folder"][data-key="plates"]')
+const modalOf = (page) => page.locator('.modal.show', { hasText: t('volumes.title') })
 const configModal = (page) => page.locator('.modal.show', { has: page.getByTestId('config-modal') })
 
 test.describe('Local PC card: plates inside the ComfyUI-Shared group', () => {
@@ -61,29 +62,62 @@ test.describe('Local PC card: plates inside the ComfyUI-Shared group', () => {
     await expect(card.getByTestId('local-shared-folders').getByTestId('local-shared-folder')).toHaveCount(6)   // the group is still there, with its sixth entry
   })
 
-  test('the plates switch is the plates folder\'s own Sync switch: it saves sync_folders.plates and leaves the ComfyUI-Shared lists alone', async ({ page, api }) => {
+  test('the plates switch is the plates folder\'s own Sync switch: an unsaved change the window\'s one Save writes to sync_folders.plates, leaving the ComfyUI-Shared lists alone', async ({ page, api }) => {
     state(api)
     const card = await localPc(page)
+    const d = modalOf(page), save = d.getByTestId('volumes-save')
     const sw = plates(card).getByTestId('local-plates-switch')
+    await expect(save).toBeDisabled()
     await expect(sw).not.toBeChecked()   // off until it is turned on
     await sw.check()
-    await expect.poll(() => (api.state.mountPuts || []).length).toBeGreaterThan(0)
-    const put = api.state.mountPuts.at(-1)
-    expect(put.sync_folders).toMatchObject({ plates: true })
-    expect(put.sync_shared).toEqual(['input', 'models', 'node-packs', 'workflows'])   // the Up list did not change
-    expect(put.folders).toMatchObject({ 'comfy-shared': SHARED, plates: '' })   // and the mapping was put back as it was: no Plates folder made up
     await expect(sw).toBeChecked()
-    await sw.uncheck()
-    await expect.poll(() => api.state.mountPuts.at(-1).sync_folders.plates).toBe(false)
+    await expect(d.getByTestId('volumes-unsaved')).toBeVisible()
+    await expect(save).toBeEnabled()   // the window's Save lights up
+    expect(api.state.mountPuts || []).toHaveLength(0)   // and nothing is written before it is pressed
+    expect(api.state.mounts.config.sync_folders?.plates).toBeUndefined()
+    await save.click()
+    await expect(d.getByTestId('volumes-saved')).toBeVisible()
+    await expect(save).toBeDisabled()
+    expect(api.state.mounts.config.sync_folders).toMatchObject({ plates: true })
+    expect(api.state.mounts.config.sync_shared).toEqual(['input', 'models', 'node-packs', 'workflows'])   // the Up list did not change
+    expect(api.state.mounts.config.folders).toMatchObject({ 'comfy-shared': SHARED, plates: '' })   // and the mapping was put back as it was: no Plates folder made up
+    await expect(sw).toBeChecked()
+    await sw.uncheck(); await expect(save).toBeEnabled()
+    await save.click(); await expect(d.getByTestId('volumes-saved')).toBeVisible()
+    expect(api.state.mounts.config.sync_folders.plates).toBe(false)
   })
 
-  test('the five ComfyUI-Shared switches still write the Up list', async ({ page, api }) => {
+  test('a plates switch put back where it was is not a change; a plates choice in the Up list (sync_shared) survives the Save', async ({ page, api }) => {
+    state(api)
+    api.state.mounts.config.sync_shared = ['input', 'models', 'node-packs', 'plates']   // plates is a choice of the lists since 1.11.20
+    const card = await localPc(page)
+    const d = modalOf(page), save = d.getByTestId('volumes-save'), sw = plates(card).getByTestId('local-plates-switch')
+    await sw.check(); await expect(save).toBeEnabled()
+    await sw.uncheck(); await expect(save).toBeDisabled()
+    await expect(d.getByTestId('volumes-unsaved')).toHaveCount(0)
+    await sw.check()
+    await card.locator('[data-testid="local-shared-folder"][data-key="output"]').getByTestId('local-shared-switch').check()   // one Save for both
+    await save.click(); await expect(d.getByTestId('volumes-saved')).toBeVisible()
+    expect(api.state.mounts.config.sync_folders).toMatchObject({ plates: true })
+    expect(api.state.mounts.config.sync_shared).toEqual(expect.arrayContaining(['input', 'models', 'node-packs', 'output', 'plates']))
+  })
+
+  test('the five ComfyUI-Shared switches still write the Up list, through the window\'s Save, and do not touch the plates switch', async ({ page, api }) => {
     state(api)
     const card = await localPc(page)
+    const d = modalOf(page)
     await card.locator('[data-testid="local-shared-folder"][data-key="models"]').getByTestId('local-shared-switch').uncheck()
-    await expect.poll(() => (api.state.mountPuts || []).length).toBeGreaterThan(0)
-    expect(api.state.mountPuts.at(-1).sync_shared).toEqual(['input', 'node-packs', 'workflows'])
-    expect(api.state.mountPuts.at(-1).sync_folders?.plates).toBeUndefined()
+    await expect(d.getByTestId('volumes-save')).toBeEnabled()
+    await d.getByTestId('volumes-save').click(); await expect(d.getByTestId('volumes-saved')).toBeVisible()
+    expect(api.state.mounts.config.sync_shared).toEqual(['input', 'node-packs', 'workflows'])
+    expect(api.state.mounts.config.sync_folders?.plates).toBeUndefined()
+  })
+
+  test('with neither mapped the plates switch is disabled and cannot make a change', async ({ page, api }) => {
+    state(api, { shared: '' })
+    const card = await localPc(page)
+    await expect(plates(card).getByTestId('local-plates-switch')).toBeDisabled()
+    await expect(modalOf(page).getByTestId('volumes-save')).toBeDisabled()
   })
 })
 
