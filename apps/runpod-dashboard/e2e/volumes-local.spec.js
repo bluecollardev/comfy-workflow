@@ -38,13 +38,14 @@ test('Explore lists the folders and files of this PC read-only with a note, a br
   await modalOf(page).getByTestId('volume-local-explore').click()
   const e = page.getByTestId('bucket-modal')
   await expect(e).toBeVisible()
-  await expect(e.getByTestId('local-explorer-note')).toContainText('ComfyUI-Shared/output')
+  await expect(e.getByTestId('local-explorer-note')).toContainText('ComfyUI-Shared folder mapped on this PC')   // the folder set in Default Configuration, not only its output/
   await expect(e.getByTestId('bucket-row')).toHaveCount(3)
   await expect(e.locator('[data-testid="bucket-row"][data-name="deliver"]')).toHaveAttribute('data-kind', 'folder')
   await e.getByTestId('bucket-folder').filter({ hasText: 'deliver' }).click()
   await expect(e.locator('[data-testid="bucket-row"][data-name="clip.mov"]')).toContainText('5.2 MB')
   await expect(e.getByTestId('bucket-crumb-current')).toHaveText('deliver')
   expect(api.state.localOutputs.calls).toEqual(['', 'deliver/'])
+  expect([...new Set(api.state.localOutputs.roots)]).toEqual(['shared'])   // the Local PC row's Explore reads the mapped ComfyUI-Shared, never only output/
 })
 
 test('with no ComfyUI-Shared folder mapped the row still shows, says where to map it and Explore is off', async ({ page, api }) => {

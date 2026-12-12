@@ -17,8 +17,9 @@
  *   workflows/<round>/<shot>/<name>                 -> workflows/canalv2/<round>/<shot>/<same name>
  *   NonNF/<shot>/<shot>__<ver>[_api].json           -> workflows/canalv2/nonnf-<ver>/<shot>/<shot>__main__nonnf-<ver>[_api].json
  *
- *   <release>/<pack>.zip                            -> node-packs/canalv2/<pack>/_incoming/<pack>.zip      (arrives inside the pack's folder; the loader never reads a ZIP)
- *   <release>/Pack_manifest.json                    -> node-packs/canalv2/<pack>/_incoming/Pack_manifest.json   (only when the release has exactly one ZIP)
+ *   <release>/<pack>.zip                            -> node-packs/canalv2/<round>/<pack>/_incoming/<pack>.zip      (per round, ADR-101; arrives inside the pack's folder; the loader never reads a ZIP)
+ *   <release>/Pack_manifest.json                    -> node-packs/canalv2/<round>/<pack>/_incoming/Pack_manifest.json   (only when the release has exactly one ZIP)
+ *   <round> is the release's NF round when it has exactly one, or the `round` option; with none or several the pack goes without a round folder, with a warning.
  *   <pack> is the ZIP's name without .zip (ComfyUI-CanalV2-v051.zip -> ComfyUI-CanalV2-v051). The pack itself is unpacked into node-packs/canalv2/<pack>/
  *   by its own step: a ZIP is not unpacked here, and nothing in <pack>/_incoming/ is loaded.
  *
@@ -86,7 +87,12 @@ export default {
     const zips = files.filter((f) => { const c = classify(f.path); return c.kind === 'other' && /\.zip$/i.test(c.name) && c.depth <= 2 })
     const packOf = (path) => segs(path).pop().replace(/\.zip$/i, '')
     const goodPack = (n) => /^[A-Za-z0-9][\w.-]{0,100}$/.test(n)
-    const incoming = (pack) => `node-packs/${parent ? parent + '/' : ''}${pack}/_incoming/`
+    // ADR-101 (2026-12-12 night): node packs go per round, node-packs/<project>/<round>/<pack>/. The round is the release's NF round when it has exactly one
+    // (or the `round` option); with none or several there is no round to name, so the pack goes where it went before and the findings say to pick one.
+    const nfRounds = new Set(files.map((f) => classify(f.path)).filter((c) => c.kind === 'nf').map((c) => c.round))
+    const optRound = ctx.options && typeof ctx.options.round === 'string' ? ctx.options.round.replace(/^\/+|\/+$/g, '') : ''
+    const packRound = optRound || (nfRounds.size === 1 ? [...nfRounds][0] : '')
+    const incoming = (pack) => `node-packs/${parent ? parent + '/' : ''}${packRound ? packRound + '/' : ''}${pack}/_incoming/`
     const tally = (key, api) => { const r = perShot.get(key) || { graph: 0, api: 0 }; if (api) r.api++; else r.graph++; perShot.set(key, r) }
     for (const f of files) {
       const c = classify(f.path)
@@ -136,7 +142,8 @@ export default {
     for (const [k, r] of [...perShot.entries()].sort()) if (r.graph !== r.api) findings.push({ level: 'warn', text: `${k}: ${r.graph} graph(s) and ${r.api} _api twin(s); expected one of each`, path: k })
     for (const s of [...locked].sort()) findings.push({ level: 'warn', text: `${s} is a locked / client-approved shot (Binc's rules): copied for reference, never edit or run it`, path: s })
     findings.push({ level: 'info', text: `${[...rounds].sort().join(', ')}: ${copied} graph file(s) planned into ${prefix}<round>/<shot>/; NonNF names were changed on copy, the staged files stay as they are` })
-    if (arrived) findings.push({ level: 'info', text: `${arrived} pack release file(s) planned into node-packs/${parent ? parent + '/' : ''}<pack>/_incoming/: they arrive there and nothing in _incoming/ is loaded; unpack the pack into node-packs/${parent ? parent + '/' : ''}<pack>/ itself, with __init__.py directly inside` })
+    if (arrived && !packRound) findings.push({ level: 'warn', text: `The release has ${nfRounds.size ? nfRounds.size + ' rounds (' + [...nfRounds].sort().join(', ') + ')' : 'no NF round'}, so its pack was planned into node-packs/${parent ? parent + '/' : ''}<pack>/ without a round folder, where the pod loader does read it but ADR-101 puts packs per round: pass the round option (round=<round>) to place it under node-packs/${parent ? parent + '/' : ''}<round>/<pack>/` })
+    if (arrived) findings.push({ level: 'info', text: `${arrived} pack release file(s) planned into node-packs/${parent ? parent + '/' : ''}${packRound ? packRound + '/' : ''}<pack>/_incoming/: they arrive there and nothing in _incoming/ is loaded; unpack the pack into node-packs/${parent ? parent + '/' : ''}<pack>/ itself, with __init__.py directly inside` })
     else findings.push({ level: 'info', text: 'No pack ZIP at the top of the release: nothing planned into node-packs/' })
     return { ops, findings }
   },

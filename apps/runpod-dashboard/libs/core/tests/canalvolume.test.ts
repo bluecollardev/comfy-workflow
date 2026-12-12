@@ -85,11 +85,22 @@ describe('the release plan, placed on the volume, is listed and described by the
     expect(old).toMatchObject({ adapter: 'nf-rounds-layout', shots: ['nf-01'] })
   }, 30000)
 
-  it('puts the pack release under node-packs/canalv2/<pack>/_incoming/, which the rounds listing never shows', async () => {
+  it('puts the pack release under node-packs/canalv2/<round>/<pack>/_incoming/ (ADR-101), which the rounds listing never shows', async () => {
     await place(release(dir))
-    expect(Object.keys(TREE)).toEqual(expect.arrayContaining([`${CS}/node-packs/canalv2/ComfyUI-CanalV2-v051/_incoming/ComfyUI-CanalV2-v051.zip`, `${CS}/node-packs/canalv2/ComfyUI-CanalV2-v051/_incoming/Pack_manifest.json`]))
+    expect(Object.keys(TREE)).toEqual(expect.arrayContaining([`${CS}/node-packs/canalv2/${NF}/ComfyUI-CanalV2-v051/_incoming/ComfyUI-CanalV2-v051.zip`, `${CS}/node-packs/canalv2/${NF}/ComfyUI-CanalV2-v051/_incoming/Pack_manifest.json`]))
+    expect(Object.keys(TREE).some((k) => k.includes('node-packs/canalv2/ComfyUI-CanalV2-v051/'))).toBe(false)   // not the old pack-level path the pod loader never found packs under for a round
     const folders = await volumeround.roundFolders(VOL, vopts())
     expect(folders.some((f) => /node-packs|_incoming/.test(f))).toBe(false)
+  }, 30000)
+
+  it('names the round with the round option (the pod round, v051a), and warns when the release has none or several to choose from', async () => {
+    const root = release(dir)
+    const named = await im.plan(root, 'canal-release-rounds', { round: 'v051a' })
+    expect(named.ops.filter((o) => o.kind === 'node-pack').map((o) => o.to)).toEqual(['node-packs/canalv2/v051a/ComfyUI-CanalV2-v051/_incoming/ComfyUI-CanalV2-v051.zip'])
+    put(root, `workflows/nf-other-round-v052/nf-42/nf-42__main__nf-other-round-v052.json`)   // a second NF round: which one is the pack's?
+    const two = await im.plan(root, 'canal-release-rounds')
+    expect(two.ops.filter((o) => o.kind === 'node-pack').map((o) => o.to)).toEqual(['node-packs/canalv2/ComfyUI-CanalV2-v051/_incoming/ComfyUI-CanalV2-v051.zip'])
+    expect(two.findings.some((f) => f.level === 'warn' && /2 rounds/.test(f.text) && /round=<round>/.test(f.text))).toBe(true)
   }, 30000)
 
   it('describes Bryn\'s v050a as staged: one round with NF and non-NF shots, <shot>__v050a.json and an _api twin, no variant; nf-rounds-layout alone would list the NF shots only', async () => {

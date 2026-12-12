@@ -103,3 +103,13 @@ a graph is cut and a change is a new folder. With the folders inside the pack, t
 - Bryn's `manager-v051-aliases.patch` was not available and was not used (see the Manager change above). Originals as uploaded, with the source's directory structure mirrored in `_incoming/`, and a mapped (absolute to relative) copy in the normal folders: decided by Lucas, not built beyond the ZIP and manifest.
 - A worker has not been asked to list the v051 classes, the 110 input links are unverified, and no proof shot has run (a pod costs money and needs a named yes).
 - The running MCP server and the released app still use the old adapters: the 79-shot listing appears only after the next build.
+
+## Amendment 2026-12-13 (late): the loader and the adapter follow the per-round packs
+
+What the 2026-12-12 night amendment listed as "Not built" is built now, after the v051a runs were refused on a pod ("Node 'Read numbered source plates' not found", node #102 = `CanalV2_v051_ReadSequence`): Bryn had staged `node-packs/canalv2/v051a/ComfyUI-CanalV2-v051/` (the pack, unpacked) and the loader never looked in a round folder.
+
+- **`round-nodes.sh`** links `node-packs/<project>/<pack>/` and `node-packs/<project>/<round>/<pack>/` (a pack is a folder with an `__init__.py`). Never linked: a `_` folder (`_incoming`, `_library`, `_superseded-<date>`), a sub-package inside a pack, the round folder itself. A round's pack beats the project's of the same name, and the log says which lost. Tested in `round-nodes.test.sh` on the v051a layout.
+- **`canal-release-rounds`** plans a pack's ZIP and `Pack_manifest.json` into `node-packs/<project>/<round>/<pack>/_incoming/`: the release's one NF round, or the `round` option (the pod round, `v051a`, is not the NF graph round's name, so the option matters); with none or several rounds it plans the old place and warns.
+- **The loader is in the image**: pods already running keep the old script. A pod that is up can be fixed by running the new script over SSH (it says "restart ComfyUI"); new pods need an image built from this commit.
+- Also found the same night: the Local PC row's Explore listed only `output/`; it lists the mapped ComfyUI-Shared now. And a stacked pod card's Outputs opens at the group's folder.
+

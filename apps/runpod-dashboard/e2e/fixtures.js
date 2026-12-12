@@ -623,7 +623,7 @@ export async function mockApi(page, state) {
     // Storage adapters (docs/ADR-063): state.storage = { adapters: [{ id, name, kind, enabled, bucket, region, prefix, endpoint, key_hint }], old, tests: { id: { ok, detail } } }; calls land in state.storage.calls.
     // The Outputs window's Local source: state.localOutputs.trees[prefix] = { folders: [names], files: [{ name, bytes, modified }] }; state.localOutputs.fail refuses with that reason
     if (method === 'GET' && path === '/local-outputs/browse') {
-      const lo = (state.localOutputs ||= {}); (lo.calls ||= []).push(query.prefix || '')
+      const lo = (state.localOutputs ||= {}); (lo.calls ||= []).push(query.prefix || ''); (lo.roots ||= []).push(query.root || 'output')   // which root was asked for: 'shared' is the Local PC row's Explore (the mapped ComfyUI-Shared), 'output' the Outputs window
       if (lo.fail) return json({ detail: lo.fail }, 400)
       const T = lo.trees || { '': { folders: ['proxy_v004', 'deliver'], files: [{ name: 'notes.txt', bytes: 120, modified: '2026-11-20T10:00:00' }] }, 'deliver/': { folders: [], files: [{ name: 'clip.mov', bytes: 5242880, modified: '2026-11-21T09:00:00' }, { name: 'clip.mp4', bytes: 1048576, modified: '2026-11-21T09:01:00' }] }, 'proxy_v004/': { folders: [], files: [] } }
       const d = T[query.prefix || '']; if (!d) return json({ detail: `Not a folder of the local output: ${query.prefix}` }, 400)

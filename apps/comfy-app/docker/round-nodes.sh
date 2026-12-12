@@ -6,7 +6,7 @@
 # (the entrypoint runs it first), so a pod that starts after the pull needs no restart.
 #
 #   ROUND_NODES_ROOT   where the rounds are        (default /workspace/comfy-shared/temp/rounds)
-#   NODE_PACKS_ROOT    packs placed on the volume   (default /workspace/comfy-shared/node-packs, as <project>/<pack>/; ADR-040 amendment)
+#   NODE_PACKS_ROOT    packs placed on the volume   (default /workspace/comfy-shared/node-packs, as <project>/<pack>/ or <project>/<round>/<pack>/; ADR-040 amendment, ADR-101)
 #   CUSTOM_NODES       ComfyUI's custom_nodes      (default /opt/ComfyUI/custom_nodes)
 #   PIP                the pip command             (default "pip install -q")
 #
@@ -15,7 +15,7 @@
 # already taken, by the image or by a pack linked earlier, REPLACES it (the image's folder is set aside as <name>.disabled, which ComfyUI skips;
 # an earlier link is dropped), so the graphs run on the files the round shipped and every sibling that looks a pack up by folder name
 # (StereoFill finds ComfyUI-BincStereo that way) finds the shipped one. Order, lowest to highest: the image, <round>/<shot>/nodes/<pack>,
-# node-packs/<project>/<pack> (what an import or a sync places); between equals the later one in sorted order wins, and the log says so.
+# node-packs/<project>/<pack>, node-packs/<project>/<round>/<pack> (what an import or a sync places); between equals the later one in sorted order wins, and the log says so.
 # Nothing on the volume is touched (the replaced copy is in the container), a failed install is a warning (the pack then fails to load, as
 # before), and the script never stops the pod's start. Run it again over SSH on a pod
 # that is already up: it says "restart ComfyUI" when it linked something, since ComfyUI reads custom_nodes only at start.
@@ -63,10 +63,22 @@ for pack in "$ROOT"/*/*/nodes/*/; do
   pack="${pack%/}"; shot="$(basename "$(dirname "$(dirname "$pack")")")"; round="$(basename "$(dirname "$(dirname "$(dirname "$pack")")")")"
   c_path+=("$pack"); c_from+=("$round/$shot")
 done
-# Packs placed on the volume by an import or a sync: <project>/<pack>/ under node-packs. Only a folder that is a pack (an __init__.py) is linked.
+# Packs placed on the volume by an import or a sync: <project>/<pack>/ under node-packs, and (ADR-101, decided 2026-12-12) <project>/<round>/<pack>/.
+# Only a folder that is a pack (an __init__.py) is linked. A folder two levels down that is not a pack is a round folder: the packs inside it are
+# linked, but never what lies inside a pack (a sub-package is not a pack), and never a `_` folder (_incoming, _library, _superseded-<date>: a pack's
+# lifecycle folders hold zips and old copies). The round folders come after the project's own packs, so a round's pack beats the project's of the same name.
 for pack in "$PACKS"/*/*/; do
   [ -f "${pack}__init__.py" ] || continue
   pack="${pack%/}"; c_path+=("$pack"); c_from+=("node-packs/$(basename "$(dirname "$pack")")")
+done
+for round in "$PACKS"/*/*/; do
+  [ -f "${round}__init__.py" ] && continue
+  case "$(basename "$round")" in _*) continue ;; esac
+  for pack in "$round"*/; do
+    [ -f "${pack}__init__.py" ] || continue
+    case "$(basename "$pack")" in _*) continue ;; esac
+    pack="${pack%/}"; round_dir="${pack%/*}"; c_path+=("$pack"); c_from+=("node-packs/$(basename "$(dirname "$round_dir")")/$(basename "$round_dir")")
+  done
 done
 declare -A last=()
 for i in "${!c_path[@]}"; do last[$(basename "${c_path[$i]}")]="$i"; done

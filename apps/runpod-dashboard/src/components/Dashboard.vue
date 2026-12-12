@@ -385,8 +385,8 @@ watch(() => ui.outputsFor, () => hostFor('outputsFor'))
 watch(() => ui.outputsHeld > 0, (on) => { heldView.value = on ? { sections: liveSections.value, stackedPods: liveStackedPods.value, hostPods: liveHostPods.value } : null })
 watch(() => ui.runFlowsFor, () => hostFor('runFlowsFor'))
 watch(() => ui.podLogsFor, () => hostFor('podLogsFor'))
-/** The stack's Outputs: through a running pod of it, else its latest run. */
-const stackOutputs = (list) => { const p = list.find((x) => x.status === 'running') || list[list.length - 1]; ui.outputsFor = { pod_id: p.id } }
+/** The stack's Outputs: through a running pod of it, else its latest run. `group`: the window starts at the group's folder (the round), not in the shot that one pod happened to run (Lucas, 2026-12-13). */
+const stackOutputs = (list) => { const p = list.find((x) => x.status === 'running') || list[list.length - 1]; ui.outputsFor = { pod_id: p.id, group: true } }
 const deleteStack = (list) => deletePods(list.filter((p) => p.status === 'stopped').map((p) => p.id))
 const grouped = ref(localStorage.getItem('pods.groupByDatacenter') === '1')
 watch(grouped, (v) => localStorage.setItem('pods.groupByDatacenter', v ? '1' : '0'))
