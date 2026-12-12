@@ -13,7 +13,7 @@
       </div>
       <div v-if="r.key === 'comfy-shared'" class="ms-4" data-testid="local-shared-folders">
         <div v-for="d in SHARED" :key="d" class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0 py-1" data-testid="local-shared-folder" :data-key="d">
-          <input :id="`lfs-${d}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="shared.includes(d)" :disabled="busy || !on(r)" data-testid="local-shared-switch" @change="setShared(d, $event.target.checked)" />
+          <input :id="`lfs-${d}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="sharedDraft.includes(d)" :disabled="busy || !on(r)" data-testid="local-shared-switch" @change="setShared(d, $event.target.checked)" />
           <label class="mb-0" :for="`lfs-${d}`">{{ d }}</label>
         </div>
       </div>
@@ -23,36 +23,53 @@
 
 <script setup>
 /**
- * LocalFolders: the Local PC card's folders, each with a switch (Sync and Auto Sync). ComfyUI-Shared sits in the list with its own subfolders under it (input, models, node-packs, output, workflows: the
+ * LocalFolders: the Local PC card's folders, each with a switch (Sync and Auto Sync); the switches are unsaved changes until the window's one Save is pressed. ComfyUI-Shared sits in the list with its own subfolders under it (input, models, node-packs, output, workflows: the
  * config's `sync_shared`); every other mapped folder (project, plates, custom ones) is `sync_folders[key]`. A folder with no entry keeps its default. The whole saved configuration is put back with the one
- * change (a partial put would reset the blocks it leaves out).
+ * two changed blocks (a partial put would reset the blocks it leaves out).
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { mountsAPI } from '../api/mounts'
 import { errorText } from '../stores/toast'
 import { t } from '../i18n'
+import { useWindowSave } from '../utils/windowsave'
 
 const SHARED = ['input', 'models', 'node-packs', 'output', 'workflows']
 const DEFAULT_ON = new Set(['project', 'comfy-shared'])
-const rows = ref([]), cfg = ref({}), shared = ref([]), error = ref(''), busy = ref(false)
+const rows = ref([]), cfg = ref({}), foldersDraft = ref({}), sharedDraft = ref([]), error = ref(''), busy = ref(false)
 const emit = defineEmits(['changed'])
 const label = (r) => (r.key === 'comfy-shared' ? 'ComfyUI-Shared' : r.key === 'project' ? t('volumes.folderProject') : r.key === 'plates' ? t('volumes.folderPlates') : r.key)
-const on = (r) => { const v = (cfg.value.sync_folders || {})[r.key]; return v === undefined ? DEFAULT_ON.has(r.key) : v }
+const on = (r) => { const v = foldersDraft.value[r.key]; return v === undefined ? DEFAULT_ON.has(r.key) : v }
+
+// The switches change a draft, not the file: the window's one Save (the footer) writes it, like every other section of the window (utils/windowsave.js).
+const stored = () => ({ folders: cfg.value.sync_folders || {}, shared: cfg.value.sync_shared || [] })
+const dirty = computed(() => {
+  const { folders, shared } = stored(), keys = new Set([...Object.keys(folders), ...Object.keys(foldersDraft.value)])
+  const eff = (k, v) => (v === undefined ? DEFAULT_ON.has(k) : v)   // a switch put back where it was is not a change, even when the file had no entry for it
+  if ([...keys].some((k) => eff(k, folders[k]) !== eff(k, foldersDraft.value[k]))) return true
+  return SHARED.some((d) => shared.includes(d) !== sharedDraft.value.includes(d))
+})
 
 async function load() {
   try {
     const res = await mountsAPI.get()
-    cfg.value = res?.config || {}; shared.value = [...(cfg.value.sync_shared || [])]
+    cfg.value = res?.config || {}; foldersDraft.value = { ...(cfg.value.sync_folders || {}) }; sharedDraft.value = [...(cfg.value.sync_shared || [])]
     rows.value = (res?.folders || []).filter((r) => r.key !== 'workflows' && (r.local || r.key === 'project' || r.key === 'plates' || r.key === 'comfy-shared') && !(r.custom && !r.local))
     error.value = ''
   } catch (e) { error.value = errorText(e) }
 }
-async function save(next) {
+/** The window's Save: the whole saved configuration is read again and put back with only these two blocks changed (a partial put would reset the blocks it leaves out, and another section may have saved since this one loaded). Choices this list does not show (plates in sync_shared) stay as they are. */
+async function saveDraft() {
   busy.value = true
-  try { await mountsAPI.save({ ...cfg.value, ...next }); error.value = ''; await load(); emit('changed') } catch (e) { error.value = errorText(e); await load() } finally { busy.value = false }
+  try {
+    const cur = (await mountsAPI.get())?.config || {}
+    const keep = (cur.sync_shared || []).filter((d) => !SHARED.includes(d))
+    await mountsAPI.save({ ...cur, sync_folders: { ...(cur.sync_folders || {}), ...foldersDraft.value }, sync_shared: [...SHARED.filter((d) => sharedDraft.value.includes(d)), ...keep] })
+    error.value = ''; await load(); emit('changed'); return true
+  } catch (e) { error.value = errorText(e); return false } finally { busy.value = false }
 }
-const setFolder = (r, v) => save({ sync_folders: { ...(cfg.value.sync_folders || {}), [r.key]: v } })
-const setShared = (d, v) => save({ sync_shared: SHARED.filter((x) => (x === d ? v : shared.value.includes(x))) })
+const setFolder = (r, v) => { foldersDraft.value = { ...foldersDraft.value, [r.key]: v } }
+const setShared = (d, v) => { sharedDraft.value = v ? [...new Set([...sharedDraft.value, d])] : sharedDraft.value.filter((x) => x !== d) }
+useWindowSave(() => dirty.value, saveDraft)
 onMounted(load)
 defineExpose({ load })
 </script>
