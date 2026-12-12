@@ -733,6 +733,18 @@ describe('models from Hugging Face onto a volume (ADR-042)', () => {
     expect(sc).toContain('stat -c %s'); expect(sc).toContain('echo "FETCH-DONE"')
     expect(rp.calls.terminated).toEqual(['newpod1'])
   })
+  it('loads onto a Models Only volume too (ADR-097: fetching onto one is allowed, it is a place for models), the same way as onto a Shared volume', async () => {
+    modelsonly.set('vol1', true)
+    try {
+      const rp = fakeRunPod()
+      const fp = detachedPod(async (_s, push) => { push('FETCHED seedvr2_ema_vae_fp16.safetensors 501324814'); push('FETCH-DONE') })
+      const job = await done((await podpull.fetchModels('vol1', items.slice(0, 1), {}, { ...base({ client: rp.client, ssh: fp.ssh }), fetchFn: hfFetch })).id)
+      expect(job).toMatchObject({ state: 'done', kind: 'fetch', volume_id: 'vol1', fetched: ['seedvr2_ema_vae_fp16.safetensors'] })
+      expect(fp.script).toContain('d=/workspace/comfy-shared/models/vae'); expect(rp.calls.terminated).toEqual(['newpod1'])
+      // ...while a delete from it is still refused
+      await expect(podpull.deleteModels('vol1', [{ folder: 'vae', name: 'x.safetensors' }], { confirmed: true }, base({ client: rp.client, ssh: fp.ssh }))).rejects.toThrow(/Models Only/)
+    } finally { modelsonly.set('vol1', false) }
+  })
   it('the temporary pod is in use while the fetch runs (the idle stop leaves it alone), and free once it has ended', async () => {
     jobsregistry.reset()
     const rp = fakeRunPod(); const seen: string[][] = []
@@ -768,6 +780,8 @@ describe('models from Hugging Face onto a volume (ADR-042)', () => {
   })
   it('without a token the script has no Authorization at all', () => {
     delete process.env.HF_TOKEN
+    const sc0 = podpull.fetchScript([{ repo: 'o/r', revision: 'main', path: 'config.json', name: 'config.json', folder: 'sam3/m', bytes: 25843, sha256: '', url: 'https://huggingface.co/o/r/resolve/main/config.json' }])
+    expect(sc0).toContain('d=/workspace/comfy-shared/models/sam3/m;'); expect(sc0).not.toContain('sha256sum'); expect(sc0).toContain('= "25843" ]'); expect(sc0).toContain('the size does not match')
     const sc = podpull.fetchScript([{ repo: 'o/r', revision: 'main', path: 'a.safetensors', name: 'a.safetensors', folder: 'vae', bytes: 1, sha256: 'a'.repeat(64), url: 'https://huggingface.co/o/r/resolve/main/a.safetensors' }])
     expect(sc).not.toMatch(/Authorization|-K |mktemp/); expect(sc).toContain('curl -fL --proto-redir =https')
   })

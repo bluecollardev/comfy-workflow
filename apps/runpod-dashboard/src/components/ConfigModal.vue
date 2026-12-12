@@ -75,6 +75,12 @@
             <div class="form-text">{{ $t('config.hfHelp') }} <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co/settings/tokens</a></div>
           </BFormGroup>
         </BCol>
+        <BCol v-if="!gated" md="8">
+          <BFormGroup :label="$t('config.falKey')" label-for="cfg-fal-key" data-testid="cfg-fal-group" :description="keyInfo.fal_key_set ? $t('config.falStored', { hint: keyInfo.fal_key_hint }) : $t('config.falUnset')">
+            <BFormInput id="cfg-fal-key" v-model.trim="newFal" type="password" autocomplete="off" placeholder="id:secret" class="font-monospace" data-testid="cfg-fal-key" />
+            <div class="form-text">{{ $t('config.falHelp') }} <a href="https://fal.ai/dashboard/keys" target="_blank" rel="noopener">fal.ai/dashboard/keys</a></div>
+          </BFormGroup>
+        </BCol>
         <BCol v-if="!gated" md="12"><hr class="my-1" /><div class="small fw-semibold" data-testid="cfg-agent-title">{{ $t('config.agentTitle') }}</div><div class="form-text mt-0">{{ $t('config.agentHelp') }}</div></BCol>
         <BCol v-if="!gated" md="7">
           <BFormCheckbox v-model="agentRules.namedYes" switch data-testid="cfg-agent-named-yes">{{ $t('config.agentNamedYes') }}</BFormCheckbox>
@@ -586,6 +592,7 @@ const picker = reactive({ open: false, key: '', title: '', start: '', memory: ''
 const keyInfo = ref({ runpod_api_key_set: false, runpod_api_key_hint: '', source: 'none', anthropic_key_set: false, anthropic_key_hint: '' })
 const newClaude = ref('')
 const newHf = ref('')
+const newFal = ref('')
 const claudeChecking = ref(false)
 const claudeResult = ref(null)
 /** The Anthropic key tests itself, no button: the stored one when the panel opens, a typed one a moment after the typing stops (it is tested
@@ -1025,7 +1032,7 @@ function nothing(v, keep = false) {
 }
 const formState = () => JSON.stringify(nothing([cfg.value, envRows.value, syncExcludeText.value, syncExcludeDelete.value, folderEx]))
 const formBase = ref('')
-const formDirty = computed(() => !!cfg.value && (formState() !== formBase.value || !!(newKey.value || newS3.access || newS3.secret || newPanama.access || newPanama.secret || newClaude.value || newHf.value) || panamaCfgChanged() || agentRulesChanged() || (depthClear.loaded && !!depthClear.on !== !!depthClear.saved) || (forPod.value && nameChanged.value)))
+const formDirty = computed(() => !!cfg.value && (formState() !== formBase.value || !!(newKey.value || newS3.access || newS3.secret || newPanama.access || newPanama.secret || newClaude.value || newHf.value || newFal.value) || panamaCfgChanged() || agentRulesChanged() || (depthClear.loaded && !!depthClear.on !== !!depthClear.saved) || (forPod.value && nameChanged.value)))
 const dirty = computed(() => formDirty.value || pubDirty.value || windowSave.dirty.value)
 let forceClose = false
 /** Close, asking first when Publishing has edits nobody saved. */
@@ -1076,6 +1083,10 @@ async function save() {
   }
   if (newHf.value) {
     try { keyInfo.value = await settingsAPI.set({ hf_token: newHf.value }); newHf.value = ''; keysSaved = true }
+    catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
+  }
+  if (newFal.value) {
+    try { keyInfo.value = await settingsAPI.set({ fal_api_key: newFal.value }); newFal.value = ''; keysSaved = true }
     catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
   }
   let depthChanged = false

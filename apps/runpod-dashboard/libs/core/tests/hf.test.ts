@@ -85,6 +85,27 @@ describe('hugging face', () => {
     const e2 = await hf.resolve([{ repo: 'o/gated', path: 'a.safetensors', folder: 'vae' }], masked).catch((e) => e)
     expect(e2.message).toMatch(/this Hugging Face token cannot read it: accept its terms at https:\/\/huggingface\.co\/o\/gated/); expect(e2.message).not.toContain('hf_SECRET')
   })
+  it('a model folder (sam3/<name>): its small .json and .txt files load with the weights, only into that folder, with the size as the check', async () => {
+    const SAM = [
+      { type: 'file', path: 'model.safetensors', size: 1500, lfs: { oid: 'f'.repeat(64), size: 3439938512 } },
+      { type: 'file', path: 'config.json', size: 25843 },
+      { type: 'file', path: 'merges.txt', size: 524619 },
+      { type: 'file', path: 'huge.json', size: 17_000_000 },
+      { type: 'file', path: 'evil.py', size: 10 },
+    ]
+    const f = fakeFetch(200, SAM), folder = 'sam3/facebook-sam3_2026-10-31'
+    expect(hf.isFolder('sam3')).toBe(true); expect(hf.isFolder(folder)).toBe(true)
+    const r = await hf.resolve([{ repo: 'jetjodh/sam3', path: 'model.safetensors', folder }, { repo: 'jetjodh/sam3', path: 'config.json', folder }, { repo: 'jetjodh/sam3', path: 'merges.txt', folder }], f)
+    expect(r.map((x) => [x.name, x.bytes, x.sha256, x.folder])).toEqual([['model.safetensors', 3439938512, 'f'.repeat(64), folder], ['config.json', 25843, '', folder], ['merges.txt', 524619, '', folder]])
+    expect(r[1].url).toBe('https://huggingface.co/jetjodh/sam3/resolve/main/config.json')
+    // not into any other folder, not a script, not a big one, not a file the repo lacks
+    await expect(hf.resolve([{ repo: 'jetjodh/sam3', path: 'config.json', folder: 'vae' }], f)).rejects.toThrow(/has no weight file config\.json/)
+    await expect(hf.resolve([{ repo: 'jetjodh/sam3', path: 'evil.py', folder }], f)).rejects.toThrow(/has no weight file evil\.py/)
+    await expect(hf.resolve([{ repo: 'jetjodh/sam3', path: 'huge.json', folder }], f)).rejects.toThrow(/up to 16 MB/)
+    await expect(hf.resolve([{ repo: 'jetjodh/sam3', path: 'nope.json', folder }], f)).rejects.toThrow(/has no weight file nope\.json/)
+    // the listing for the window stays weights only
+    expect((await hf.files('jetjodh/sam3', 'main', f)).map((x) => x.path)).toEqual(['model.safetensors'])
+  })
   it('no token: no Authorization header at all', async () => {
     let auth: string | null = 'unset'
     const f = (async (_u: string, init: RequestInit) => { auth = new Headers(init.headers).get('authorization'); return new Response('[]', { status: 200 }) }) as unknown as typeof fetch

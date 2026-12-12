@@ -25,6 +25,7 @@ const CASES = [
   ['RunPod S3 secret key', 'runpod', (d) => d.getByTestId('cfg-s3-secret').fill('rps_secret'), (d) => d.getByTestId('cfg-s3-secret').fill(''), (api) => put(api, '/settings')?.runpod_s3_secret_key === 'rps_secret'],
   ['Anthropic key', 'runpod', (d) => d.getByTestId('cfg-claude-key').fill('sk-ant-x'), (d) => d.getByTestId('cfg-claude-key').fill(''), (api) => put(api, '/settings')?.anthropic_api_key === 'sk-ant-x'],
   ['Hugging Face token', 'runpod', (d) => d.getByTestId('cfg-hf-token').fill('hf_abcdef'), (d) => d.getByTestId('cfg-hf-token').fill(''), (api) => put(api, '/settings')?.hf_token === 'hf_abcdef'],
+  ['FAL API key', 'runpod', (d) => d.getByTestId('cfg-fal-key').fill('fal_id:fal_secret_1'), (d) => d.getByTestId('cfg-fal-key').fill(''), (api) => put(api, '/settings')?.fal_api_key === 'fal_id:fal_secret_1'],
   ['agents: named yes (switch)', 'runpod', (d) => d.getByTestId('cfg-agent-named-yes').check(), (d) => d.getByTestId('cfg-agent-named-yes').uncheck(), (api) => put(api, '/settings')?.agent_named_yes_required === true],
   ['agents: spend cap (number)', 'runpod', (d) => d.getByTestId('cfg-agent-cap').fill('75'), (d) => d.getByTestId('cfg-agent-cap').fill('0'), (api) => put(api, '/settings')?.agent_spend_cap_usd === 75],
   // Pod volume and defaults
