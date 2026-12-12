@@ -3,6 +3,12 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.23 (unreleased)
+
+- **feat(volumes): a volume's Configure Sync is Push only, in two columns** (`VolumeSyncRules.vue`; [ADR-069](./docs/ADR-069-sync-rules-per-event-destinations.md) amendment 2026-12-12). The Pull block is gone from the volume rows (On Change from This PC, Mapped Folders Too, the Not Built Yet rows): Local PC > Configure Sync handles push and pull to the volumes and which folders sync. The unused labels `volumes.pullHelp`, `volumes.onChangePullHelp` and `volumes.pullEvent` are removed.
+- **feat(volumes): Network Volumes lists This PC first**, then the volumes, the storages and the BH bucket (`VolumesModal.vue`; a saved drag order still wins). `volumes-order.spec.js` and `volumes-local.spec.js` follow.
+- **fix(ui): Local PC's Pull and Push line up** (`LocalSyncRules.vue`): one grid, three rows, so the headings, the Auto Sync texts and the bordered boxes start on the same lines in both columns whatever their lengths (a subgrid from 1200 px; stacked below).
+
 ## v1.11.22 (2026-12-12)
 
 - **feat(sync): plates come from ComfyUI-Shared too; a mapped Plates folder is the override** (`platesFolder` in `mounts.ts`; `sync.ts`, `syncrun.ts`, `autosync.ts`, `sourcesync.ts`, `syncfolders.ts`, `mcp/server.mjs` `local_from`, `apps/comfy-app/mounts-env.sh`; [ADR-095](./docs/ADR-095-which-folders-sync-and-where.md) amendment 2026-12-12, [MOUNT-POINTS](./docs/MOUNT-POINTS.md); `2970a265`). With no Plates folder mapped, the Plates folder is `<ComfyUI-Shared>/plates`; a mapped one wins. A pull creates it when its parent exists, a push skips a missing one with a plain warning, the ComfyUI-Shared push step excludes `/plates/` so plates never ride along without the Plates tick, Download To This PC plans the volume's `plates/` into it, and a default plates folder inside ComfyUI-Shared is not auto-pushed unless its switch is on. The named-yes rule for MCP and CLI callers is unchanged. Known inconsistency, not changed: a mapped Plates folder is still pushed by Auto Sync's Mapped Folders Too ([ADR-074](./docs/ADR-074-plates-ride-with-auto-sync-push.md)) while the card shows its switch off, so "Auto sync never moves plates" is not exactly true for that case.

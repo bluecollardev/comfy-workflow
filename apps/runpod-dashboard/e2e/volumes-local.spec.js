@@ -1,18 +1,18 @@
 import { test, expect, openVolumes, openVolumeSync } from './fixtures'
 import { t } from './i18n'
 
-// The built-in volume in Network Volumes: this PC's mapped ComfyUI-Shared folder. Always one, after the volumes and storages and before the BH bucket, with only Explore.
+// The built-in volume in Network Volumes: this PC's mapped ComfyUI-Shared folder. Always one, first (before the volumes and storages; the BH bucket is last), with only Explore.
 // The core's explorer for it is localoutputs.browse (ComfyUI-Shared/output), faked by GET /local-outputs/browse in e2e/fixtures.js.
 const SHARED = '/Users/me/ComfyUI-Shared'
 const mapped = (api, on = true) => { api.state.mounts.config.folders['comfy-shared'] = on ? SHARED : ''; api.state.fsVolumes = [{ name: 'Macintosh HD', path: '/Users/me', link: false, size_bytes: 5e11, free_bytes: 2.5e11, readable: true }] }
 const modalOf = (page) => page.locator('.modal.show', { hasText: t('volumes.title') })
 
-test('the This PC row is built in, present even with no volumes (after the volumes and storages, before the BH bucket), and has Explore only', async ({ page, api }) => {
+test('the This PC row is built in, present even with no volumes (first, before the volumes and storages; the BH bucket is last), and has Explore only', async ({ page, api }) => {
   mapped(api); api.state.volumes = {}
   await page.goto('/'); await openVolumes(page)
   const d = modalOf(page), row = d.getByTestId('volume-local')
   await expect(row).toBeVisible()
-  const order = await d.getByTestId('volumes-list').locator(':scope > .list-group-item').evaluateAll((els) => els.map((e) => e.dataset.testid)); expect(order.indexOf('volume-local')).toBeGreaterThanOrEqual(0); expect(order.at(-1)).toBe('volume-bh'); expect(order.indexOf('volume-local')).toBe(order.length - 2)   // before BH (last), after any volumes and storages
+  const order = await d.getByTestId('volumes-list').locator(':scope > .list-group-item').evaluateAll((els) => els.map((e) => e.dataset.testid)); expect(order.indexOf('volume-local')).toBeGreaterThanOrEqual(0); expect(order.at(-1)).toBe('volume-bh'); expect(order.filter((x) => x !== 'volumes-empty').indexOf('volume-local')).toBe(0)   // first (it configures push and pull to the others; 'No network volumes' is a note above the rows), BH last
   await expect(row.getByTestId('volume-local-name')).toHaveText('Local PC'); await expect(row.getByTestId('volume-local-id')).toHaveText('Mapped folders')
   await expect(row.getByTestId('volume-local-badge')).toHaveText('Local'); await expect(row.getByTestId('volume-local-builtin')).toHaveText(t('storage.builtin'))
   await expect(row.getByTestId('volume-local-facts')).toContainText(SHARED); await expect(row.getByTestId('volume-local-facts')).toContainText('250 GB free')

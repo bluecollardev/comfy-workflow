@@ -2,36 +2,12 @@
   <CollapsibleSection :id="`sync-rules-vol-${volume.id}`" :title="$t('storage.syncRules')" icon="fa-solid fa-gear" testid="volume-sync-rules" :default-open="false" class="mt-2 mb-0">
     <template #badge><span class="badge text-bg-secondary fw-normal" data-testid="volume-rules-summary">{{ summary }}</span></template>
     <div v-if="error" class="text-danger small mb-2" data-testid="volume-events-error">{{ error }}</div>
-    <div class="row g-3">
-      <div class="col-12 col-xl-6" data-testid="sync-pull">
-        <div class="fw-semibold">{{ $t('volumes.pull') }}</div>
-        <div class="form-text mt-0 mb-2" data-testid="sync-pull-help">{{ $t('volumes.pullHelp') }}</div>
-        <div class="mb-3" data-testid="sync-pull-on_change">
-          <div class="fw-semibold small">{{ $t('volumes.onChange') }}</div>
-          <div class="form-text mt-0 mb-1">{{ $t('volumes.onChangePullHelp') }}</div>
-          <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0">
-            <input :id="`oc-push-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.push" @change="setFlag(form, 'push', $event.target.checked)" data-testid="volume-autosync-push" />
-            <label class="mb-0" :for="`oc-push-${volume.id}`">{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</label>
-          </div>
-          <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0 ms-4">
-            <input :id="`oc-folders-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.folders" :disabled="!form.push" @change="setFlag(form, 'folders', $event.target.checked)" data-testid="volume-autosync-folders" />
-            <label class="mb-0" :for="`oc-folders-${volume.id}`" :title="$t('volumes.foldersHelp')">{{ $t('volumes.foldersToo') }}</label>
-          </div>
-        </div>
-        <div v-for="ev in PULL" :key="ev" class="mb-3" :data-testid="`sync-pull-${ev}`">
-          <div class="fw-semibold small">{{ $t(`volumes.pullEvent.${ev}`) }}</div>
-          <div v-for="s in storages" :key="s.id" class="d-flex align-items-center gap-2 small py-1 text-body-secondary" data-testid="volume-pull-notbuilt" data-kind="storage" :data-id="s.id" :data-event="ev">
-            <input type="checkbox" class="form-check-input mt-0" disabled /><span>{{ s.name }}</span><span class="badge text-bg-secondary fw-normal">{{ $t('syncTargets.notBuilt') }}</span>
-          </div>
-          <div class="d-flex align-items-center gap-2 small py-1 text-body-secondary" data-testid="volume-pull-notbuilt" data-kind="local" :data-event="ev">
-            <input type="checkbox" class="form-check-input mt-0" disabled /><span>{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</span><span class="badge text-bg-secondary fw-normal">{{ $t('syncTargets.notBuilt') }}</span>
-          </div>
-        </div>
-      </div>
-      <div class="col-12 col-xl-6" data-testid="sync-push">
-        <div class="fw-semibold">{{ $t('volumes.push') }}</div>
-        <div class="form-text mt-0 mb-2" data-testid="sync-push-help">{{ $t('volumes.pushHelp') }}</div>
-        <div class="mb-3" data-testid="sync-push-on_change">
+    <!-- Push only (what leaves this volume): the Local PC row already handles what comes in from This PC, and its folders (Local PC > Configure Sync > Push and Pull). Two columns: Auto Sync and the three events -->
+    <div data-testid="sync-push">
+      <div class="fw-semibold">{{ $t('volumes.push') }}</div>
+      <div class="form-text mt-0 mb-2" data-testid="sync-push-help">{{ $t('volumes.pushHelp') }}</div>
+      <div class="row g-3">
+        <div class="col-12 col-xl-6" data-testid="sync-push-on_change">
           <div class="fw-semibold small">{{ $t('volumes.onChange') }}</div>
           <div class="form-text mt-0 mb-1">{{ $t('volumes.onChangePushHelp') }}</div>
           <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0">
@@ -40,7 +16,7 @@
           </div>
           <div v-if="form.pull && !destinations" class="form-text text-warning mt-0" data-testid="volume-autosync-nowhere">{{ $t('volumes.onChangeNowhere') }}</div>
         </div>
-        <div v-for="ev in PUSH" :key="ev" class="mb-3" :data-testid="`sync-push-${ev}`">
+        <div v-for="ev in PUSH" :key="ev" class="col-12 col-xl-6" :data-testid="`sync-push-${ev}`">
           <div class="fw-semibold small">{{ $t(`storage.event.${ev}`) }}</div>
           <div class="form-text mt-0 mb-1" data-testid="volume-event-help">{{ $t(`volumes.eventWhen.${ev}`) }}</div>
           <div v-if="inherited(ev)" class="form-text text-warning mt-0" data-testid="volume-event-inherited">{{ $t('volumes.eventInherited') }}</div>
@@ -73,8 +49,8 @@
 
 <script setup>
 /**
- * VolumeSyncRules: a RunPod volume's Configure Sync in two blocks (docs/ADR-069 amendment). Push (leaves this volume): Generated, Approved, Published -> storages (syncrules, built), and On Change -> This PC
- * (Auto Sync's pull flag). Pull (arrives at this volume): On Change from This PC (Auto Sync's push flag); Generated, Approved, Pod Started from storages and This PC: not built, disabled. Volume to volume copy is not built and is not listed (v1.11.14).
+ * VolumeSyncRules: a RunPod volume's Configure Sync, Push only (docs/ADR-069 amendment): what leaves this volume. Auto Sync's On Change -> This PC (its pull flag), and Generated, Approved, Published -> storages (syncrules, built)
+ * and This PC, in two columns. What comes in from This PC (Auto Sync's push flag, Mapped Folders Too) and what folders sync are the Local PC row's: Local PC > Configure Sync (LocalSyncRules.vue). Volume to volume copy is not built and is not listed (v1.11.14).
  */
 import { computed, onMounted, ref } from 'vue'
 import CollapsibleSection from './CollapsibleSection.vue'
@@ -86,7 +62,7 @@ import { t } from '../i18n'
 
 const props = defineProps({ volume: { type: Object, required: true }, storages: { type: Array, default: () => [] }, settings: { type: Object, default: null }, /** this volume's Auto Sync form, owned by the window (its one Save writes it) */ form: { type: Object, required: true }, rules: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['changed'])
-const PUSH = ['generated', 'approved', 'published'], PULL = ['generated', 'approved', 'pod_started']
+const PUSH = ['generated', 'approved', 'published']
 const busy = ref(false), error = ref(''), newest = ref(null)
 const own = computed(() => props.rules[props.volume.id] || null)
 const list = (ev) => (own.value?.[ev] || []).filter((d) => d.type === 'storage')

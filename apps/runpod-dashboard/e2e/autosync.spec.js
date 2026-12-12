@@ -14,9 +14,9 @@ const syncBtn = (page, name = 'ComfyUI-Dev') => podCard(page, name).getByTestId(
 test('Volume row: Auto Sync with Pull ticked and Push unticked by default, help for every pod on the volume; the Sync window has no per-pod block', async ({ page }) => {
   await page.goto('/')
   const sec = await openRules(page)
-  // Push (leaves the volume) has On Change to This PC (the pull flag); Pull (arrives) has On Change from This PC (the push flag): both off until Auto Sync is on
+  // The volume row is Push only (what leaves the volume): On Change to This PC (the pull flag), off until Auto Sync is on. What comes in from This PC (the push flag) is the Local PC row's
   await expect(sec.getByTestId('sync-push').getByTestId('volume-autosync-pull')).not.toBeChecked()
-  await expect(sec.getByTestId('sync-pull').getByTestId('volume-autosync-push')).not.toBeChecked()
+  await expect(sec.getByTestId('sync-pull')).toHaveCount(0); await expect(sec.getByTestId('volume-autosync-push')).toHaveCount(0)
   await expect(sec.getByTestId('volume-autosync-help')).toContainText('Applies to every pod on this volume.')
   await expect(sec.getByTestId('volume-autosync-help')).toContainText(t('autosync.help'))
   await expect(sec.getByTestId('volume-rules-summary')).toContainText('Auto Sync Off')

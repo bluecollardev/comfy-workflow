@@ -291,10 +291,10 @@ function watchUsage(s) {
 /** the events a storage receives from at least one volume, read from the per-event rules (docs/ADR-069), not from the storage's old `events` field */
 const usedEvents = (id) => ['generated', 'approved', 'published'].filter((e) => Object.values(rules.value || {}).some((r) => (r?.[e] || []).some((d) => d.type === 'storage' && d.id === id)))
 // Drag to order (docs: the storage cards' handle in the Storage tab works the same): volumes are kept in the configuration (so export and import carry them); storages go through storage.reorder, the Storage tab's own order.
-// ONE order for every row (volumes, storages, 'local' = This PC, 'bh' = the BH bucket): the configuration's volume order (volumes.getOrder / setOrder). Default: volumes, storages, This PC, BH.
+// ONE order for every row (volumes, storages, 'local' = This PC, 'bh' = the BH bucket): the configuration's volume order (volumes.getOrder / setOrder). Default: This PC first (it configures push and pull to the others), then the volumes (S3), the storages (Wasabi, your own), BH.
 const rowOrder = ref([])
 const rows = computed(() => {
-  const all = [...store.volumes.map((v) => ({ key: `volume:${v.id}`, id: v.id, kind: 'volume', item: v })), ...storages.value.map((x) => ({ key: `storage:${x.id}`, id: x.id, kind: 'storage', item: x })), { key: 'local', id: 'local', kind: 'local' }, ...(bh.value ? [{ key: 'bh', id: 'bh', kind: 'bh' }] : [])]
+  const all = [{ key: 'local', id: 'local', kind: 'local' }, ...store.volumes.map((v) => ({ key: `volume:${v.id}`, id: v.id, kind: 'volume', item: v })), ...storages.value.map((x) => ({ key: `storage:${x.id}`, id: x.id, kind: 'storage', item: x })), ...(bh.value ? [{ key: 'bh', id: 'bh', kind: 'bh' }] : [])]
   const pos = new Map(rowOrder.value.map((id, i) => [id, i]))
   return all.map((r, i) => ({ r, i })).sort((a, b) => (pos.has(a.r.id) ? pos.get(a.r.id) : 1e9) - (pos.has(b.r.id) ? pos.get(b.r.id) : 1e9) || a.i - b.i).map((x) => x.r)   // unlisted rows go after the listed ones in the default order; an id that is gone is ignored
 })

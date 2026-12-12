@@ -2,12 +2,18 @@
   <CollapsibleSection id="sync-rules-local" :title="$t('storage.syncRules')" icon="fa-solid fa-gear" testid="local-sync-rules" :default-open="false" class="mt-2 mb-0">
     <template #badge><span class="badge text-bg-secondary fw-normal" data-testid="local-rules-summary">{{ summary }}</span></template>
     <div v-if="error" class="text-danger small mb-2" data-testid="local-rules-error">{{ error }}</div>
-    <div class="row g-3">
-      <div class="col-12 col-xl-6" data-testid="sync-pull">
+    <!-- two columns of three rows each (a subgrid): the headings and helps of Pull and Push share the first row, the Auto Sync headings and texts the second, so the bordered boxes in the third start on the same line whatever the lengths of the texts -->
+    <div class="sync-grid">
+      <div class="sync-col" data-testid="sync-pull">
+        <div class="sync-lead">
         <div class="fw-semibold">{{ $t('volumes.pull') }}</div>
         <div class="form-text mt-0 mb-2" data-testid="sync-pull-help">{{ $t('volumes.localPullHelp') }}</div>
+        </div>
+        <div class="sync-auto">
         <div class="fw-semibold small">{{ $t('volumes.localPullOn') }}</div>
         <div class="form-text mt-0 mb-1">{{ $t('volumes.localPullWhat') }}</div>
+        </div>
+        <div class="sync-boxes">
         <div v-if="!volumes.length" class="small text-body-secondary" data-testid="local-receives-none">{{ $t('volumes.none') }}</div>
         <div data-testid="local-pull-on_change">
           <!-- one box per volume, built like Push's: the volume's Auto Sync switch, and under it (indented where Push has Mapped Folders Too) the events whose files come down -->
@@ -36,12 +42,18 @@
           </div>
           <div class="small text-body-secondary">{{ storageReason(s) || $t('volumes.localPullStorageHelp') }}</div>
         </div>
+        </div>
       </div>
-      <div class="col-12 col-xl-6" data-testid="sync-push">
+      <div class="sync-col" data-testid="sync-push">
+        <div class="sync-lead">
         <div class="fw-semibold">{{ $t('volumes.push') }}</div>
         <div class="form-text mt-0 mb-2" data-testid="sync-push-help">{{ $t('volumes.localPushHelp') }}</div>
+        </div>
+        <div class="sync-auto">
         <div class="fw-semibold small">{{ $t('volumes.localPushOn') }}</div>
         <div class="form-text mt-0 mb-1">{{ $t('volumes.localPushWhat') }}</div>
+        </div>
+        <div class="sync-boxes">
         <div v-for="v in volumes" :key="v.id" class="border rounded p-2 mb-2" data-testid="local-sends" :data-id="v.id">
           <template v-if="forms[v.id]">
             <div class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0">
@@ -58,6 +70,7 @@
             </div>
             <div v-if="forms[v.id].error" class="text-danger small ms-4 mt-1" data-testid="volume-autosync-error">{{ forms[v.id].error }}</div>
           </template>
+        </div>
         </div>
       </div>
     </div>
@@ -99,3 +112,17 @@ async function tickStorage(id, ev, box) {
 const count = computed(() => volumes.value.reduce((n, v) => n + EVENTS.filter((ev) => has(v.id, ev)).length, 0) + props.storages.reduce((n, s) => n + EVENTS.filter((ev) => storageHas(s.id, ev)).length, 0))
 const summary = computed(() => (count.value ? t('volumes.rulesRulesCount', { n: count.value }) : t('volumes.rulesNoneOn')))
 </script>
+
+<style scoped>
+/* Pull and Push side by side from the xl breakpoint (the card's two columns), stacked below it. Each column is three rows of the one grid (a subgrid): its heading and help, then its Auto Sync heading and text, then its bordered boxes, so each row starts on the same line in both columns whatever the lengths of the texts. */
+.sync-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+.sync-col { min-width: 0; }
+.sync-auto { margin-bottom: 0.25rem; }
+@media (min-width: 1200px) {
+  .sync-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1rem; }
+  .sync-col { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; }
+}
+@media (max-width: 1199.98px) {
+  .sync-col + .sync-col { margin-top: 1rem; }
+}
+</style>

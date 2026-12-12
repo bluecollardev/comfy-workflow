@@ -86,16 +86,15 @@ test.describe('Models Only: absent from every destination list, present again wh
   test('Configure Sync on a volume: no other volume is listed in the pull or push lists, marked or not (volume to volume copy is not built); This PC and the storages stay', async ({ page, api }) => {
     await page.goto('/'); await openVolumes(page)
     let sec = await openRules(page, 'vol1')
-    for (const kind of ['event', 'pull']) await expect(sec.locator(`[data-testid="volume-${kind}-notbuilt"][data-kind="volume"]`)).toHaveCount(0)
+    await expect(sec.locator('[data-testid="volume-event-notbuilt"][data-kind="volume"]')).toHaveCount(0)
     await expect(sec.locator('[data-id="vol2"]')).toHaveCount(0)
     await expect(sec.getByText('Copy to volume')).toHaveCount(0)
-    await expect(sec.locator('[data-testid="volume-pull-notbuilt"][data-kind="local"]').first()).toBeAttached()   // This PC rows stay
+    await expect(sec.getByTestId('sync-pull')).toHaveCount(0)   // a volume's Configure Sync is Push only: what comes in from This PC is the Local PC row's
     await expect(sec.locator('[data-testid="volume-event-local"]').first()).toBeVisible()
     await vrow(page, 'vol2').getByTestId('volume-models-only').click()
     await expect(vrow(page, 'vol2').getByTestId('volume-models-only-badge')).toBeVisible()
     sec = vrow(page, 'vol1').getByTestId('volume-sync-rules')
     await expect(sec.locator('[data-testid="volume-event-notbuilt"][data-kind="volume"]')).toHaveCount(0)
-    await expect(sec.locator('[data-testid="volume-pull-notbuilt"][data-kind="volume"]')).toHaveCount(0)
     await expect(sec.locator('[data-id="vol2"]')).toHaveCount(0)
     await vrow(page, 'vol2').getByTestId('volume-models-only').click()
     await expect(sec.locator('[data-testid="volume-event-notbuilt"][data-kind="volume"]')).toHaveCount(0)   // unmarked: still not listed, for any volume

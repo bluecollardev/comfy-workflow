@@ -130,17 +130,18 @@ test('a storage row has the same icon-only buttons as a volume row: Explore, Syn
   await expect(w).toHaveCount(0)
 })
 
-test('volume and This PC rows have Push and Pull blocks; storage rows have no Configure Sync; volume Pull events from a storage or This PC are disabled Not built yet and no volume is listed; a storage only receives', async ({ page, api }) => {
+test('a volume row has a Push block only, in two columns (Auto Sync and the three events); This PC has Push and Pull; storage rows have no Configure Sync; a storage only receives', async ({ page, api }) => {
   const { w, bh } = await open(page, api)
   const v = await vsec(page, 'vol1')
-  await expect(v.getByTestId('sync-push').locator('.fw-semibold').first()).toHaveText('Push'); await expect(v.getByTestId('sync-pull').locator('.fw-semibold').first()).toHaveText('Pull')
-  await expect(v.getByTestId('sync-push-on_change')).toBeVisible(); await expect(v.getByTestId('sync-pull-on_change')).toBeVisible()
-  for (const ev of ['generated', 'approved', 'pod_started']) {
-    const box = v.getByTestId(`sync-pull-${ev}`)
-    await expect(box.locator('[data-testid="volume-pull-notbuilt"][data-kind="storage"][data-id="wasabi"]')).toContainText('Not built yet')
-    await expect(box.locator('[data-testid="volume-pull-notbuilt"][data-kind="local"]')).toBeVisible()
-    await expect(box.locator('[data-testid="volume-pull-notbuilt"][data-kind="volume"]')).toHaveCount(0)
-  }
+  await expect(v.getByTestId('sync-push').locator('.fw-semibold').first()).toHaveText('Push')
+  await expect(v.getByTestId('sync-pull')).toHaveCount(0)   // what comes in from This PC is the Local PC row's: it handles push and pull to the volumes and what folders to sync
+  await expect(v.getByTestId('volume-autosync-push')).toHaveCount(0); await expect(v.getByTestId('volume-autosync-folders')).toHaveCount(0); await expect(v.locator('[data-testid="volume-pull-notbuilt"]')).toHaveCount(0)
+  await expect(v.getByTestId('sync-push-on_change')).toBeVisible()
+  const blocks = ['on_change', 'generated', 'approved', 'published'].map((k) => v.getByTestId(`sync-push-${k}`))
+  for (const b of blocks) await expect(b).toBeVisible()
+  const box = await Promise.all(blocks.map((b) => b.boundingBox()))
+  expect(box[0].y).toBeCloseTo(box[1].y, 0); expect(box[2].y).toBeCloseTo(box[3].y, 0)   // two to a row: Auto Sync beside Generated, Approved beside Published
+  expect(box[2].y).toBeGreaterThan(box[0].y + 20); expect(box[1].x).toBeGreaterThan(box[0].x + 100)
   await expect(w.getByTestId('storage-events')).toHaveCount(0)
   await expect(bh.getByTestId('storage-events')).toHaveCount(0)
   const local = page.getByTestId('volume-local').getByTestId('local-sync-rules'); await local.getByTestId('collapsible-toggle').click()
@@ -189,12 +190,12 @@ test('This PC row: Pull and Push are built alike, one bordered box per volume wi
   await sec.getByTestId('collapsible-toggle').click()
   const pull = sec.getByTestId('sync-pull'), push = sec.getByTestId('sync-push')
   for (const col of [pull, push]) {
-    await expect(col.locator('> .fw-semibold').first()).toBeVisible()   // the heading
-    await expect(col.locator('> .fw-semibold.small')).toHaveCount(1)   // then the Auto Sync subheading, once, set the same way in both
-    await expect(col.locator('> .form-text')).toHaveCount(2)   // the section's help and the line of what Auto Sync does
+    await expect(col.locator('.sync-lead > .fw-semibold').first()).toBeVisible()   // the heading
+    await expect(col.locator('.sync-auto > .fw-semibold.small')).toHaveCount(1)   // then the Auto Sync subheading, once, set the same way in both
+    await expect(col.locator('.sync-lead > .form-text, .sync-auto > .form-text')).toHaveCount(2)   // the section's help and the line of what Auto Sync does
   }
-  await expect(pull.locator('> .fw-semibold.small')).toHaveText('Auto Sync (When a Volume Changes)')
-  await expect(push.locator('> .fw-semibold.small')).toHaveText('Auto Sync (When a Mapped Folder Changes)')
+  await expect(pull.locator('.sync-auto > .fw-semibold.small')).toHaveText('Auto Sync (When a Volume Changes)')
+  await expect(push.locator('.sync-auto > .fw-semibold.small')).toHaveText('Auto Sync (When a Mapped Folder Changes)')
   const pulls = pull.getByTestId('local-receives'), pushes = push.getByTestId('local-sends')
   await expect(pulls).toHaveCount(2); await expect(pushes).toHaveCount(2)
   for (const box of [pulls.first(), pulls.nth(1), pushes.first(), pushes.nth(1)]) await expect(box).toHaveClass(/\bborder\b.*\brounded\b/)   // the same border
@@ -203,6 +204,15 @@ test('This PC row: Pull and Push are built alike, one bordered box per volume wi
     await expect(pushes.nth(i).getByTestId('volume-autosync-push')).toHaveCount(1)
     await expect(pulls.nth(i).getByTestId('local-event-tick')).toHaveCount(3)
     await expect(pushes.nth(i).getByTestId('volume-autosync-folders')).toHaveCount(1)
+  }
+  // the headings, the Auto Sync texts and the bordered boxes start on the same lines in both columns, whatever the lengths of the texts (the columns share grid rows)
+  for (const [w, h] of [[1280, 900], [1500, 1000], [1920, 1080]]) {
+    await page.setViewportSize({ width: w, height: h })
+    for (const part of ['.sync-lead', '.sync-auto', '.sync-boxes']) {
+      const [a, b] = await Promise.all([sec.getByTestId('sync-pull').locator(part).boundingBox(), sec.getByTestId('sync-push').locator(part).boundingBox()])
+      expect(Math.abs(a.y - b.y), `${part} top at ${w} px wide`).toBeLessThanOrEqual(1)   // heading, Auto Sync text and boxes start on the same lines
+      expect(b.x).toBeGreaterThan(a.x + a.width / 2)   // side by side
+    }
   }
   // a volume's name is not repeated as a title above its switch: the switch says Pull from / Push to {name}
   await expect(pulls.first()).toContainText('Pull from'); await expect(pushes.first()).toContainText('Push to')
