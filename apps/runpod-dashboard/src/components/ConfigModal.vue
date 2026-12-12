@@ -1008,10 +1008,11 @@ const pubDirty = computed(() => !!pubS3Ref.value?.dirty || apDirty.value)
 /** Whether anything differs from what is saved (Lucas, 2026-12-12: "if form changes state we enable save button ... if form is not dirty it should be disabled"): the whole configuration as the form holds it against the copy taken when it was loaded, the keys typed, the settings the window writes beside the configuration, the publish destination and the Storage tab's own drafts. Put back where it was, it is clean again. */
 // Nothing and "none" are one state in the compare: a switch that is unticked reads undefined (bootstrap-vue-next gives the native checkbox an undefined false-value) where the file says false, a field cleared
 // is '' where the file has no key, and an emptied list or map is {} or [] where the file has none. Leaving those out makes a value put back where it was clean.
-function nothing(v) {
-  if (Array.isArray(v)) { const a = v.map(nothing); return a.length ? a : undefined }
-  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) { const n = nothing(x); if (n !== undefined) o[k] = n } return Object.keys(o).length ? o : undefined }
-  return v === false || v === '' ? undefined : v
+/** `keep`: false means something here (the Sync ticks: a folder that is on unless the file says false), so it is not left out. */
+function nothing(v, keep = false) {
+  if (Array.isArray(v)) { const a = v.map((x) => nothing(x)); return a.length ? a : undefined }
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) { const n = nothing(x, keep || k === 'sync_folders'); if (n !== undefined) o[k] = n } return Object.keys(o).length ? o : undefined }
+  return (v === false && !keep) || v === '' ? undefined : v
 }
 const formState = () => JSON.stringify(nothing([cfg.value, envRows.value, syncExcludeText.value, syncExcludeDelete.value, folderEx]))
 const formBase = ref('')
