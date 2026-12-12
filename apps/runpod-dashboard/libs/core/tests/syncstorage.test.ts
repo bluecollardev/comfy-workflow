@@ -27,11 +27,13 @@ const exec = (listing: string[], seen: string[][]): syncrun.Exec => async (cmd, 
   return 0
 }
 
+// The fake listings carry 2099 as when the target's files were written: the files these tests make on this PC are new, and a small file of the same size written here after the target's copy is sent again (docs/ADR-081 amendment 2026-12-13); these tests are about the size.
+
 describe('a push from this PC to a storage', () => {
   it('lists the target, sends only what is not there at the same size, file by file, with the storage\'s endpoint, bucket and directory', async () => {
     await setup()
     const seen: string[][] = [], ev: syncrun.SyncEvent[] = []
-    const listing = ['2026-12-05 08:53:04          4 Brynley/project/a.dpx', '2026-12-05 08:53:04          8 Brynley/project/shots/b.dpx', '2026-12-05 08:53:04          9 Brynley/project/shots/c.dpx']   // c is there at another size
+    const listing = ['2099-01-01 00:00:00          4 Brynley/project/a.dpx', '2099-01-01 00:00:00          8 Brynley/project/shots/b.dpx', '2099-01-01 00:00:00          9 Brynley/project/shots/c.dpx']   // c is there at another size
     const r = await syncrun.run({ pod_id: 'storage:wasabi', direction: 'push', only: ['project'] }, (e) => ev.push(e), new AbortController().signal, undefined, exec(listing, seen))
     expect(r).toMatchObject({ failed: 0, cancelled: false })
     const ls = seen.find((c) => c[2] === 'ls')!
@@ -70,7 +72,7 @@ describe('a push from this PC to a storage', () => {
     const ex: syncrun.Exec = async (cmd, onLine, _s, _e) => {
       seen.push(cmd)
       if (cmd[2] === 'ls' && cmd.includes('--recursive')) return 255
-      if (cmd[2] === 'ls') { const u = cmd[3]; if (u.endsWith('/shots/')) { onLine('2026-12-05 08:53:04          8 b.dpx'); onLine('                           PRE sub/') } else onLine('2026-12-05 08:53:04          4 a.dpx'); return 0 }
+      if (cmd[2] === 'ls') { const u = cmd[3]; if (u.endsWith('/shots/')) { onLine('2099-01-01 00:00:00          8 b.dpx'); onLine('                           PRE sub/') } else onLine('2099-01-01 00:00:00          4 a.dpx'); return 0 }
       if (cmd[2] === 'cp') { onLine(`upload: ${cmd[cmd.length - 2]} to ${cmd[cmd.length - 1]}`); return 0 }
       return 0
     }

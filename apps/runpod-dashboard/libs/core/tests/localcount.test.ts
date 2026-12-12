@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { countLocal, excludesOf, globToRegExp } from '../src/localcount.js'
 import * as sync from '../src/sync.js'
 
+// The fake listings carry 2099 as when the target's files were written: the files these tests make on this PC are new, and a small file of the same size written here after the target's copy is sent again (docs/ADR-081 amendment 2026-12-13); these tests are about the size.
+
 describe('counting a push over S3 on this PC (ADR-080)', () => {
   it('counts files and bytes, leaves out what the command excludes and skips links', async () => {
     const d = mkdtempSync(join(tmpdir(), 'lc-')); mkdirSync(join(d, 'a/logs'), { recursive: true }); mkdirSync(join(d, '.git'))
@@ -40,7 +42,7 @@ describe('the total follows aws when the count was short (ADR-080)', () => {
 describe('a push over S3 skips what is already on the target (ADR-081)', () => {
   it('parseLs: size and key below the prefix, a key with spaces, other prefixes and noise left out', async () => {
     const { parseLs } = await import('../src/s3skip.js')
-    const m = parseLs(['2026-12-05 08:53:04   13667731 project/a b.exr', '2026-12-05 08:53:04          0 project/dir/', '2026-12-05 08:53:05        12 other/x', 'PRE project/', ''], 'project/')
+    const m = parseLs(['2099-01-01 00:00:00   13667731 project/a b.exr', '2099-01-01 00:00:00          0 project/dir/', '2026-12-05 08:53:05        12 other/x', 'PRE project/', ''], 'project/')
     expect([...m]).toEqual([['a b.exr', 13667731], ['dir/', 0]])
   })
   it('plan: same size is skipped; per file only when it saves a tenth of the bytes and few are left; else the folder goes whole', async () => {
@@ -59,7 +61,7 @@ describe('a push over S3 skips what is already on the target (ADR-081)', () => {
     const step = { key: 'project', local: d + '/', remote: '/workspace/project/' } as never, tr = { kind: 's3', reason: '', volume: { id: 'vol1', datacenter: 'EU-RO-1', name: 'v' } } as never
     const ctl = new AbortController(), req = { pod_id: 'volume:vol1', direction: 'push' } as never
     const ls = (lines: string[], code = 0) => async (_c: string[], on: (l: string) => void) => { lines.forEach(on); return code }
-    const got = await s3Plan(req, tr, step, '/workspace', [], ctl.signal, ls(['2026-12-05 08:53:04          4 project/a.dpx', '2026-12-05 08:53:04          8 project/b.dpx']), {})
+    const got = await s3Plan(req, tr, step, '/workspace', [], ctl.signal, ls(['2099-01-01 00:00:00          4 project/a.dpx', '2099-01-01 00:00:00          8 project/b.dpx']), {})
     expect(got.counts).toEqual({ total_files: 1, total_bytes: 1, scanned_files: 3 }); expect(got.skip?.skipped).toBe(2)
     const bad = await s3Plan(req, tr, step, '/workspace', [], ctl.signal, ls(['boom'], 255), {})
     expect(bad.counts.total_files).toBe(3); expect(bad.note).toMatch(/could not be listed/)

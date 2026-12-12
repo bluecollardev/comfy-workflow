@@ -230,6 +230,15 @@ describe('the conflict rule and the skips', () => {
     await runAll(); expect(runs[0].paths).toEqual(['output/r/b.dpx'])
     writeLocal('output/r/c.dpx', 100); addEvent({ prefix: 'output/r/' }); remote.push(R('output/r/c.dpx', 100)); const n = runs.length; await runAll(); expect(runs).toHaveLength(n)
   })
+  it('a file changed on the volume to the SAME size is pulled when this PC\'s copy is as last synced; one edited here as well is left alone, no conflict', async () => {
+    enable(); addEvent({ prefix: 'output/r/' }); remote = [R('output/r/a.dpx', 100, 'm1'), R('output/r/c.dpx', 100, 'm1')]
+    await runAll(); expect(runs[0].paths).toHaveLength(2); autosync.dismiss(POD)
+    writeLocal('output/r/c.dpx', 100, 1_000_000)   // edited here, to the same size
+    addEvent({ prefix: 'output/r/' }); remote = [R('output/r/a.dpx', 100, 'm2'), R('output/r/c.dpx', 100, 'm2')]   // both written on the volume, still the same size
+    await runAll()
+    expect(runs[1].paths).toEqual(['output/r/a.dpx'])
+    expect(item().conflicts).toEqual([])
+  })
   it('never synced and different: a conflict, reported and skipped (never overwritten)', async () => {
     enable(); writeLocal('output/r/a.dpx', 50); addEvent({ prefix: 'output/r/' }); remote = [R('output/r/a.dpx', 100), R('output/r/b.dpx', 100)]
     await runAll()

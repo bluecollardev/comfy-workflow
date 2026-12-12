@@ -13,7 +13,7 @@ export const globToRegExp = (g: string): RegExp => new RegExp('^' + g.replace(/[
 /** The values of every `--exclude` in an `aws` argument list. */
 export const excludesOf = (cmd: string[]): string[] => cmd.flatMap((a, i) => (a === '--exclude' ? [cmd[i + 1]] : []))
 
-export interface LocalFile { rel: string; size: number }
+export interface LocalFile { rel: string; size: number; /** when it was last written (ms): a push over S3 tells a small file edited to the same size by it (docs/ADR-081 amendment 2026-12-13) */ mtimeMs?: number }
 /** The files a push would send from `root` (path below the folder, size), and how many were looked at. */
 export async function listLocal(root: string, globs: string[], signal?: AbortSignal, onFiles?: (files: number, bytes: number) => void): Promise<{ files: LocalFile[]; scanned: number }> {
   const res = globs.map(globToRegExp), files: LocalFile[] = []
@@ -34,7 +34,7 @@ export async function listLocal(root: string, globs: string[], signal?: AbortSig
       await Promise.all(here.slice(i, i + 64).map(async (f) => {
         scanned++
         if (res.some((re) => re.test(f.name))) return
-        try { const size = (await lstat(f.path)).size; files.push({ rel: f.name, size }); bytes += size } catch { /* gone while counting */ }
+        try { const st = await lstat(f.path), size = st.size; files.push({ rel: f.name, size, mtimeMs: st.mtimeMs }); bytes += size } catch { /* gone while counting */ }
       }))
       onFiles?.(files.length, bytes)
     }
