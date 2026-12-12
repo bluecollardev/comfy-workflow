@@ -67,13 +67,17 @@ interface Request { fn: string; args: unknown[] }
 interface Answer { ok: boolean; value?: unknown; error?: string; status?: number }
 
 let seq = 0
-/** Send an action to the owner and wait for its answer. Nothing is changed when it is not picked up in time. */
+/** How long a request the owner has taken may take to be answered. Picking it up is quick (`timeoutMs`), doing it is not: queueing a round of 49 shots reads the round from the volume and prices every card, which took longer than the pick-up time over a far-away connection, and the window gave up on work the owner was doing (Lucas, 2026-12-13: "queueing is taking a long time" and then "did not answer"). */
+export const TAKEN_MS = 15 * 60_000
+/** Send an action to the owner and wait for its answer. Nothing is changed when it is not picked up in time; once it is picked up, it is waited for up to `TAKEN_MS`. */
 export async function ask(fn: string, args: unknown[], timeoutMs = deps.timeoutMs): Promise<unknown> {
   const dir = requestDir(); mkdirSync(dir, { recursive: true })
-  const id = `${deps.now()}-${deps.pid()}-${++seq}`, req = join(dir, `${id}.req.json`), res = join(dir, `${id}.res.json`)
+  const id = `${deps.now()}-${deps.pid()}-${++seq}`, req = join(dir, `${id}.req.json`), res = join(dir, `${id}.res.json`), taken = join(dir, `${id}.taken.json`)
   write(req, { fn, args } satisfies Request)
-  const until = Date.now() + timeoutMs
+  const asked = Date.now()
+  let until = asked + timeoutMs
   for (;;) {
+    if (existsSync(taken)) until = Math.max(until, asked + TAKEN_MS + timeoutMs)
     if (existsSync(res)) {
       const a = JSON.parse(readFileSync(res, 'utf8')) as Answer
       try { unlinkSync(res) } catch { /* gone */ }
@@ -85,8 +89,9 @@ export async function ask(fn: string, args: unknown[], timeoutMs = deps.timeoutM
       let untouched = false
       try { unlinkSync(req); untouched = true } catch { /* taken */ }
       if (!untouched && existsSync(res)) continue
+      const o = owner(), who = o ? ` (${o.kind === 'window' ? 'the app window' : 'a background process, such as the MCP server'}, pid ${o.pid}, last sign of life ${Math.max(0, Math.round((deps.now() - Date.parse(o.beat)) / 1000))} s ago)` : ''   // which process, and whether it is beating: what to quit when it hangs
       throw new CoreError(503, untouched
-        ? `The process that runs the queue ${gone ? 'stopped' : 'did not answer'}: nothing was changed. Try again.`
+        ? `The process that runs the queue${who} ${gone ? 'stopped' : 'did not answer'}: nothing was changed. Try again.`
         : 'The process that runs the queue took this but has not answered: check the Queue before trying again.')
     }
     await new Promise((r) => setTimeout(r, deps.pollMs))

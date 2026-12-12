@@ -244,8 +244,8 @@ const realDeps: Deps = {
 }
 let deps: Deps = realDeps
 /** Tests replace the outside world; `reset()` puts the real one back. */
-export const configure = (d: Partial<Deps>) => { deps = { ...realDeps, ...d } }
-export const reset = () => { deps = realDeps }
+export const configure = (d: Partial<Deps>) => { deps = { ...realDeps, ...d }; roundReads.clear() }
+export const reset = () => { deps = realDeps; roundReads.clear() }
 
 // ----- storage -----
 const load = (): QueueFile => {
@@ -280,7 +280,7 @@ const save = () => {
   for (const l of listeners) { try { l() } catch { /* never breaks a save */ } }
 }
 /** Forget the in-memory copy and give up the queue (tests use a fresh file per run). */
-export const forget = () => { cache = null; noCardSeen.clear(); pushing.clear(); for (const c of copying.values()) c.ac.abort(); copying.clear(); queueowner.release(); yieldedUntil = 0; askedAt = 0 }
+export const forget = () => { roundReads.clear(); cache = null; noCardSeen.clear(); pushing.clear(); for (const c of copying.values()) c.ac.abort(); copying.clear(); queueowner.release(); yieldedUntil = 0; askedAt = 0 }
 const listeners = new Set<() => void>()
 export function onChange(cb: () => void): () => void { listeners.add(cb); return () => { listeners.delete(cb) } }
 const overListeners = new Set<(imp: ImportRec, tasks: Task[]) => void>()
@@ -493,6 +493,18 @@ const volumeIdOf = (o: ImportOpts) => (o.volume_id || volumeround.defaultVolumeI
 /** An import pulls onto, and runs its shots on, one volume: never a Models Only one (docs/ADR-097). */
 const refuseModelsOnly = (o: ImportOpts) => modelsonly.assertNotTarget(o.source === 'volume' ? volumeIdOf(o) : o.volume_id || mounts.load().network_volume_id, 'an import (its round, its runs and their outputs are written there)')
 
+/** Queueing a volume round reads its listing from the volume three times in a row (the plan of importRounds, the plan of importVolumeRound, and the description it queues from), each a run of S3 calls: minutes over a far-away connection, and the window gave up (Lucas, 2026-12-13: "queueing is taking a long time"). One read is kept for two minutes after it finished (a read still going is shared), and `forget` drops it. */
+const ROUND_READ_MS = 120_000
+const roundReads = new Map<string, { p: Promise<volumeround.RoundInfo>; done?: number }>()
+function describeRound(volumeId: string, round: string): Promise<volumeround.RoundInfo> {
+  const key = `${volumeId}\n${round}`, hit = roundReads.get(key)
+  if (hit && (hit.done === undefined || deps.now().getTime() - hit.done < ROUND_READ_MS)) return hit.p
+  const entry: { p: Promise<volumeround.RoundInfo>; done?: number } = { p: deps.describeVolumeRound(volumeId, round) }
+  roundReads.set(key, entry)
+  entry.p.then(() => { entry.done = deps.now().getTime() }, () => { if (roundReads.get(key) === entry) roundReads.delete(key) })   // a failed read is not kept
+  return entry.p
+}
+
 /** What running a volume round's shots would do and cost, before it does anything: the shots (locked ones listed and refused when asked for), the graphs as the Workflows panel names them, and the estimate against the caps. Reads the volume's listing only. */
 export async function planVolumeImport(round: string, o: ImportOpts = {}): Promise<ImportPlan> {
   refuseModelsOnly({ ...o, source: 'volume' })
@@ -502,7 +514,7 @@ export async function planVolumeImport(round: string, o: ImportOpts = {}): Promi
   const volumeId = volumeIdOf(o)
   if (!volumeId) throw new CoreError(400, 'No network volume: pick the volume the round sits on (volume_id).')
   const cfg = mounts.load()
-  const info = await deps.describeVolumeRound(volumeId, round)
+  const info = await describeRound(volumeId, round)
   const locked = new Set(info.locked)
   const asked = o.shots?.length ? o.shots : null
   if (asked) for (const s of asked) if (!info.shots.includes(s)) throw new CoreError(404, `${round} on ${volumeId} has no shot ${s} (has: ${info.shots.join(', ')}).`)
@@ -549,7 +561,7 @@ async function importVolumeRound(round: string, o: ImportOpts): Promise<ImportRe
   await deps.ensureVolume(volumeId)
   const q = state()
   if (q.imports.some((i) => i.round === round && i.state === 'active')) throw new CoreError(409, `${round} is already being imported: see the queue.`)
-  const info = await deps.describeVolumeRound(volumeId, round)
+  const info = await describeRound(volumeId, round)
   const imp: ImportRec = { id: newId('imp'), round, approved_by: by, created_at: deps.now().toISOString(), state: 'active', ...(autoOf(o.auto_sync) ? { auto_sync: autoOf(o.auto_sync) } : {}), ...outputsRec(out), ...dest, ...syncRec(sync, volumeId), max_pods: plan.max_pods, cost_cap_usd: plan.cost_cap_usd, cap_enabled: plan.cap_enabled, est_total_usd: plan.est_total_usd, spent_usd: 0, started_pods: [], shots: [...plan.shots], price_per_hour: plan.price_per_hour,
     source: 'volume', volume_id: volumeId, graphs: plan.graphs, seconds_per_graph: plan.seconds_per_graph, ...oomRec(o) }
   q.imports.push(imp)
