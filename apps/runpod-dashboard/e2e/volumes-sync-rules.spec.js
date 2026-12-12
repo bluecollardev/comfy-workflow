@@ -180,3 +180,30 @@ test('This PC row: a storage has its own event ticks', async ({ page, api }) => 
   await expect(box).toBeChecked()
   await expect(sec.getByTestId('local-rules-summary')).toHaveText('1 rule(s)')
 })
+
+// Lucas, 2026-12-12: Pull and Push on This PC "look different ... especially the borders". Both are the same widget now: a heading, the Auto Sync subheading with a line of what it does, then one bordered box
+// per volume with its Auto Sync switch first and the section's own options indented under it (Push: Mapped Folders Too and the approver; Pull: the events whose files come down).
+test('This PC row: Pull and Push are built alike, one bordered box per volume with its own Auto Sync switch', async ({ page, api }) => {
+  await open(page, api)
+  const sec = page.getByTestId('volume-local').getByTestId('local-sync-rules')
+  await sec.getByTestId('collapsible-toggle').click()
+  const pull = sec.getByTestId('sync-pull'), push = sec.getByTestId('sync-push')
+  for (const col of [pull, push]) {
+    await expect(col.locator('> .fw-semibold').first()).toBeVisible()   // the heading
+    await expect(col.locator('> .fw-semibold.small')).toHaveCount(1)   // then the Auto Sync subheading, once, set the same way in both
+    await expect(col.locator('> .form-text')).toHaveCount(2)   // the section's help and the line of what Auto Sync does
+  }
+  await expect(pull.locator('> .fw-semibold.small')).toHaveText('Auto Sync (When a Volume Changes)')
+  await expect(push.locator('> .fw-semibold.small')).toHaveText('Auto Sync (When a Mapped Folder Changes)')
+  const pulls = pull.getByTestId('local-receives'), pushes = push.getByTestId('local-sends')
+  await expect(pulls).toHaveCount(2); await expect(pushes).toHaveCount(2)
+  for (const box of [pulls.first(), pulls.nth(1), pushes.first(), pushes.nth(1)]) await expect(box).toHaveClass(/\bborder\b.*\brounded\b/)   // the same border
+  for (const i of [0, 1]) {
+    await expect(pulls.nth(i).getByTestId('volume-autosync-pull')).toHaveCount(1)   // an Auto Sync switch in each volume's box, Pull and Push
+    await expect(pushes.nth(i).getByTestId('volume-autosync-push')).toHaveCount(1)
+    await expect(pulls.nth(i).getByTestId('local-event-tick')).toHaveCount(3)
+    await expect(pushes.nth(i).getByTestId('volume-autosync-folders')).toHaveCount(1)
+  }
+  // a volume's name is not repeated as a title above its switch: the switch says Pull from / Push to {name}
+  await expect(pulls.first()).toContainText('Pull from'); await expect(pushes.first()).toContainText('Push to')
+})
