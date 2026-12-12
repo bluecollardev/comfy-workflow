@@ -56,8 +56,9 @@ jobs:
         # Graph inputs are checked separately, against a round's graphs, before a pod is rented (docs/NODE-PACKS.md).
         run: |
           N="${{ steps.v.outputs.name }}"; C="${{ steps.v.outputs.cuda }}"
-          docker run --rm -v "$PWD/shared/nodes/tools:/tools:ro" "ghcr.io/bluecollardev/comfy-app:$N${C:+-cu$C}" \
-            python /tools/preflight.py --nodes /opt/ComfyUI/custom_nodes --comfy /opt/ComfyUI --external BH_ReadSequence
+          # --entrypoint: the image's entrypoint starts ComfyUI and hands every argument to main.py ("unrecognized arguments: --nodes ...", the 1.11.28 build, 2026-12-13), so the check never ran.
+          docker run --rm --entrypoint python -v "$PWD/shared/nodes/tools:/tools:ro" "ghcr.io/bluecollardev/comfy-app:$N${C:+-cu$C}" \
+            /tools/preflight.py --nodes /opt/ComfyUI/custom_nodes --comfy /opt/ComfyUI --external BH_ReadSequence
       - name: Tag by commit and print the digest (ADR-020 amendment, pin the image)
         run: |
           N="${{ steps.v.outputs.name }}"; C="${{ steps.v.outputs.cuda }}"
