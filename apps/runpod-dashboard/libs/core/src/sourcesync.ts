@@ -99,7 +99,7 @@ function normSource(raw: unknown): Source {
 /** The listing units of a plan: what to list, how a key becomes `rel` (for skip and folders) and a path below its local root. */
 function unitsOf(source: Source, prefix: string, destDir: string | undefined, cfg: mounts.MountsConfig): Unit[] {
   // docs/ADR-095: Binc's mirror is never a place a pull writes, however it is mapped
-  const mapped = (n: string) => (n === 'plates' ? mounts.platesFolder(cfg).dir : cfg.folders[n] || '').trim(), local = (n: string) => (mounts.inMirror(mapped(n)) ? '' : mapped(n)), why = (n: string) => (mounts.inMirror(mapped(n)) ? MIRROR : NOT_MAPPED)
+  const mapped = (n: string) => (n === 'plates' ? mounts.platesSources(cfg).custom || mounts.platesSources(cfg).shared : cfg.folders[n] || '').trim(), local = (n: string) => (mounts.inMirror(mapped(n)) ? '' : mapped(n)), why = (n: string) => (mounts.inMirror(mapped(n)) ? MIRROR : NOT_MAPPED)
   // docs/ADR-095: what is an output goes into the Output Folder when one is set
   const to = mounts.outputDest(cfg), outRoot = to.custom ? (to.problem ? null : to.dir) : local('comfy-shared') ? join(local('comfy-shared'), 'output') : null
   if (source.type === 'storage') return [{ listPrefix: prefix, relStrip: prefix, subStrip: prefix, root: destDir ?? outRoot, ...(destDir || outRoot ? {} : { reason: to.custom ? to.problem : why('comfy-shared') }) }]

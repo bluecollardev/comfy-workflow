@@ -4,7 +4,7 @@
  * the existing sync (syncrun.ts) with a `paths` list. The fast path: a run started from the app tells `notifyOutputs` which files it made and they are pulled at once.
  *
  * Rules it keeps:
- *  - Additive and never deleting. The project tree is never part of it (a `paths` sync touches ComfyUI-Shared only). Every other mapped folder (plates, the project tree, custom folders) rides with Push (ADR-074): its own watcher, and a folder push once they have been quiet for FOLDERS_QUIET_MS.
+ *  - Additive and never deleting. The project tree is never part of it (a `paths` sync touches ComfyUI-Shared only). Every other mapped folder whose switch on the Local PC card is on (the project tree by default; the Plates folder and custom folders once switched on, mounts.folderSwitch) rides with Push (ADR-074, amendment 2026-12-13): its own watcher, and a folder push once they have been quiet for FOLDERS_QUIET_MS.
  *  - A file already here with the same size is skipped. A file changed on BOTH sides since the last sync (the per-pod manifest decides) is a conflict: reported in
  *    status().conflicts and skipped, never overwritten. Changed only here: left alone. Exists here, differs, and was never synced: a conflict.
  *  - Size gate: more than 5 GB in one pull waits in state needs_approval until approve(pod, true) (false skips it and drops it).
@@ -135,8 +135,9 @@ const realDeps = (): Deps => ({
     const r = deps.localRoot(id)
     return { dir: r ? join(r, 'output') : null, custom: false, problem: '' }
   },
-  // the Local PC card's switch: off = not pushed. Plates found by default (ComfyUI-Shared/plates, nobody mapped the Plates folder) are pushed only when that switch was turned ON: a folder nobody chose is never watched and sent by itself
-  mappedFolders: (id) => { const cfg = cfgOf(id); return mounts.folderRows(cfg).filter((r) => r.local && r.exists && r.key !== 'comfy-shared' && r.key !== 'workflows' && cfg.sync_folders?.[r.key] !== false && !(r.local_from === 'comfy-shared' && cfg.sync_folders?.[r.key] !== true)).map((r) => ({ key: r.key, local: r.local })) },
+  // Which mapped folders Auto sync's Push carries is the Local PC card's switches and nothing else (docs/ADR-074 amendment 2026-12-13: no Mapped Folders Too): a folder's own `sync_folders` entry, else what the card shows
+  // for it (the project on; plates and custom folders off until their switch is turned on). ComfyUI-Shared has its own watcher (autosyncpush.ts); the plates inside it ride with that (docs/ADR-095 amendment 2026-12-13).
+  mappedFolders: (id) => { const cfg = cfgOf(id); return mounts.folderRows(cfg).filter((r) => r.local && r.exists && r.key !== 'comfy-shared' && r.key !== 'workflows' && mounts.folderSwitch(cfg, r.key)).map((r) => ({ key: r.key, local: r.local })) },
   stat: async (abs) => { try { const s = await fsStat(abs); return s.isFile() ? { size: s.size, mtimeMs: s.mtimeMs } : null } catch { return null } },
   run: (req, send, signal) => syncrun.run(req, send, signal),
   reconcile: (vol, extra) => changes.reconcile(vol, { extra }),
@@ -608,6 +609,9 @@ async function syncWatchers(): Promise<void> {
 
 // ----- the other mapped folders (ADR-074) -----
 
+/** The mapped folders Auto sync's Push carries for a pod: those whose switch on the Local PC card is on (and that are there on this PC). */
+export const mappedFoldersOf = (podId: string): { key: string; local: string }[] => deps.mappedFolders(podId)
+
 /** The pod whose folder push is running for each volume: pods on one volume share its files, so a second pod's push waits instead of sending the same folders again. */
 const folderPushing = new Map<string, string>()
 const folderPushers = new Map<string, { watches: { close(): void }[]; collector: Collector; key: string }>()
@@ -615,7 +619,7 @@ const folderPushers = new Map<string, { watches: { close(): void }[]; collector:
 /** A push of the mapped folders (`only: [keys]`): the existing folder push, additive and never deleting, `existing: 'size'` so what the volume already has is skipped. The named yes is the one Auto sync was switched on with. */
 export async function pushFolders(podId: string): Promise<number> {
   const st = store.get(podId), rt = rtOf(podId), keys = deps.mappedFolders(podId).map((f) => f.key)
-  if (!keys.length || store.loadState().paused || !st.push || !st.folders) return 0
+  if (!keys.length || store.loadState().paused || !st.push) return 0
   if (modelsonly.is(store.podVolumeOf(podId))) return 0   // docs/ADR-097
   if (rt.busy || rt.item.state === 'needs_approval') return -1
   const vol = store.podVolumeOf(podId), other = vol ? folderPushing.get(vol) : undefined
@@ -639,11 +643,11 @@ export async function pushFolders(podId: string): Promise<number> {
   return 1
 }
 
-/** One collector per pod and a watcher on each of its mapped folders (not ComfyUI-Shared) while Push and Folders are on; a change (not OS litter) re-arms the quiet timer, then one push runs. A new watcher arms one at once: the catch-up. */
+/** One collector per pod and a watcher on each of its mapped folders (not ComfyUI-Shared) while Push is on; a change (not OS litter) re-arms the quiet timer, then one push runs. A new watcher arms one at once: the catch-up. */
 async function syncFolderWatchers(): Promise<void> {
   const want = new Map<string, { key: string; list: { key: string; local: string }[] }>()
   for (const p of store.enabledPods()) {
-    if (!p.settings.push || !p.settings.folders || isGone(p.pod_id)) continue
+    if (!p.settings.push || isGone(p.pod_id)) continue
     const list = deps.mappedFolders(p.pod_id)
     if (list.length) want.set(p.pod_id, { key: list.map((f) => `${f.key}=${f.local}`).join('|'), list })
   }

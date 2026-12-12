@@ -1094,7 +1094,7 @@ function followNoSpend(payload) {
 
 // ADR-095: the pod path of a built-in folder, and the Sync tick of any folder (sync_folders: the same value the This PC card switches)
 const podPath = (f) => cfg.value.containers?.[f.key] || f.default_container || f.container
-/** The Plates field is only an override: empty, the plates are looked for in ComfyUI-Shared/plates, so the empty field says where that is (the core's mounts.platesFolder). */
+/** The Plates field is only for plates on another drive or folder: empty, only the plates inside ComfyUI-Shared (ComfyUI-Shared/plates) are used, so the empty field says where that is (the core's mounts.platesSources). */
 const platesPlaceholder = computed(() => { const shared = String(cfg.value.folders?.['comfy-shared'] || '').trim().replace(/\/+$/, ''); return shared ? t('config.platesDefault', { path: `${shared}/plates` }) : t('config.notMapped') })
 function setPodPath(f, v) {
   const next = { ...(cfg.value.containers || {}) }, path = v.replace(/\/+$/, '')

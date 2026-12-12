@@ -84,3 +84,8 @@ The folder picker and the sync walk met links: a project tree reached through a 
 ## Amendment 2026-12-12: Plates in the Sync window is a checkbox
 
 The Sync window's "ComfyUI-Shared folders to send" row is Input, Models, Node Packs, Output, Workflows and Plates (client material), all checkboxes; the plates toggle and its "Approved by" field are gone. Ticking Plates is the named yes in that window: it sends the fixed `approved_by` "ticked in the Sync window". The rule in the core (`syncrun.planFor`: "Plates leaving this PC need a named yes") is unchanged, so MCP and CLI callers still give a person's name. A configuration that lists plates does not tick the box. See [ADR-067](./ADR-067-sync-source-and-targets.md) (amendment 2026-12-12).
+
+## Amendment 2026-12-13: the plates in the folder structure are steps of the push
+
+A push of ComfyUI-Shared also carries the plates inside it, each as a step of its own into `/workspace/plates` (`comfy-shared/plates` for `<ComfyUI-Shared>/plates`, `comfy-shared/plates/<path>` for a round's or a shot's `plates` folder), after the project and the Plates folder in the run order; the ComfyUI-Shared and graphs steps leave them out of their own copy. The Sync window's list of folders to leave out does not offer a plates folder under ComfyUI-Shared (they are steps of their own). A named yes is needed as before: the Sync window's Start, or `approved_by` from MCP and CLI ([ADR-095](./ADR-095-which-folders-sync-and-where.md) amendment 2026-12-13).
+

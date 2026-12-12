@@ -20,7 +20,9 @@ reference any relative path; the app carries those paths and never rewrites or r
       _superseded-<date>/                      what a fix replaced on that date; parked, never deleted
     models/<comfy folder>/                   shared weights by type: vae/, unet/, loras/ ...
     .journal/  temp/  output_scripts/        runtime
-  plates/canalv2/<round>/<shot>/    the plates the graphs read: DPX, linked, never copied (its own mount, outside comfy-shared, so a sync does not carry it)
+  plates/canalv2/<round>/<shot>/    the plates the graphs read: DPX, linked (its own mount, outside comfy-shared). A sync of the Manager carries them from the folder structure
+                                    on the PC (workflows/canalv2/<round>/plates, workflows/canalv2/<round>/<shot>/plates, ComfyUI-Shared/plates) to here, never under comfy-shared/
+                                    (ADR-101 amendment 2026-12-13)
 ```
 
 `canalv2` is the project folder (`<project>`) under `workflows/`, `input/`, `output/`, `node-packs/` and `plates/`. Workflows, output, node packs and plates all go project, then round: `<project>/<round>/...`. `models/` has no project folder.

@@ -20,7 +20,7 @@ ComfyUI reads `folder_paths.get_folder_paths("custom_nodes")`, a list, and an `e
 ## How to use it
 
 1. Default Configuration, Folders tab, **Custom Nodes**: Browse to the folder of packs on this PC (each pack a folder with `__init__.py`).
-2. Switch Auto Sync Push on (Mapped Folders Too), or run Sync for that folder, so the packs reach `/workspace/custom_nodes` on the volume.
+2. Switch Custom Nodes on in the Local PC card's Folders list (Mapped Folders Too is gone, ADR-074 amendment 2026-12-13: an Auto Sync Push carries a custom folder only once its switch is on) and Auto Sync Push on, or run Sync for that folder, so the packs reach `/workspace/custom_nodes` on the volume.
 3. Create or resume a pod. ComfyUI loads the packs at start. A pod that is already running needs a restart (ComfyUI reads `custom_nodes` only at start).
 
 ## Consequences

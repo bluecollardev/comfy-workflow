@@ -69,6 +69,8 @@ Not covered:
 Lucas, on the Local PC card: "should have plates too"; then "this is plates from another custom drive
 or folder if necessary"; then "but we need plates from our comfy ui shared too".
 
+*Items 12, 13, 15 and 16 below are amended by the 2026-12-13 amendment (two sources, the plates in the folder structure, no Mapped Folders Too); read them with it.*
+
 12. **One place decides where the plates are on this PC** (`mounts.platesFolder`): the Plates folder
     mapped in Default Configuration > Folders when one is set, else `plates` inside the mapped
     ComfyUI-Shared (`<ComfyUI-Shared>/plates`), else nowhere ("Not mapped"). The mapped Plates folder is
@@ -99,6 +101,55 @@ or folder if necessary"; then "but we need plates from our comfy ui shared too".
     there is no separate Plates row. Its switch is still the plates folder's own Sync switch
     (`sync_folders.plates`), not a ComfyUI-Shared list. Default Configuration > Folders says the Plates
     field is only needed for another drive or folder, and its empty field names the default path.
+
+## Amendment 2026-12-13: two plates sources, the plates in the folder structure go with the sync
+
+Lucas, after the 2026-12-12 amendment: "THE ONE mapped plates folder we have is for shared plates", "external plates and per round / shot plates should be
+separate items", "if plates are in our folder structure when we sync, we sync them", "we don't need Mapped Folders Too; the Folders list determines what". It
+replaces items 12 (one resolver), 13 (the exclusion as a gate), 15 and 16 of the amendment above. The pod side is unchanged and not flat: plates are
+`/workspace/plates/<project>/<round>/<shot>/` (CANALV2-VOLUME-CONTRACT section 1, ADR-101 amendment 2026-12-13).
+
+17. **Two sources, never one hiding the other** (`mounts.platesSources`, replacing `platesFolder`): the **custom Plates folder** (Default Configuration > Folders;
+    plates on another drive or folder; its tree goes to `/workspace/plates`; unchanged: tick Plates in the Sync window, which is the yes, or `plates: true` plus
+    `approved_by` for MCP and CLI) and **`plates` inside the mapped ComfyUI-Shared** (`<ComfyUI-Shared>/plates`; its tree goes to `/workspace/plates` too). The plates
+    row of `folderRows` is the custom folder alone (`local` empty when unmapped, however ComfyUI-Shared is mapped; `local_from` is `mapped` or empty). A third place,
+    the `plates` folders in rounds and shots, is read from the disk (`platestree.inRounds`, item 18). If the Plates folder is mapped to `<ComfyUI-Shared>/plates` itself
+    it is one folder and one source. `PLATES_ROOT` for a runtime on this PC is still one folder (a runtime has one plates mount): the custom one, else `<ComfyUI-Shared>/plates`
+    once it is there. A required Plates folder is not missing while ComfyUI-Shared is mapped.
+18. **Plates inside the structure go to the same place on the pod by their own path.** A `plates` folder in a round or a shot below `<ComfyUI-Shared>/workflows` maps to
+    `/workspace/plates/<its parent's path below workflows/>/`:
+    `workflows/<project>/<round>/plates` -> `/workspace/plates/<project>/<round>/`, `workflows/<project>/<round>/<shot>/plates` -> `/workspace/plates/<project>/<round>/<shot>/`.
+    Because the pod path is the folder's own path, the project, round and shot keys are the ones the graphs and the outputs use (an older round that sits flat,
+    `workflows/<round>/<shot>/plates`, goes to `/workspace/plates/<round>/<shot>/`). One step each, key `comfy-shared/plates/<that path>`; `<ComfyUI-Shared>/plates` is the step
+    `comfy-shared/plates`. The ComfyUI-Shared step (and the graphs step) leaves all of them out of its own copy (`/plates/`, `/workflows/<round>/<shot>/plates/`, anchored; a
+    sub-stream takes the anchored patterns below its folder, `syncrun.streamExcludes`), so nothing lands under `comfy-shared/`. **Both ways:** a pull of `plates` brings
+    `/workspace/plates/` into the custom folder (else `<ComfyUI-Shared>/plates`) without the parts that have a plates folder of their own here, and each of those parts into its
+    folder; a pull never makes a plates folder inside a round or a shot.
+19. **They ride with the sync; the yes is the click or the name.** The v1.11.22 exclusion (`/plates/` leaving the plates behind unless ticked, with a yes) is replaced:
+    the plates inside ComfyUI-Shared are steps of the ComfyUI-Shared sync, no Plates tick needed. The Sync window sends `plates_inside_yes` (its Start is Lucas's own
+    click; it is never a yes to a removal, which stays `approved_by`); MCP and CLI callers give `approved_by`, and without it the plates inside ComfyUI-Shared are left
+    out of that push with a warning (`skip comfy-shared/plates: ...`). A copy before a run, or one with folders of its own, has no yes and leaves them out as before. A push whose
+    `only` names folders without `comfy-shared` carries none of them; `only: ['comfy-shared/plates']` carries only them. A files-list (`paths`) sync and Auto Sync's
+    file watcher never name a file in a round's or a shot's plates folder (`platestree.INSIDE`; `validatePaths` refuses it). The shared plates and the rounds' plates have one
+    switch, `sync_folders['comfy-shared/plates']`, on until turned off. The contract's "a sync never carries it" is gone.
+20. **Auto Sync pushes the mapped folders by the Local PC card's switches and nothing else.** The `folders` flag ("Mapped Folders Too") is removed from the settings, the gates,
+    `autosync.set` and `setVolume` and the docs; an old stored `folders` (or the 1.9.0 `plates`) key is read and ignored (no migration: every stored setting had it on). One answer
+    for the card, Sync and Auto Sync (`mounts.folderSwitch`): the folder's own `sync_folders` entry, else the project and ComfyUI-Shared on, the Plates folder and custom folders
+    off. **How the inconsistency ended up:** the card showed the Plates switch off (`DEFAULT_ON` was the project and ComfyUI-Shared), Sync needed the tick, but Auto Sync's `mappedFolders`
+    treated a folder with no entry as on (`!== false`) and the flag defaulted on, so a mapped Plates folder (and a mapped custom folder) was watched and pushed while the card said off.
+    Now a folder is pushed exactly when the card shows its switch on. Auto Sync does not move the plates inside ComfyUI-Shared (its plates folder, a round's or a shot's):
+    it carries only the mapped folders, and ComfyUI-Shared by its own watchers (input, models, workflows) by file path.
+21. **The Local PC card** lists, in this order: Project, **Plates** (the custom folder: always listed, its path or "Not mapped: set it in Default Configuration > Folders", "client material:
+    ticking Plates in the Sync window is the yes", switch `sync_folders.plates`, off until turned on), **ComfyUI-Shared** with its six entries, the sixth being the **plates inside it**
+    (own path `<ComfyUI-Shared>/plates`, "not there yet" when missing, "plus N in rounds and shots", switch `sync_folders['comfy-shared/plates']`), then the custom folders. The payload
+    carries `plates_in_shared` ({ path, exists, in_rounds }); the MCP `get_configuration` shows it too.
+
+**Assumptions** (not spelled out; changeable): (a) plates in rounds and shots are looked for below `<ComfyUI-Shared>/workflows` only, at one to three folders down
+(`<round>`, `<project>/<round>` or `<round>/<shot>`, `<project>/<round>/<shot>`), not in `input/` or `output/`; (b) one switch covers `<ComfyUI-Shared>/plates` and the
+rounds' plates, as the Local PC card has two plates items; (c) the plates inside ComfyUI-Shared default to on for Sync, off for Auto Sync (it never moves them); (d) a pull
+puts the pod's `/workspace/plates` into one home, the custom folder when mapped, else `<ComfyUI-Shared>/plates`; (e) Auto Sync's folder push now needs a switch for custom folders
+as well (a mapped custom folder, such as Custom Nodes, was pushed before with no entry); (f) a "Copy From a Source" (`sourcesync`) still lands plates in one folder, the custom one else
+`<ComfyUI-Shared>/plates`, not in rounds.
 
 ## Unchanged
 

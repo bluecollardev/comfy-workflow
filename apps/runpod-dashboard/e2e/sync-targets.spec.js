@@ -415,7 +415,7 @@ test('Plates is a checkbox beside Input, Models, Node Packs, Output and Workflow
   await expect(d.getByTestId('sync-plates')).toHaveCount(0); await expect(d.getByTestId('sync-approved-by')).toHaveCount(0)   // no toggle, no name field
   await expect(d.getByTestId('sync-plates-note')).toHaveText('(client material)')
   await startBtn(d).click()
-  await expect.poll(() => page.evaluate(() => window.__started)).toMatchObject({ direction: 'push', plates: false, approved_by: '' })
+  await expect.poll(() => page.evaluate(() => window.__started)).toMatchObject({ direction: 'push', plates: false, approved_by: '', plates_inside_yes: true })   // Start is the yes for the plates inside ComfyUI-Shared (not a name: it is never a yes to a removal)
 })
 
 test('ticking Plates is the yes: the push carries plates with no name asked, the window\'s own approved_by, and the plan is asked again with plates', async ({ page, api }) => {
@@ -447,4 +447,5 @@ test('a pull has no folder list and no plates: the box is a push-only choice', a
   await expect(d.getByTestId('sync-shared')).toHaveCount(0)
   await startBtn(d).click()
   await expect.poll(() => page.evaluate(() => window.__started)).toMatchObject({ direction: 'pull', plates: false })
+  expect(await page.evaluate(() => window.__started)).not.toHaveProperty('plates_inside_yes')   // a pull has no such yes
 })

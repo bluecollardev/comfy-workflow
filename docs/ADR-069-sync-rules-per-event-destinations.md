@@ -72,3 +72,9 @@ Core: migration from old events and volumes, `forEvent` with a volume rule, with
 - **A volume row's Configure Sync is Push only** (`VolumeSyncRules.vue`): what leaves the volume. Auto Sync's On Change (its pull flag) and Generated, Approved and Published to the storages and This PC, laid out in two columns. The Pull block is gone from the volume rows (its On Change from This PC and Mapped Folders Too, and the Not Built Yet rows): what comes in from This PC, and which folders sync, is the **Local PC row's**, in Local PC > Configure Sync (Push to each volume with Mapped Folders Too and the approver; Pull from each volume with its events). The Local PC ticks inside a volume's Push block (Local PC under each event, On Change to everything ticked) are still there, and are the same rules as the Local PC row's Pull events.
 - **Local PC's Configure Sync** (`LocalSyncRules.vue`) is one grid of two columns and three rows (a subgrid): the Pull and Push headings and helps, the two Auto Sync headings and texts, and the bordered per-volume boxes start on the same lines whatever the lengths of the texts. Below 1200 px the columns stack.
 - **Network Volumes lists This PC first**, then the volumes, then the storages, then the BH bucket (`VolumesModal.vue`, the default of the one order; an order saved by dragging still wins).
+
+## Amendment 2026-12-13: Mapped Folders Too is not a setting any more
+
+Lucas: "we don't need Mapped Folders Too; the Folders list determines what". The `folders` flag left the Auto Sync settings, the core's gates, the MCP `auto_sync` tool and the CLI (ADR-074 amendment 2026-12-13); the Local PC
+row's Folders list decides which mapped folders go with Push. Where this ADR names Mapped Folders Too, read "the Folders list".
+

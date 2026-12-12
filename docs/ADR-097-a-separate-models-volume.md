@@ -128,7 +128,7 @@ that), and making it larger. RunPod's own console can still delete it: the mark 
 Owner: "Pull from models-eu-ro-1" must not be offered under Auto Sync (When a Volume Changes).
 
 **No standing pull.** This PC's Configure Sync (`LocalSyncRules`) takes its volume list from the destination
-list, so a marked volume already had no Pull from, Push to, Mapped Folders Too or event-tick row; the panel now
+list, so a marked volume already had no Pull from, Push to, Mapped Folders Too (a switch gone since 2026-12-13, ADR-074 amendment) or event-tick row; the panel now
 filters `models_only` itself, and the browser specs cover both panels, marked and unmarked. The core now also
 refuses and skips: `autosyncstore.write` throws the 409 `models_only` "Models Only: nothing is pulled from it"
 when a volume's entry (or a pod known to be on it) is saved with Auto Sync on and Pull on (turning it off, or

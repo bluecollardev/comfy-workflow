@@ -17,23 +17,43 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { CoreError, bad } from './errors.js'
 import * as mounts from './mounts.js'
+import * as platestree from './platestree.js'
 import { REPO_ROOT } from './paths.js'
 import { S3_DATACENTERS } from './pods.js'
 import type { RawPod } from './runpod.js'
 import * as settings from './settings.js'
 
 /** One copy: `local` on this PC, `remote` on the volume as the pod sees it (under the mount path). Both end in '/'. */
-export interface Step { key: string; local: string; remote: string; /** the graphs step: where its local files come from (the repo's apps/comfy-app/workflows, else the mapped ComfyUI-Shared/workflows) */ source?: 'repo' | 'shared'; /** rsync patterns this step always leaves out of a push, on top of the usual ones: the ComfyUI-Shared step leaves the plates folder out when it sits inside it (`/plates/`), because the plates have their own place on the volume and their own named yes */ exclude?: string[] }
+export interface Step { key: string; local: string; remote: string; /** the graphs step: where its local files come from (the repo's apps/comfy-app/workflows, else the mapped ComfyUI-Shared/workflows) */ source?: 'repo' | 'shared'; /** rsync patterns this step always leaves out, on top of the usual ones (a push, and the pull of the plates): the ComfyUI-Shared step leaves every plates folder inside it out (`/plates/`, `/workflows/<round>/plates/`), because the plates have their own place on the volume (/workspace/plates) and are steps of their own */ exclude?: string[] }
 
-/** Why the plates have no folder on this PC, in the words a warning uses (push and pull). */
-export const PLATES_UNMAPPED = 'the Plates folder is not mapped on this PC, and neither is ComfyUI-Shared (plates are looked for in ComfyUI-Shared/plates unless a Plates folder is set)'
+/** Why the custom Plates folder has no folder on this PC, in the words a warning uses (push and pull). */
+export const PLATES_UNMAPPED = 'the Plates folder is not mapped on this PC (set it in Default Configuration > Folders)'
+/** The same for a pull: plates come down into ComfyUI-Shared/plates when no Plates folder is mapped. */
+export const PLATES_PULL_UNMAPPED = 'the Plates folder is not mapped on this PC, and neither is ComfyUI-Shared (plates come down into ComfyUI-Shared/plates unless a Plates folder is set)'
 
-/** Where the plates folder is below `root` (`plates`, no slash at either end), or '' when it is not inside it. A path look: nothing is read from the disk. */
-export function platesBelow(cfg: mounts.MountsConfig, root: string): string {
-  const plates = mounts.platesFolder(cfg).dir
-  if (!plates || !root) return ''
-  const rel = relative(resolve(root), resolve(plates))
-  return rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel.split(sep).join('/') : ''
+/** Every place the plates can be on this PC (docs/ADR-095 amendment 2026-12-13): the custom Plates folder, `plates` inside ComfyUI-Shared, and the `plates` folders in rounds and shots below ComfyUI-Shared/workflows (read from the disk). */
+export interface PlatesPlaces extends mounts.PlatesSources { rounds: platestree.RoundPlates[] }
+export function platesPlaces(cfg: Pick<mounts.MountsConfig, 'folders'>): PlatesPlaces {
+  const src = mounts.platesSources(cfg), root = String(cfg.folders?.['comfy-shared'] ?? '').trim()
+  return { ...src, rounds: root ? platestree.inRounds(root) : [] }
+}
+
+/** What plates are there inside ComfyUI-Shared, in words (`plates`, `3 in rounds and shots`): [] when there are none. Reads the disk. */
+export function platesFound(cfg: Pick<mounts.MountsConfig, 'folders'>): string[] {
+  const at = platesPlaces(cfg)
+  return [at.shared && isDir(at.shared) ? 'plates' : '', at.rounds.length ? `${at.rounds.length} in rounds and shots` : ''].filter(Boolean)
+}
+
+/** The relative paths (`plates`, `workflows/canalv2/v050a/plates`; no slash at either end) of the plates places that lie below `root`. A path look: nothing is read from the disk. */
+export function platesBelow(places: Pick<PlatesPlaces, 'custom' | 'shared' | 'rounds'>, root: string): string[] {
+  if (!root) return []
+  const out: string[] = []
+  for (const at of [places.custom, places.shared, ...places.rounds.map((r) => r.local)]) {
+    if (!at) continue
+    const rel = relative(resolve(root), resolve(at))
+    if (rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) out.push(rel.split(sep).join('/'))
+  }
+  return [...new Set(out)]
 }
 
 /** The order a PUSH runs in (docs/ADR-011, amendment 2026-11-18): the small and important first, so a later failure (a full volume) never costs the graphs. The panel's order is only for display. */
@@ -53,26 +73,41 @@ const slash = (p: string) => p.replace(/\/+$/, '') + '/'
 
 // ----- push -----
 
-/** The folders to copy up, in the panel's order: plates only when asked, an unmapped folder skipped with a word
- *  to `warn`, `only` narrowing to the keys named (project, plates, comfy-shared, workflows). */
-export function plan(cfg: mounts.MountsConfig, only: Set<string> = new Set(), plates = false, warn: (msg: string) => void = () => {}): Step[] {
+/** The folders to copy up, in the panel's order: the custom Plates folder only when asked (`plates`: the tick and the named yes), an unmapped folder skipped with a word to `warn`, `only` narrowing to the keys
+ *  named (project, plates, comfy-shared, workflows, comfy-shared/plates). `ride`: the plates INSIDE ComfyUI-Shared go with its sync (docs/ADR-095 amendment 2026-12-13): `<ComfyUI-Shared>/plates` and the
+ *  `plates` folders of rounds and shots, each as a step of its own into /workspace/plates (the caller says whether the push has its named yes). Either way the ComfyUI-Shared step itself never
+ *  carries them under comfy-shared/. */
+export function plan(cfg: mounts.MountsConfig, only: Set<string> = new Set(), plates = false, warn: (msg: string) => void = () => {}, ride = false): Step[] {
   const out: Step[] = []
   const rows = mounts.folderRows(cfg)
+  const places = platesPlaces(cfg)
   for (const r of rows) {
     if ((r.custom && !only.has(r.key)) || (only.size && !only.has(r.key))) continue
     if (r.key === 'plates' && !plates) continue
     if (!r.local) { warn(r.key === 'plates' ? `skip plates: ${PLATES_UNMAPPED}` : `skip ${r.key}: not mapped on this PC`); continue }
-    // the plates folder inside ComfyUI-Shared (the default place) is never part of the ComfyUI-Shared copy: it has its own step, its own place on the volume (/workspace/plates) and its own named yes
-    const inside = r.key === 'comfy-shared' ? platesBelow(cfg, r.local) : ''
-    out.push({ key: r.key, local: slash(r.local), remote: slash(r.container), ...(inside ? { exclude: [`/${inside}/`] } : {}) })
+    // the plates inside ComfyUI-Shared are never part of the ComfyUI-Shared copy: they are steps of their own (below), into /workspace/plates, not comfy-shared/plates
+    const inside = r.key === 'comfy-shared' ? platesBelow(places, r.local) : []
+    out.push({ key: r.key, local: slash(r.local), remote: slash(r.container), ...(inside.length ? { exclude: inside.map((x) => `/${x}/`) } : {}) })
   }
   // The workflows ride with comfy-shared's place on the volume. Their local source: the repo's apps/comfy-app/workflows when it exists, else the mapped local ComfyUI-Shared/workflows (an installed app has no repo beside it),
   // else the step is skipped with a plain warning: a missing source never fails a run.
   const shared = rows.find((r) => r.key === 'comfy-shared')
   if (shared && (!only.size || only.has('workflows'))) {
     if (isDir(workflowsDir())) out.push({ key: 'workflows', local: slash(workflowsDir()), remote: slash(shared.container) + 'workflows/', source: 'repo' })
-    else if (shared.local && isDir(join(shared.local, 'workflows'))) out.push({ key: 'workflows', local: slash(join(shared.local, 'workflows')), remote: slash(shared.container) + 'workflows/', source: 'shared' })
-    else warn('No local workflows folder: the graphs step was skipped')
+    else if (shared.local && isDir(join(shared.local, 'workflows'))) {
+      const own = platesBelow(places, join(shared.local, 'workflows'))   // the rounds' plates: their steps carry them, not this one
+      out.push({ key: 'workflows', local: slash(join(shared.local, 'workflows')), remote: slash(shared.container) + 'workflows/', source: 'shared', ...(own.length ? { exclude: own.map((x) => `/${x}/`) } : {}) })
+    } else warn('No local workflows folder: the graphs step was skipped')
+  }
+  // The plates that ride with ComfyUI-Shared: each one into /workspace/plates, the rounds' and shots' at their own path below it.
+  const platesRow = rows.find((r) => r.key === 'plates')
+  if (ride && shared?.local && platesRow && (!only.size || only.has('comfy-shared') || only.has(mounts.SHARED_PLATES_KEY))) {
+    const base = slash(platesRow.container)
+    if (places.shared && isDir(places.shared)) {
+      const nested = places.custom ? platesBelow({ custom: places.custom, shared: '', rounds: [] }, places.shared) : []   // a custom Plates folder inside it goes with its own step, not twice
+      out.push({ key: mounts.SHARED_PLATES_KEY, local: slash(places.shared), remote: base, ...(nested.length ? { exclude: nested.map((x) => `/${x}/`) } : {}) })
+    }
+    for (const rp of places.rounds) out.push({ key: `${mounts.SHARED_PLATES_KEY}/${rp.rel}`, local: slash(rp.local), remote: `${base}${rp.rel}/` })
   }
   return out
 }
@@ -258,11 +293,17 @@ export function pullPlan(cfg: mounts.MountsConfig, shots: string[], only: Set<st
       out.push({ key: keyOf(d), local: own ? slash(to.dir!) : slash(shared.local) + d + '/', remote: slash(shared.container) + d + '/' })
     }
   }
-  // `plates` in the Down list: the pod's plates mount comes down into the Plates folder on this PC, else ComfyUI-Shared/plates (mounts.platesFolder; a pull of a folder never needs the named yes a push of plates does)
+  // `plates` in the Down list: the pod's plates mount (/workspace/plates) comes down into the custom Plates folder when one is mapped, else into ComfyUI-Shared/plates; a round's or a shot's own plates folder that is there
+  // gets its own part of it (/workspace/plates/<round>/<shot>/ into <round>/<shot>/plates), and that part is left out of the first so it does not come twice. A pull never makes a plates folder inside a round. A pull of a folder
+  // never needs the named yes a push of plates does.
   const platesRow = rows.find((r) => r.key === 'plates')
   if (choices.includes('plates') && want('plates')) {
-    if (!platesRow?.local) warn(`skip plates: ${PLATES_UNMAPPED}`)
-    else out.push({ key: 'plates', local: slash(platesRow.local), remote: slash(platesRow.container) })
+    const places = platesPlaces(cfg), base = platesRow ? slash(platesRow.container) : '/workspace/plates/'
+    const apart = places.rounds.map((r) => `/${r.rel}/`)
+    const home = platesRow?.local ? { key: 'plates', local: slash(platesRow.local) } : places.shared ? { key: mounts.SHARED_PLATES_KEY, local: slash(places.shared) } : null
+    if (!home) warn(`skip plates: ${PLATES_PULL_UNMAPPED}`)
+    else out.push({ ...home, remote: base, ...(apart.length ? { exclude: apart } : {}) })
+    for (const rp of places.rounds) out.push({ key: `${mounts.SHARED_PLATES_KEY}/${rp.rel}`, local: slash(rp.local), remote: `${base}${rp.rel}/` })
   }
   const project = rows.find((r) => r.key === 'project')
   const shotKeys = Object.entries(SHOT_OUTPUTS).filter(([k]) => want(k))
