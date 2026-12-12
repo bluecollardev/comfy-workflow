@@ -6,23 +6,22 @@
       <div class="col-12 col-xl-6" data-testid="sync-pull">
         <div class="fw-semibold">{{ $t('volumes.pull') }}</div>
         <div class="form-text mt-0 mb-2" data-testid="sync-pull-help">{{ $t('volumes.localPullHelp') }}</div>
+        <div class="fw-semibold small">{{ $t('volumes.localPullOn') }}</div>
+        <div class="form-text mt-0 mb-1">{{ $t('volumes.localPullWhat') }}</div>
         <div v-if="!volumes.length" class="small text-body-secondary" data-testid="local-receives-none">{{ $t('volumes.none') }}</div>
-        <div class="mb-3" data-testid="local-pull-on_change">
-          <div class="fw-semibold small">{{ $t('volumes.localPullOn') }}</div>
-          <template v-for="v in volumes" :key="v.id">
-            <div v-if="forms[v.id]" class="form-check form-switch ps-0 d-flex flex-wrap align-items-center gap-2 small mb-0 py-1" data-testid="local-onchange-pull" :data-id="v.id">
+        <div data-testid="local-pull-on_change">
+          <!-- one box per volume, built like Push's: the volume's Auto Sync switch, and under it (indented where Push has Mapped Folders Too) the events whose files come down -->
+          <div v-for="v in volumes" :key="v.id" class="border rounded p-2 mb-2" data-testid="local-receives" :data-id="v.id">
+            <div v-if="forms[v.id]" class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0" data-testid="local-onchange-pull" :data-id="v.id">
               <input :id="`lp-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="forms[v.id].pull" data-testid="volume-autosync-pull" @change="setFlag(forms[v.id], 'pull', $event.target.checked)" />
               <label class="mb-0" :for="`lp-${v.id}`">{{ $t('volumes.onChangeFrom', { name: v.name || v.id }) }}</label>
-              <span v-if="forms[v.id].pull && !EVENTS.some((ev) => has(v.id, ev))" class="text-warning">{{ $t('volumes.onChangeNotTicked') }}</span>
             </div>
-          </template>
-        </div>
-        <div v-for="v in volumes" :key="v.id" class="border rounded p-2 mb-2" data-testid="local-receives" :data-id="v.id">
-          <div class="fw-semibold small">{{ v.name || v.id }}</div>
-          <div class="d-flex flex-wrap gap-3 small">
-            <label v-for="ev in EVENTS" :key="ev" class="d-flex align-items-center gap-1 mb-0" :title="$t(`volumes.eventWhen.${ev}`)">
-              <input type="checkbox" class="form-check-input mt-0" :checked="has(v.id, ev)" :disabled="busy" data-testid="local-event-tick" :data-event="ev" @change="tick(v.id, ev, $event.target)" />{{ $t(`storage.event.${ev}`) }}
-            </label>
+            <div class="d-flex flex-wrap align-items-center gap-3 small ms-4 mt-1">
+              <label v-for="ev in EVENTS" :key="ev" class="d-flex align-items-center gap-1 mb-0" :title="$t(`volumes.eventWhen.${ev}`)">
+                <input type="checkbox" class="form-check-input mt-0" :checked="has(v.id, ev)" :disabled="busy" data-testid="local-event-tick" :data-event="ev" @change="tick(v.id, ev, $event.target)" />{{ $t(`storage.event.${ev}`) }}
+              </label>
+            </div>
+            <div v-if="forms[v.id] && forms[v.id].pull && !EVENTS.some((ev) => has(v.id, ev))" class="text-warning small ms-4 mt-1">{{ $t('volumes.onChangeNotTicked') }}</div>
           </div>
         </div>
         <div v-for="s in storages" :key="s.id" class="border rounded p-2 mb-2" data-testid="local-pull-storage" :data-id="s.id">
@@ -53,11 +52,11 @@
               <input :id="`lup-${v.id}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="forms[v.id].folders" data-testid="volume-autosync-folders" :disabled="!forms[v.id].push" @change="setFlag(forms[v.id], 'folders', $event.target.checked)" />
               <label class="mb-0" :for="`lup-${v.id}`" :title="$t('volumes.foldersHelp')">{{ $t('volumes.foldersToo') }}</label>
             </div>
-            <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+            <div class="d-flex flex-wrap align-items-center gap-2 ms-4 mt-1">
               <label class="mb-0 small" :for="`lp-by-${v.id}`">{{ $t('autosync.approvedBy') }}</label>
               <BFormInput :id="`lp-by-${v.id}`" v-model.trim="forms[v.id].approved_by" size="sm" style="max-width: 14rem" :placeholder="$t('autosync.approvedByPlaceholder')" data-testid="volume-autosync-approved-by" />
             </div>
-            <div v-if="forms[v.id].error" class="text-danger small mt-1" data-testid="volume-autosync-error">{{ forms[v.id].error }}</div>
+            <div v-if="forms[v.id].error" class="text-danger small ms-4 mt-1" data-testid="volume-autosync-error">{{ forms[v.id].error }}</div>
           </template>
         </div>
       </div>
