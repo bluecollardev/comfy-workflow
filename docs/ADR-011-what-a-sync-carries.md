@@ -80,3 +80,7 @@ The folder picker and the sync walk met links: a project tree reached through a 
 - **The project-tree readers** (`declaredRoot`, `declaredPlates`, shot listing) follow a link to a folder with `isDirFollow` (stat; a broken link is not a folder), depth-bounded and loop-safe (a folder is entered once, by its realpath).
 - **Warnings:** a push emits `{ kind: 'warning', code: 'symlink', key, path, target, text }` once per link: a linked step root (its contents ARE sent) and every top-level entry that is a link to a folder ("<name> is a link to <target>: it is copied as a link, not its contents", plus "(skipped on the S3 route)" there); at most 50, then "and N more links".
 - Tests: `libs/core/tests/symlinks.test.ts`.
+
+## Amendment 2026-12-12: Plates in the Sync window is a checkbox
+
+The Sync window's "ComfyUI-Shared folders to send" row is Input, Models, Node Packs, Output, Workflows and Plates (client material), all checkboxes; the plates toggle and its "Approved by" field are gone. Ticking Plates is the named yes in that window: it sends the fixed `approved_by` "ticked in the Sync window". The rule in the core (`syncrun.planFor`: "Plates leaving this PC need a named yes") is unchanged, so MCP and CLI callers still give a person's name. A configuration that lists plates does not tick the box. See [ADR-067](./ADR-067-sync-source-and-targets.md) (amendment 2026-12-12).

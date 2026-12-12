@@ -32,3 +32,7 @@ Four things came out of one session (v1.9.15 to v1.9.17):
 - A Mac with a newer AWS CLI no longer needs a downgrade for S3 uploads (to be confirmed).
 - The first listing of a very large local tree costs a walk (a minute on an external disk); the run says Listing meanwhile, as it does over SSH.
 - The Wasabi target is untried against a real bucket; a failure shows in the run's log like any other.
+
+## Amendment 2026-12-12: the window is two dropdowns
+
+Items 3 and 6 describe the Sync window before [ADR-067's amendment of this date](./ADR-067-sync-source-and-targets.md). Now From and To are two dropdowns of places by name with a Swap between them; Local PC to a storage is the pair From Local PC, To the storage (still `pod_id: 'storage:<id>'`, over S3, push only, no pod), and the Push and Pull switch is gone: the direction comes from the pair. The core is unchanged.
