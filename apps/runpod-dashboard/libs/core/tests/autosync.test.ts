@@ -10,6 +10,7 @@ import type * as journal from '../src/journal.js'
 import * as mounts from '../src/mounts.js'
 import * as outputruns from '../src/outputruns.js'
 import type * as syncrun from '../src/syncrun.js'
+import { validatePaths as syncrunPaths } from '../src/syncrun.js'
 import { scratch } from './helpers.js'
 
 // ADR-046: Auto sync's settings, controller, output trigger and push collector, all with fakes: no pod, no S3, no network, no disk but the scratch folder.
@@ -290,6 +291,27 @@ describe('mapped folders ride with Push (ADR-074)', () => {
     expect(fr).toHaveLength(1)
     expect(fr[0]).toMatchObject({ pod_id: POD, direction: 'push', plates: true, approved_by: 'Lucas', existing: 'size', trigger: 'auto-sync:folders' })
     expect(fr[0].only).toEqual(expect.arrayContaining(['plates', 'project'])); expect(fr[0].paths).toBeUndefined(); expect(fr[0].delete_excluded).toBeUndefined()
+  })
+  it('plates found by default (ComfyUI-Shared/plates, no Plates folder mapped) are not watched or pushed unless their switch was turned on; a mapped Plates folder is as before', async () => {
+    const proj = join(dir, 'proj'); mkdirSync(proj, { recursive: true }); mkdirSync(join(shared, 'plates'), { recursive: true })
+    const cfg = mounts.load(); cfg.folders.project = proj; mounts.save(cfg)
+    enable({ push: true }); const cbs: string[] = []; autosync.setDeps({ watch: (d) => { cbs.push(d); return { close() {} } } })
+    await autosync.tick(); await autosync.settle()
+    expect(cbs).toContain(proj); expect(cbs).not.toContain(join(shared, 'plates'))   // nobody chose that folder: nothing watches it, nothing sends it by itself
+    cbs.length = 0   // the watchers are made again when the folders to watch change
+    const on = mounts.load(); on.sync_folders = { plates: true }; mounts.save(on)   // the Local PC card's switch turned on
+    await autosync.tick(); await autosync.settle(); expect(cbs).toContain(join(shared, 'plates'))
+    cbs.length = 0
+    const mapped = mounts.load(); mapped.sync_folders = {}; mapped.folders.plates = join(dir, 'drive2-plates'); mkdirSync(mapped.folders.plates, { recursive: true }); mounts.save(mapped)   // a Plates folder that was mapped: unchanged
+    await autosync.tick(); await autosync.settle(); expect(cbs).toContain(join(dir, 'drive2-plates')); expect(cbs).not.toContain(join(shared, 'plates'))
+  })
+  it('Auto sync never moves plates through ComfyUI-Shared: not in what it pulls, not in what it watches or pushes by paths, whatever the Up and Down lists say', async () => {
+    mkdirSync(join(shared, 'plates', 'nf-41'), { recursive: true }); writeFileSync(join(shared, 'plates', 'nf-41', '0001.dpx'), 'x'); mkdirSync(join(shared, 'input'), { recursive: true })
+    const cfg = mounts.load(); cfg.sync_shared = ['input', 'plates']; cfg.pull_shared = ['output', 'plates']; mounts.save(cfg)
+    enable({ push: true, folders: false }); const cbs: string[] = []; autosync.setDeps({ watch: (d) => { cbs.push(d); return { close() {} } } })
+    await autosync.tick(); await autosync.settle()
+    expect(cbs).toContain(join(shared, 'input')); expect(cbs.some((d) => d.includes('plates'))).toBe(false)
+    expect(() => syncrunPaths(['plates/nf-41/0001.dpx'])).toThrow(/not in a ComfyUI-Shared folder a sync carries/)   // and a paths run refuses a plates file outright
   })
   it('two pods on one volume do not push the same folders at once: the second waits (-1) until the first is done', async () => {
     mapAll(); const POD2 = 'pod2'

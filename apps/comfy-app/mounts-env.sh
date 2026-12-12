@@ -6,7 +6,7 @@
 # Each comes from the environment, else from the mapping saved by the dashboard's
 # Configuration panel (~/.config/runpod-pod-manager/mounts.json, MOUNTS_FILE), else a default:
 # the project tree falls back to the mirror (read), ComfyUI-Shared to ~/ComfyUI-Shared (created
-# with the shared layout), plates to nothing. The mirror under projects/desktop is Binc's and
+# with the shared layout), plates to ComfyUI-Shared/plates once that folder is there, else nothing. The mirror under projects/desktop is Binc's and
 # read-only by rule (.claude/rules/binc-tree.md): a run writes into ComfyUI-Shared, so it may not
 # point there. In dev mode (COMFY_MODE=dev, the default) such a mapping is replaced by
 # ~/ComfyUI-Shared with a note; in prod it is refused. COMFY_REQUIRE (project,plates,comfy-shared
@@ -37,6 +37,8 @@ case "$COMFY_SHARED/" in "$_ME_REPO/projects/desktop/"*)
   echo "note: ComfyUI-Shared is mapped to Binc's mirror (read-only by rule); dev mode uses $HOME/ComfyUI-Shared instead." >&2
   export COMFY_SHARED="$HOME/ComfyUI-Shared" ;;
 esac
+# no Plates folder mapped: the plates are in ComfyUI-Shared/plates, when that folder is there (docs/ADR-095 amendment 2026-12-12; the app's core does the same for PLATES_ROOT)
+[ -n "$PLATES_ROOT" ] || [ ! -d "$COMFY_SHARED/plates" ] || export PLATES_ROOT="$COMFY_SHARED/plates"
 _me_require="${COMFY_REQUIRE:-}"
 [ -n "$_me_require" ] || { [ "$COMFY_MODE" = "prod" ] && _me_require=all || _me_require=none; }
 case ",$_me_require," in *,all,*) _me_require="project,plates,comfy-shared" ;; *,none,*) _me_require="" ;; esac

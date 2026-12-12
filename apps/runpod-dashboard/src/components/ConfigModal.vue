@@ -251,9 +251,10 @@
             </td>
             <td>
               <div class="d-flex gap-2">
-                <BFormInput v-model.trim="cfg.folders[f.key]" size="sm" class="font-monospace" :class="{ 'is-warning': folderMissing(f, cfg.folders[f.key]) }" :placeholder="$t('config.notMapped')" :state="folderState(f, cfg.folders[f.key])" data-testid="folder-local" />
+                <BFormInput v-model.trim="cfg.folders[f.key]" size="sm" class="font-monospace" :class="{ 'is-warning': folderMissing(f, cfg.folders[f.key]) }" :placeholder="f.key === 'plates' ? platesPlaceholder : $t('config.notMapped')" :state="folderState(f, cfg.folders[f.key])" data-testid="folder-local" />
                 <BButton size="sm" variant="outline-light" class="text-nowrap" data-testid="folder-browse" @click="browse(f.key, label(f), cfg.folders[f.key])"><i class="fa-regular fa-folder-open me-1"></i>{{ $t('config.browse') }}</BButton>
               </div>
+              <small v-if="f.key === 'plates'" class="d-block text-body-secondary" data-testid="folder-plates-help">{{ $t('config.platesHelp') }}</small>
               <small v-if="folderMissing(f, cfg.folders[f.key])" class="text-warning" data-testid="folder-missing">{{ $t('config.missing') }}</small>
               <small v-else-if="f.mirror && f.key !== 'plates' && f.local === cfg.folders[f.key]" class="text-warning">{{ $t('config.mirror', { hint: $t(f.key === 'comfy-shared' ? 'config.mirrorShared' : 'config.mirrorTree') }) }}</small>
               <small v-else-if="f.declared" class="text-body-secondary" data-testid="folder-note">{{ $t('config.linkedFrom', { source: f.declared.source }) }}</small>
@@ -1091,6 +1092,8 @@ function followNoSpend(payload) {
 
 // ADR-095: the pod path of a built-in folder, and the Sync tick of any folder (sync_folders: the same value the This PC card switches)
 const podPath = (f) => cfg.value.containers?.[f.key] || f.default_container || f.container
+/** The Plates field is only an override: empty, the plates are looked for in ComfyUI-Shared/plates, so the empty field says where that is (the core's mounts.platesFolder). */
+const platesPlaceholder = computed(() => { const shared = String(cfg.value.folders?.['comfy-shared'] || '').trim().replace(/\/+$/, ''); return shared ? t('config.platesDefault', { path: `${shared}/plates` }) : t('config.notMapped') })
 function setPodPath(f, v) {
   const next = { ...(cfg.value.containers || {}) }, path = v.replace(/\/+$/, '')
   if (!path || path === (f.default_container || f.container)) delete next[f.key]; else next[f.key] = path

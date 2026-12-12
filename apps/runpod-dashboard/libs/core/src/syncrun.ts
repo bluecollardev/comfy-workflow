@@ -32,9 +32,9 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { readdirSync } from 'node:fs'
-import { lstat, mkdtemp, readdir, readlink, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readlink, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { CoreError, bad } from './errors.js'
 import * as idle from './idle.js'
 import * as modelsonly from './modelsonly.js'
@@ -195,8 +195,10 @@ export function planFor(request: SyncRequest, warn: (msg: string) => void = () =
     if (extra.length) steps = [...steps, ...sync.plan(cfg, new Set(extra), false, warn).filter((s) => extra.includes(s.key))]
   }
   // docs/ADR-095: a copy before a run, or with folders of its own, never takes the plates along inside another folder without their yes
-  const plates = cfg.folders.plates
+  const plates = mounts.platesFolder(cfg).dir   // the mapped Plates folder, else ComfyUI-Shared/plates
   if (plates && !req.plates && (req.strict || req.folders)) for (const s of steps) {
+    const below = sync.platesBelow(cfg, s.local)
+    if (below && s.exclude?.includes(`/${below}/`)) continue   // the plates folder inside ComfyUI-Shared: that step leaves it out (sync.plan), so nothing of it goes with the yes missing
     if (s.key !== 'plates' && (mounts.within(plates, s.local) || mounts.within(s.local, plates))) throw bad(`${s.key} (${s.local}) and plates (${plates}) are inside one another: copying it would send plates without their named yes. Tick plates and give the yes, or point the two folders apart.`)
   }
   // the graphs step puts the repo's workflows into ComfyUI-Shared/workflows: unchecked, it goes too
@@ -220,6 +222,7 @@ export const excludesFor = (req: SyncRequest, step: sync.Step, graphsViaOwnStep 
   if (req.skip_renders && step.key === 'project') out.push(...RENDER_DIRS.map((d) => `${d}/`))
   if (req.skip_tests && step.key === 'project') out.push(`/${TEST_DIR}/`)
   if (step.key === 'comfy-shared') out.push(`/${SHARED_TEMP}/`)   // temp/ (staged Panama rounds, scratch) stays on this PC
+  out.push(...(step.exclude ?? []))   // what the plan itself leaves out of this step: the plates folder when it is inside ComfyUI-Shared (it goes to /workspace/plates, with its own yes, never as comfy-shared/plates)
   if (step.key === 'comfy-shared' && graphsViaOwnStep && !out.includes('/workflows/')) out.push('/workflows/')   // the graphs step already pushes that folder (from the mapped ComfyUI-Shared): not twice
   if (!req.paths) out.push(...effectiveExcludesFor(req, step.key))   // what the person leaves out of THIS step: the configuration's lists (global, this folder's) and this run's
   if (step.key === 'comfy-shared' && req.shared) out.push(...SHARED_DIRS.filter((d) => !req.shared!.includes(d)).map((d) => `/${d}/`))
@@ -652,9 +655,26 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
   const dry = mounts.dryRun(mounts.load())
   if (req.direction === 'push' && !req.paths && !dry) {   // a step whose local folder is not there is skipped with a word, never a failed run
     const keep: sync.Step[] = []
-    for (const st of steps) { if (await isDirAsync(st.local)) keep.push(st); else if (req.strict) throw bad(`${st.key}: ${st.local} does not exist on this PC`); else send({ kind: 'warning', code: 'skipped', key: st.key, reason: `${st.local} does not exist on this PC`, text: `Skipped ${st.key}: ${st.local} does not exist on this PC` }) }
+    const byDefault = mounts.platesFolder(cfg).from === 'comfy-shared'   // nobody mapped the Plates folder: ComfyUI-Shared/plates is only where they are looked for, so it not being there is a word, never a failed run (not even a strict one)
+    for (const st of steps) {
+      if (await isDirAsync(st.local)) keep.push(st)
+      else if (req.strict && !(st.key === 'plates' && byDefault)) throw bad(`${st.key}: ${st.local} does not exist on this PC`)
+      else { const why = `${st.local} does not exist on this PC${st.key === 'plates' && byDefault ? ' (no Plates folder is mapped, so ComfyUI-Shared/plates is looked for)' : ''}`; send({ kind: 'warning', code: 'skipped', key: st.key, reason: why, text: `Skipped ${st.key}: ${why}` }) }
+    }
     steps = keep
     if (!steps.length) throw bad('Nothing to copy: none of the chosen folders exists on this PC')
+  }
+  if (req.direction === 'pull' && !req.paths && !dry) {   // a pull of the plates into ComfyUI-Shared/plates makes that folder when it is not there yet; never when ComfyUI-Shared itself is gone (an unplugged drive is not rebuilt on this disk)
+    const st = steps.find((x) => x.key === 'plates')
+    if (st && mounts.platesFolder(cfg).from === 'comfy-shared' && !(await isDirAsync(st.local))) {
+      if (await isDirAsync(dirname(st.local.replace(/\/+$/, '')))) { await mkdir(st.local, { recursive: true }); send({ kind: 'line', text: `Made the folder ${st.local}` }) }
+      else {
+        const why = `${dirname(st.local.replace(/\/+$/, ''))} (ComfyUI-Shared) is not there on this PC: is its drive connected?`
+        send({ kind: 'warning', code: 'skipped', key: 'plates', reason: why, text: `Skipped plates: ${why}` })
+        steps = steps.filter((x) => x !== st)
+        if (!steps.length) throw bad(`Nothing to copy: ${why}`)
+      }
+    }
   }
   const finishedKeys = new Set<string>()
   const simN = (st: sync.Step) => Math.max(0, planned.findIndex((p) => p.key === st.key))   // the simulated files follow the panel's order, whatever the run order

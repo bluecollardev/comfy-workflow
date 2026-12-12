@@ -47,7 +47,8 @@ export async function folders(o: { pod_id: string }): Promise<{ steps: FolderSte
     try { entries = await readdir(st.local, { withFileTypes: true }) } catch { /* unreadable: no folders */ }
     const links = new Map<string, string>()   // a link to a folder is listed (marked), a broken link is not
     for (const e of entries) if (e.isSymbolicLink() && !e.name.startsWith('.') && !excluded(e.name)) { try { if ((await stat(join(st.local, e.name))).isDirectory()) links.set(e.name, resolve(st.local, await readlink(join(st.local, e.name)))) } catch { /* broken */ } }
-    const names = [...entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && !excluded(e.name)).map((e) => e.name), ...links.keys()].sort((a, b) => a.localeCompare(b))
+    const left = new Set((st.exclude ?? []).map((p) => p.replace(/^\/+|\/+$/g, '')))   // what the plan itself leaves out (the plates folder inside ComfyUI-Shared): never offered as a folder of this step
+    const names = [...entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && !excluded(e.name)).map((e) => e.name), ...links.keys()].filter((n) => !left.has(n)).sort((a, b) => a.localeCompare(b))
     let rootLink: { link: true; target: string } | null = null
     try { if ((await lstat(st.local.replace(/\/+$/, ''))).isSymbolicLink()) rootLink = { link: true, target: await realpath(st.local) } } catch { /* not a link */ }
     const saved: string[] = [], saved_sources: FolderStep['saved_sources'] = {}

@@ -424,7 +424,7 @@ export function createPodManagerServer({ core, syncHost = privateSyncHost(core),
       const p = mounts.payload(cfg)
       return json({
         mode: p.mode, dry_run: p.dry_run, required: p.require, required_from: p.require_source, stored: p.stored, file: p.store,
-        folders: p.folders.map((r) => ({ key: r.key, what: r.what, local: r.local || null, exists: r.exists, required: r.required, on_pod: r.container, on_pod_editable: r.container_editable, mode: r.mode, custom: !!r.custom, in_mirror: r.mirror, declared: r.declared?.path ?? null })),
+        folders: p.folders.map((r) => ({ key: r.key, what: r.what, local: r.local || null, local_from: r.local_from || null, exists: r.exists, required: r.required, on_pod: r.container, on_pod_editable: r.container_editable, mode: r.mode, custom: !!r.custom, in_mirror: r.mirror, declared: r.declared?.path ?? null })),
         volume: cfg.network_volume_id || null, models_volume: cfg.models_volume_id || null, datacenter: cfg.data_center_id || null, mount_path: cfg.mount_path, image: cfg.image, registry_auth: !!cfg.registry_auth_id,
         idle_stop_minutes: cfg.idle_stop_minutes, apply_by_default: cfg.apply_by_default,
         containers: cfg.containers ?? {}, sync_folders: cfg.sync_folders ?? {}, sync_shared: cfg.sync_shared, pull_shared: cfg.pull_shared,

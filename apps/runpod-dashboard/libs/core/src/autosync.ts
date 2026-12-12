@@ -135,7 +135,8 @@ const realDeps = (): Deps => ({
     const r = deps.localRoot(id)
     return { dir: r ? join(r, 'output') : null, custom: false, problem: '' }
   },
-  mappedFolders: (id) => mounts.folderRows(cfgOf(id)).filter((r) => r.local && r.exists && r.key !== 'comfy-shared' && r.key !== 'workflows' && cfgOf(id).sync_folders?.[r.key] !== false).map((r) => ({ key: r.key, local: r.local })),   // the Local PC card's switch: off = not pushed
+  // the Local PC card's switch: off = not pushed. Plates found by default (ComfyUI-Shared/plates, nobody mapped the Plates folder) are pushed only when that switch was turned ON: a folder nobody chose is never watched and sent by itself
+  mappedFolders: (id) => { const cfg = cfgOf(id); return mounts.folderRows(cfg).filter((r) => r.local && r.exists && r.key !== 'comfy-shared' && r.key !== 'workflows' && cfg.sync_folders?.[r.key] !== false && !(r.local_from === 'comfy-shared' && cfg.sync_folders?.[r.key] !== true)).map((r) => ({ key: r.key, local: r.local })) },
   stat: async (abs) => { try { const s = await fsStat(abs); return s.isFile() ? { size: s.size, mtimeMs: s.mtimeMs } : null } catch { return null } },
   run: (req, send, signal) => syncrun.run(req, send, signal),
   reconcile: (vol, extra) => changes.reconcile(vol, { extra }),

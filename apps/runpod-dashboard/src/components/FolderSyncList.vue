@@ -11,7 +11,7 @@
       <div class="folder-grid align-items-center py-1" data-testid="folders-row" :data-key="r.key">
         <input :id="`${uid}-${r.key}`" type="checkbox" class="form-check-input mt-0" :checked="tickOf(config, modelValue, r.key)" data-testid="folders-sync" @change="set('sync', r.key, $event.target.checked, savedTick(config, r.key))" />
         <label class="small fw-semibold mb-0 text-break" :for="`${uid}-${r.key}`">{{ label(r) }}</label>
-        <input type="text" class="form-control form-control-sm font-monospace" :value="modelValue?.local?.[r.key] ?? r.local" :placeholder="$t('config.notMapped')" :aria-label="$t('folders.localOf', { folder: label(r) })" data-testid="folders-local" @change="set('local', r.key, $event.target.value.trim(), r.local)" />
+        <input type="text" class="form-control form-control-sm font-monospace" :value="modelValue?.local?.[r.key] ?? mappedOf(r)" :placeholder="placeholderOf(r)" :aria-label="$t('folders.localOf', { folder: label(r) })" data-testid="folders-local" @change="set('local', r.key, $event.target.value.trim(), mappedOf(r))" />
         <input v-if="r.container_editable" type="text" class="form-control form-control-sm font-monospace" :value="modelValue?.container?.[r.key] ?? r.container" :aria-label="$t('folders.podOf', { folder: label(r) })" data-testid="folders-pod" @change="set('container', r.key, $event.target.value.trim() || r.container, r.container)" />
         <code v-else class="small text-body-secondary text-break" data-testid="folders-pod-fixed">{{ r.container }}</code>
       </div>
@@ -51,6 +51,9 @@ const mounts = useMountsStore()
 const savedOutput = computed(() => mounts.config?.output_folder || '')
 const sharedLocal = computed(() => props.modelValue?.local?.['comfy-shared'] ?? props.folders.find((r) => r.key === 'comfy-shared')?.local ?? '')
 const label = (r) => (r.key === 'comfy-shared' ? 'ComfyUI-Shared' : r.key === 'project' ? t('volumes.folderProject') : r.key === 'plates' ? t('volumes.folderPlates') : r.key === 'custom-nodes' ? t('config.folder.custom-nodes') : r.key)
+/** The folder as mapped for this row: the field shows what is set, not what the core resolved (the plates are found in ComfyUI-Shared/plates when no Plates folder is set: the empty field says so in its placeholder). */
+const mappedOf = (r) => r.mapped ?? r.local
+const placeholderOf = (r) => { const shared = String(sharedLocal.value || '').trim().replace(/\/+$/, ''); return r.key === 'plates' && shared ? t('config.platesDefault', { path: `${shared}/plates` }) : t('config.notMapped') }
 const set = (map, key, value, saved) => emit('update:modelValue', withValue(props.modelValue, map, key, value, saved))
 </script>
 

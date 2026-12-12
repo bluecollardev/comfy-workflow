@@ -89,13 +89,23 @@ describe('source sync plan, storage source', () => {
 describe('source sync plan, volume source', () => {
   it('default takes comfy-shared, project, plates into their mapped folders; an unmapped one is skipped with the reason', async () => {
     vol = [o('comfy-shared/output/r1/a.exr', 10), o('project/shots/s.txt', 5), o('plates/p/1.dpx', 7), o('comfy-shared/models/m.safetensors', 99), o('other/x', 1)]
-    const cfg = mounts.load(); cfg.folders.plates = ''; mounts.save(cfg)
+    const cfg = mounts.load(); cfg.folders.project = ''; mounts.save(cfg)
     const p = await planOf({ source: V() })
     expect(p.folders.map((f) => f.name)).toEqual(['comfy-shared', 'plates', 'project'])
-    expect(p.folders.find((f) => f.name === 'plates')).toMatchObject({ skipped: true, reason: 'not mapped on this PC', files: 1 })
-    expect(p.files).toBe(2); expect(p.to_copy).toEqual({ files: 2, bytes: 15 }); expect(p.excluded_weights).toBe(1)
-    expect(p.dest.dirs).toEqual([{ name: 'comfy-shared', dir: cs }, { name: 'project', dir: proj }])
+    expect(p.folders.find((f) => f.name === 'project')).toMatchObject({ skipped: true, reason: 'not mapped on this PC', files: 1 })
+    expect(p.files).toBe(2); expect(p.to_copy).toEqual({ files: 2, bytes: 17 }); expect(p.excluded_weights).toBe(1)
+    expect(p.dest.dirs).toEqual([{ name: 'comfy-shared', dir: cs }, { name: 'plates', dir: plates }])
     expect(p.can_start).toBe(true)
+  })
+  it('with no Plates folder mapped the volume\'s plates come into ComfyUI-Shared/plates; with neither mapped they are skipped with the reason', async () => {
+    vol = [o('comfy-shared/output/r1/a.exr', 10), o('plates/p/1.dpx', 7)]
+    const cfg = mounts.load(); cfg.folders.plates = ''; mounts.save(cfg)
+    const p = await planOf({ source: V() })
+    expect(p.dest.dirs).toEqual([{ name: 'comfy-shared', dir: cs }, { name: 'project', dir: proj }, { name: 'plates', dir: join(cs, 'plates') }])
+    expect(p.folders.find((f) => f.name === 'plates')).toMatchObject({ skipped: false, files: 1 })
+    cfg.folders['comfy-shared'] = ''; mounts.save(cfg)
+    const q = await planOf({ source: V() })
+    expect(q.folders.find((f) => f.name === 'plates')).toMatchObject({ skipped: true, reason: 'not mapped on this PC' })
   })
   it('skip_folders by top name, and nothing mapped is a plain reason', async () => {
     vol = [o('comfy-shared/output/a.exr', 10), o('project/s.txt', 5)]
