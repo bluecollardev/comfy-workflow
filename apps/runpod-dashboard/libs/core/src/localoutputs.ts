@@ -8,9 +8,13 @@ import { readdir, realpath, stat } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { bad } from './errors.js'
 import * as publish from './publish.js'
+import * as mounts from './mounts.js'
 
 export interface LocalListing { prefix: string; folders: string[]; files: { name: string; bytes: number; modified: string }[]; truncated: boolean }
 const CAP = 2000, DEEP_CAP = 5000
+/** `shared`: this PC's whole mapped ComfyUI-Shared folder (input, models, node-packs, output, workflows), what the Local PC row's Explore shows; `output`: only its output folders (the Outputs window). */
+export type LocalRoot = 'output' | 'shared'
+const sharedNow = (): string[] => { const f = String(mounts.load().folders['comfy-shared'] || '').trim(); if (!f) throw bad('The ComfyUI-Shared folder is not mapped on this PC (Default Configuration): there is nothing to explore'); return [f] }
 const rootsNow = (): string[] => { const r = publish.localOutputRoots(); if (!r.length) throw bad('The ComfyUI-Shared folder is not mapped on this PC (Default Configuration): there is no local output/ folder'); return r }
 const clean = (prefix: unknown): string => {
   const p = String(prefix ?? '')
@@ -19,18 +23,18 @@ const clean = (prefix: unknown): string => {
 }
 /** One level of the local output folder, or with `recursive` every file under it (named by its path below `prefix`). Dot folders (.previews, .proxies) are the app's own caches: left out; links are not followed.
  *  With an Output Folder set (docs/ADR-095) the places outputs have been are listed as one tree: a name once, the current folder first. */
-export async function browse(prefix: string = '', recursive: boolean = false): Promise<LocalListing> {
+export async function browse(prefix: string = '', recursive: boolean = false, root: LocalRoot = 'output'): Promise<LocalListing> {
   const dir = clean(prefix)
   const bases: string[] = []
   let there = false, outside = false
-  for (const r of rootsNow()) {
+  for (const r of root === 'shared' ? sharedNow() : rootsNow()) {
     const base = await realpath(r).catch(() => null); if (!base) continue
     there = true
     const abs = await realpath(join(base, dir)).catch(() => null); if (!abs) continue
     if (abs !== base && !abs.startsWith(base + sep)) { outside = true; continue }
     if (!bases.includes(abs)) bases.push(abs)
   }
-  if (!there) throw bad('The local output folder does not exist yet')
+  if (!there) throw bad(root === 'shared' ? 'The ComfyUI-Shared folder does not exist on this PC' : 'The local output folder does not exist yet')
   if (!bases.length) throw bad(outside ? 'That folder is outside the local output' : `Not a folder of the local output: ${dir}`)
   const level = async (at: string) => { const seen = new Map<string, { d: Dirent; abs: string }>(); for (const abs of bases) for (const d of await readdir(join(abs, at), { withFileTypes: true }).catch(() => [] as Dirent[])) if (!seen.has(d.name)) seen.set(d.name, { d, abs }); return [...seen.values()].sort((a, b) => a.d.name.localeCompare(b.d.name)) }
   const folders: string[] = [], files: LocalListing['files'] = []

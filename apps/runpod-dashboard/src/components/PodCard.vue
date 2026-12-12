@@ -152,7 +152,7 @@
       <BButton variant="success" size="sm" class="flex-fill text-nowrap" :class="{ 'run-running': flowRunning }" :disabled="pod.status !== 'running'" :title="flowRunning ? $t('runflows.runningTitle', { done: flowDone, total: flowTotal }) : pod.status === 'running' ? $t('runflows.buttonTitle') : $t('runflows.needsRunning')" data-testid="pod-run-workflows" :data-running="flowRunning ? 'true' : 'false'" @click="showRunFlows = true">
         <BSpinner v-if="flowRunning" small class="me-1" /><i v-else class="fa-solid fa-play me-1"></i>{{ flowRunning ? $t('runflows.running') : $t('runflows.button') }}
       </BButton>
-      <BButton variant="outline-light" size="sm" class="flex-fill text-nowrap" :disabled="!outputsAvailable" :title="outputsAvailable ? $t('outputs.buttonTitle') : $t('outputs.noRuns')" data-testid="pod-outputs" @click="showOutputs = true">
+      <BButton variant="outline-light" size="sm" class="flex-fill text-nowrap" :disabled="!outputsAvailable" :title="outputsAvailable ? $t('outputs.buttonTitle') : $t('outputs.noRuns')" data-testid="pod-outputs" @click="outputsGroup = false; showOutputs = true">
         <i class="fa-regular fa-images me-1"></i>{{ $t('outputs.button') }}
       </BButton>
     </div>
@@ -183,7 +183,7 @@
     <PodReportsModal v-if="showReports" :pod="pod" @close="showReports = false" />
     <RetryLaterModal v-model="showRetryLater" :pod="pod" :volume="volume" />
     <RunWorkflowsModal v-if="showRunFlows" v-model="showRunFlows" :pod="pod" @finished="loadOutputs" />
-    <PodOutputsModal v-if="showOutputs" :pod="pod" :runs="outputRuns" :base="outputBase" :volume-name="outputVolumeName" :volume-id="outputVolumeId" @close="showOutputs = false" @refresh="loadOutputs" />
+    <PodOutputsModal v-if="showOutputs" :pod="pod" :group="outputsGroup" :runs="outputRuns" :base="outputBase" :volume-name="outputVolumeName" :volume-id="outputVolumeId" @close="showOutputs = false" @refresh="loadOutputs" />
     <BModal v-model="showLogs" :title="$t('pod.logsTitle', { name: pod.name })" size="xl" scrollable ok-only :ok-title="$t('pod.close')" ok-variant="outline-light" body-class="p-0" @hidden="showLogs = false">
       <PodLogs v-if="showLogs" :pod-id="pod.id" modal />
     </BModal>
@@ -332,7 +332,7 @@ const showDetails = ref(false)
 const showLogs = ref(false)
 const showReports = ref(false)   // this pod's run analyses (docs/ADR-092)
 const showRetryLater = ref(false)
-const showRunFlows = ref(false), showOutputs = ref(false)
+const showRunFlows = ref(false), showOutputs = ref(false), outputsGroup = ref(false)   // outputsGroup: opened from a stack card, so it starts at the group's folder, not this pod's shot
 // A run in progress on this pod shows in the Run button itself ("Running"); the button stays clickable and opens the window on that run's progress. The run lives in the core, so this asks it (in memory, no network) every few seconds while the pod runs.
 const flow = ref(null)
 const flowRunning = computed(() => props.pod.status === 'running' && flow.value?.state === 'running')
@@ -397,6 +397,7 @@ watch(() => props.pod.status, loadOutputs)
 // The Queue's Generations asks for this pod's Outputs window (and, for Play, the viewer on a sequence): the gallery that lists it opens it when the window has loaded.
 watch(() => ui.outputsFor, (r) => {
   if (!r || r.pod_id !== props.pod.id) return
+  outputsGroup.value = !!r.group
   showOutputs.value = true
   if (r.publish) ui.openPublish = true
   if (r.play) setTimeout(() => { useRendersStore().play = r.play }, 600)

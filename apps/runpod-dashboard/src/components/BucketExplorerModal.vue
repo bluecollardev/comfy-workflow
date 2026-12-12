@@ -65,7 +65,7 @@ import { errorText } from '../stores/toast'
 import { fmtBytes as fmt } from '../utils/studioTree'
 
 const PAGE = 100
-const props = defineProps({ /** this PC's ComfyUI-Shared (the core can list its output/ folder only, so that is where it starts) */ local: Boolean, open: { type: Boolean, default: false }, bucket: { type: String, default: '' }, /** a storage adapter id: browse that adapter's bucket (core storagebrowse) instead of the BH exchange bucket */ storageId: { type: String, default: '' } })
+const props = defineProps({ /** this PC's mapped ComfyUI-Shared folder (input, models, node-packs, output, workflows), read-only */ local: Boolean, open: { type: Boolean, default: false }, bucket: { type: String, default: '' }, /** a storage adapter id: browse that adapter's bucket (core storagebrowse) instead of the BH exchange bucket */ storageId: { type: String, default: '' } })
 defineEmits(['close'])
 const prefix = ref(''), listing = ref(null), error = ref(''), loading = ref(false), filter = ref(''), page = ref(1)
 let seq = 0
@@ -82,7 +82,7 @@ const asPanama = (r, p) => ({ ...r, folders: r.folders.map((n) => ({ name: n, pr
 async function go(p) {
   const mine = ++seq
   loading.value = true; error.value = ''; filter.value = ''; page.value = 1; here.value = new Map(); noFrame.clear()
-  try { const r = props.local ? asPanama(await localOutputsAPI.browse(p), p) : props.storageId ? asPanama(await storageAPI.browse(props.storageId, p), p) : await panamaAPI.browse(p); if (mine !== seq) return; listing.value = r; prefix.value = r.prefix ?? p; if (!props.local) findLocal(prefix.value, mine) } catch (e) { if (mine !== seq) return; prefix.value = p; error.value = errorText(e) } finally { if (mine === seq) loading.value = false }
+  try { const r = props.local ? asPanama(await localOutputsAPI.browse(p, false, 'shared'), p) : props.storageId ? asPanama(await storageAPI.browse(props.storageId, p), p) : await panamaAPI.browse(p); if (mine !== seq) return; listing.value = r; prefix.value = r.prefix ?? p; if (!props.local) findLocal(prefix.value, mine) } catch (e) { if (mine !== seq) return; prefix.value = p; error.value = errorText(e) } finally { if (mine === seq) loading.value = false }
 }
 
 // ----- previews: what the app already has comes first (its generated JPEGs, then a local copy of the same size); the bucket is read only when there is neither -----
@@ -92,15 +92,18 @@ async function findLocal(p, mine) {
 }
 const LOCAL = 'localfile://o'
 const baseOf = (r) => (props.local || here.value.get(r.name) === r.bytes ? LOCAL : `s3file://storage.${props.storageId || 'panama-s3'}`)
-const fileOf = (r) => ({ filename: r.name, subfolder: prefix.value.replace(/\/$/, ''), type: 'output', kind: kindOf(r.name), bytes: r.bytes })
-const ownJpg = (folder, name) => viewUrl(LOCAL, { subfolder: ['.previews', prefix.value.replace(/\/$/, ''), folder].filter(Boolean).join('/'), filename: name })
+// The Local PC lists the whole ComfyUI-Shared; only what is under output/ can be shown (localfile://o serves the output folder), so the address of a file is its path below output/.
+const outSub = computed(() => (props.local ? (prefix.value.startsWith('output/') ? prefix.value.slice('output/'.length) : null) : prefix.value))
+const fileOf = (r) => ({ filename: r.name, subfolder: (outSub.value ?? '').replace(/\/$/, ''), type: 'output', kind: kindOf(r.name), bytes: r.bytes })
+const ownJpg = (folder, name) => (outSub.value === null ? '' : viewUrl(LOCAL, { subfolder: ['.previews', outSub.value.replace(/\/$/, ''), folder].filter(Boolean).join('/'), filename: name }))
 function media(r) {
+  if (outSub.value === null) return null
   const f = fileOf(r)
   if (f.kind !== 'image' && f.kind !== 'video') return null
   return { kind: f.kind, src: viewUrl(baseOf(r), f), poster: f.kind === 'video' ? ownJpg('posters', `${r.name}.jpg`) : '' }
 }
 /** DPX, EXR and TIFF cannot be drawn by the page: only the preview JPEG the app made for the frame, when there is one. */
-const frameJpg = (r) => (/\.(dpx|exr|tiff?)$/i.test(r.name) ? ownJpg('', r.name.replace(/\.[^.]+$/, '.jpg')) : '')
+const frameJpg = (r) => (outSub.value !== null && /\.(dpx|exr|tiff?)$/i.test(r.name) ? ownJpg('', r.name.replace(/\.[^.]+$/, '.jpg')) : '')
 const view = (r) => { viewing.value = { file: fileOf(r), base: baseOf(r) } }
 
 // ----- download to this PC (DownloadPanel) -----

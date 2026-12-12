@@ -3,6 +3,13 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.28 (2026-12-13)
+
+- **fix(pods): node packs placed per round load on a pod** (`apps/comfy-app/docker/round-nodes.sh`, `round-nodes.test.sh`, docs/ADR-101). The v051a runs were all refused with "Node 'Read numbered source plates' not found" (node #102, `CanalV2_v051_ReadSequence` of the `ComfyUI-CanalV2-v051` pack): Bryn staged the pack at `node-packs/canalv2/v051a/ComfyUI-CanalV2-v051/` as ADR-101 decided on 2026-12-12 (packs per round), but the pod loader read only `node-packs/<project>/<pack>/`, and the pack folder at that level held only `_incoming/`. The loader now also links `node-packs/<project>/<round>/<pack>/` (a round's pack beats the project's of the same name; never a `_` folder, a sub-package inside a pack, or the round folder itself). **This is in the image: a pod picks it up only from the next image build.**
+- **fix(import): the release adapter plans a pack's ZIP into its round** (`canal-release-rounds.mjs`, `canalvolume.test.ts`): `node-packs/canalv2/<round>/<pack>/_incoming/` (the release's one NF round, or the `round` option; with none or several it falls back to the old place and warns).
+- **fix(volumes): the Local PC's Explore lists the ComfyUI-Shared folder mapped in Default Configuration**, not only its `output/` folder (`localoutputs.ts`, `BucketExplorerModal.vue`, `localshared.test.ts`, `volumes-local.spec.js`). Brynley opened Explore on the row that shows `/Volumes/2TbBlue/.../comfy-shared`, got `canalv2 > v051a` and "Nothing in this folder": it was the output folder. Previews still show for what is under `output/`.
+- **fix(pods): a grouped (stacked) pod card's Outputs opens at the group's folder** (the round), not in the shot folder one of its pods ran (`Dashboard.vue`, `PodCard.vue`, `PodOutputsModal.vue`, `pods-round-filter.spec.js`).
+
 ## v1.11.27 (2026-12-13)
 
 - **fix(queue): an owner that stopped beating no longer blocks Purge Failed, Import Round or any queue action** (`queueowner.ts`, `queue.ts`, `queue-owner.test.ts`, docs/ADR-088). Brynley's window said "the app window, pid 604, last sign of life 17046 s ago did not answer: nothing was changed" on every action. The pid was alive (a hung window, or the number given to another program after a restart) and its heartbeat was 4.7 hours old, under the 6 hours it took to call an owner dead. Now an owner with no sign of life for 20 minutes is watched for 15 s (a computer that slept wakes with its owner beating again) and, if the heartbeat stays the same, the queue is taken and the action runs here. Reproduced first with a real live process and the real pid check, then fixed.

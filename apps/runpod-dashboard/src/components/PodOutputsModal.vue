@@ -273,7 +273,7 @@ import { useRendersStore } from '../stores/renders'
 import { sequenceItems, sequenceItem, isActive } from '../utils/renders'
 const folderOf = (p) => p.split('/').slice(0, -1).join('/')
 /** `base`: the web address files are served from (this pod, or another running pod on its volume); '' when none runs: the files are then read from the volume over S3 when its keys are set, else only listed. */
-const props = defineProps({ pod: { type: Object, required: true }, runs: { type: Array, default: () => [] }, base: { type: String, default: '' }, volumeName: { type: String, default: '' }, volumeId: { type: String, default: '' } })
+const props = defineProps({ pod: { type: Object, required: true }, /** opened from a stack card: start at the group's folder (the pod's round), not in the pod's own shot folder */ group: { type: Boolean, default: false }, runs: { type: Array, default: () => [] }, base: { type: String, default: '' }, volumeName: { type: String, default: '' }, volumeId: { type: String, default: '' } })
 
 const srcVol = ref('')   // another network volume chosen as the Source ('' = this pod's volume)
 const activeVolumeId = computed(() => srcVol.value || props.volumeId)
@@ -343,7 +343,7 @@ const confirm = useConfirmStore()
 const ui = useUiStore(), mountsStore = useMountsStore(), podsStore = usePodsStore()
 const canZip = !!core?.files?.downloadZip, zipping = ref(false)
 // The pod's Shot (the card's field) narrows the list to that shot's runs; "All Shots", or no shot, shows every run. A checkbox turns it off.
-const shot = computed(() => (props.pod.shot && props.pod.shot !== 'All Shots' ? props.pod.shot : ''))
+const shot = computed(() => (!props.group && props.pod.shot && props.pod.shot !== 'All Shots' ? props.pod.shot : ''))
 const onlyShot = ref(true)
 // The folder chosen in the volume browser narrows the pod's own and the saved runs too (Lucas: 'an option to view all or just in the folder selection'): scope 'folder' keeps the runs with files in it, 'all' shows every run of the pod and the volume folder listed.
 const scope = ref((typeof window !== 'undefined' && window.__e2eOutputsScope) || (ui.openFolder ? 'folder' : props.pod.round ? 'round' : 'all'))   // ADR-082: a pod with a round opens on This Round   // All Outputs, unless a folder was opened from elsewhere   // (a browser test seam starts in the folder scope)  // All outputs is the starting scope (the whole tree, one listing); 'Just in the folder I pick' is one click away, from the cache

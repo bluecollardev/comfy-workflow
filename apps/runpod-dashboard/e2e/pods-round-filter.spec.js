@@ -90,6 +90,20 @@ test('a stack has Outputs, Logs and Delete for the pods in it', async ({ page, a
   await expect(page.getByRole('dialog')).toContainText('queue-canalv2-v020-2')
 })
 
+test('a stack\'s Outputs starts at the group\'s folder (the round), not in the shot one of its pods ran', async ({ page, api }) => {
+  const [dev, batch] = api.state.pods
+  Object.assign(dev, { name: 'queue-canalv2-v020-1', round: 'canalv2-v020', shot: 'archival-084' })
+  Object.assign(batch, { name: 'queue-canalv2-v020-2', round: 'canalv2-v020', shot: 'archival-080', status: 'stopped', web_ui_url: null, uptime_seconds: null })
+  api.state.s3Outputs = { files: [{ key: 'canalv2-v020/archival-084/a/a.png', bytes: 10, modified: '2026-12-12T08:00:00' }, { key: 'canalv2-v020/archival-080/b/b.png', bytes: 10, modified: '2026-12-12T09:00:00' }] }
+  await page.goto('/')
+  await page.getByTestId('pod-stack').getByTestId('pod-stack-outputs').click()
+  await expect(page.getByTestId('pod-outputs-modal')).toBeVisible()
+  await expect.poll(() => (api.state.outputCalls || []).filter((c) => c.source === 'volume-s3' && !c.all).length).toBeGreaterThan(0)
+  const first = api.state.outputCalls.find((c) => c.source === 'volume-s3' && !c.all)
+  expect(first.shot || '').toBe('')   // no shot: the core starts at the round's folder
+  expect(first.round).toBe('canalv2-v020')
+})
+
 test('a stack looks like a pod card and its icon drags every pod in it to another round', async ({ page, api }) => {
   const [dev, batch, other] = api.state.pods
   Object.assign(dev, { name: 'queue-x-1', round: 'round-a' })

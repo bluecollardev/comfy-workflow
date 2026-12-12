@@ -187,7 +187,7 @@ const TABLE = {
     clear: (c) => c.videopreview.clear(),
   },
   localoutputs: {   // the Outputs window's Local source: this PC's ComfyUI-Shared/output/, one folder at a time, read-only
-    browse: (c, prefix, recursive) => c.localoutputs.browse(String(prefix ?? ''), recursive === true),
+    browse: (c, prefix, recursive, root) => c.localoutputs.browse(String(prefix ?? ''), recursive === true, root === 'shared' ? 'shared' : 'output'),   // root 'shared': the whole mapped ComfyUI-Shared (the Local PC row's Explore)
   },
   storage: {   // docs/ADR-063 Storage adapters: S3-compatible places files go to (publish mirrors) and come from; Wasabi and your own are records, never code
     list: (c) => c.storage.list(),
