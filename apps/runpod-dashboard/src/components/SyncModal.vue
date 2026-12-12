@@ -95,7 +95,7 @@
       <BAlert v-if="overCap" :model-value="true" variant="danger" class="small py-2" data-testid="sync-over-capacity"><i class="fa-solid fa-hard-drive me-2"></i>{{ $t(capSrc.free_bytes != null ? 'sync.overCapacity' : 'sync.overCapacityNoFree', { send: formatBytes(sendBytes), capacity: formatBytes(capSrc.capacity_bytes), free: formatBytes(capSrc.free_bytes) }) }}</BAlert>
       <BAlert v-else-if="lowSpace" :model-value="true" variant="warning" class="small py-2" data-testid="sync-low-space"><i class="fa-solid fa-hard-drive me-2"></i>{{ $t('sync.lowSpace', { left: formatBytes(capSrc.free_bytes - sendBytes) }) }}</BAlert>
       <div v-if="planError" class="text-danger small mb-2" data-testid="sync-plan-error">{{ planError }}</div>
-      <BAlert :model-value="true" :variant="transport.kind === 'none' ? 'danger' : 'info'" class="small py-2" data-testid="sync-transport"><i :class="transport.kind === 'none' ? 'fa-solid fa-ban' : 'fa-solid fa-route'" class="me-2"></i>{{ transport.kind === 'none' ? transport.reason : $t('sync.transport', { how: transport.reason }) }}</BAlert>
+      <BAlert v-if="transport.reason" :model-value="true" :variant="transport.kind === 'none' ? 'danger' : 'info'" class="small py-2" data-testid="sync-transport"><i :class="transport.kind === 'none' ? 'fa-solid fa-ban' : 'fa-solid fa-route'" class="me-2"></i>{{ transport.kind === 'none' ? transport.reason : $t('sync.transport', { how: transport.reason }) }}</BAlert>
       <CollapsibleSection v-if="!planError" id="sync-folders" :title="$t('sync.foldersTitle')" testid="sync-folders" :default-open="false">
         <template #badge><span class="badge text-bg-secondary fw-normal" data-testid="sync-folders-count">{{ $t(plan.length === 1 ? 'sync.foldersCountOne' : 'sync.foldersCount', { n: plan.length }) }}</span></template>
         <table class="table table-sm small mb-0" data-testid="sync-plan">
@@ -261,7 +261,7 @@ const existing = ref('update')   // what to do with a file already on the pod; t
 const skipTests = ref(true)   // Binc's 80_TEST-BUCKET stays home too
 const skipRenders = ref(true)   // the shots' existing renders stay behind on a push; Pull brings renders back
 const plan = ref([])
-const transport = ref({ kind: 'none', reason: '' })
+const transport = ref({ kind: 'none', reason: '' })   // no reason, no alert: before the first plan answers (and for a route with nothing to say) nothing is drawn, so no empty red box flickers in
 const planError = ref(null)
 // the amber text follows the route: push or pull, over SSH through a pod or over S3 without one
 const confirmArgs = computed(() => ({ how: transport.value.kind === 's3' ? t(from.value.id?.startsWith('storage:') ? 'sync.howStorage' : 'sync.howS3') : t('sync.howSsh'), pod: transport.value.kind === 's3' ? '' : t('sync.confirmPodHeld') }))
@@ -395,10 +395,10 @@ function ingest(ev) {
   if (!scrollQueued) { scrollQueued = true; nextTick(() => { scrollQueued = false; for (const el of [out.value, fileList.value]) if (el) el.scrollTop = el.scrollHeight }) }
 }
 
-/** The named yes the core wants before plates leave this PC. In this window the human's tick on the Plates box is that yes, so it goes as a fixed line; MCP and CLI callers still give a person's name. A name typed for the removal wins. */
+/** The named yes the core wants before plates leave this PC. In this window the human's tick on the Plates box is that yes for the custom Plates folder, so it goes as a fixed line, and the click on Start is the yes for the plates inside ComfyUI-Shared (`plates_inside_yes`: they go with its sync, docs/ADR-095 amendment 2026-12-13); MCP and CLI callers still give a person's name. A name typed for the removal wins, and the window's yes is never one for a removal. */
 const platesYes = () => t('sync.platesYes')
 const platesOn = () => direction.value === 'push' && plates.value
-const request = () => ({ pod_id: pod.value.id, direction: direction.value, plates: platesOn(), approved_by: direction.value === 'push' && delDelete.value && delApproved.value ? delApproved.value : platesOn() ? platesYes() : '', skip_renders: skipRenders.value, skip_tests: skipTests.value, existing: existing.value, ...(direction.value === 'push' && delDelete.value ? { delete_excluded: true } : {}), ...(runPatterns.value.length ? { exclude: [...runPatterns.value] } : {}), ...(shared.value ? { shared: [...shared.value] } : {}) })
+const request = () => ({ pod_id: pod.value.id, direction: direction.value, plates: platesOn(), ...(direction.value === 'push' ? { plates_inside_yes: true } : {}), approved_by: direction.value === 'push' && delDelete.value && delApproved.value ? delApproved.value : platesOn() ? platesYes() : '', skip_renders: skipRenders.value, skip_tests: skipTests.value, existing: existing.value, ...(direction.value === 'push' && delDelete.value ? { delete_excluded: true } : {}), ...(runPatterns.value.length ? { exclude: [...runPatterns.value] } : {}), ...(shared.value ? { shared: [...shared.value] } : {}) })
 async function loadPlan() {
   planError.value = null
   try { const r = await syncAPI.plan(request()); plan.value = r.steps; transport.value = r.transport; if (shared.value === null && r.shared) shared.value = r.shared.filter((d) => d !== 'plates') } catch (e) { plan.value = []; planError.value = e.message }   // the Plates box is the window's own: a configuration that lists plates does not tick it

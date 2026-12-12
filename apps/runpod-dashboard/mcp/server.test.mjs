@@ -262,7 +262,8 @@ test('datacenters and volumes: list, create with a named yes, default, refused d
   assert.equal(def.volume.is_default, true); assert.deepEqual(def.configuration, { network_volume_id: vol.id, data_center_id: 'EU-RO-1' })
   const cfg = jsonOf(ok(await call('get_configuration')))
   assert.equal(cfg.volume, vol.id); assert.equal(cfg.datacenter, 'EU-RO-1'); assert.equal(cfg.dry_run, true); assert.equal(cfg.mode, 'dev'); assert.equal(cfg.mount_path, '/workspace')
-  assert.deepEqual(cfg.folders.map((f) => f.key), ['project', 'plates', 'comfy-shared', 'custom-nodes']); assert.equal(cfg.folders[0].local, join(dir, 'project')); assert.equal(cfg.folders[0].exists, true); assert.equal(cfg.folders[1].local, join(dir, 'shared', 'plates')); assert.equal(cfg.folders[1].local_from, 'comfy-shared'); assert.equal(cfg.folders[1].exists, false);   // plates are not mapped, so they are looked for inside the mapped ComfyUI-Shared
+  assert.deepEqual(cfg.folders.map((f) => f.key), ['project', 'plates', 'comfy-shared', 'custom-nodes']); assert.equal(cfg.folders[0].local, join(dir, 'project')); assert.equal(cfg.folders[0].exists, true); assert.equal(cfg.folders[1].local, null); assert.equal(cfg.folders[1].local_from, null); assert.equal(cfg.folders[1].exists, false);   // the Plates folder is not mapped: the plates row is that folder alone
+  assert.deepEqual(cfg.plates_in_shared, { switch: true, folder: join(dir, 'shared', 'plates'), in_rounds: [], on_pod: '/workspace/plates/', goes_with: 'a push of comfy-shared that has approved_by (the Sync window always has its own)' })   // and the plates inside the mapped ComfyUI-Shared are their own entry
   assert.equal(cfg.folders[0].local_from, 'mapped'); assert.equal(cfg.folders[0].on_pod, '/workspace/project')
   assert.equal(typeof cfg.idle_stop_minutes, 'number'); assert.ok(cfg.image)
 
@@ -622,7 +623,7 @@ test('auto_sync: get, set needs the named yes, status, pause; create_pod takes a
   assert.ok(tools.find((t) => t.name === 'volume_changes').inputSchema.properties.since); assert.ok(tools.find((t) => t.name === 'auto_sync').inputSchema.properties.approved_by)
   for (const n of ['create_pod', 'import_round', 'import_rounds', 'plan_round_import']) assert.ok(tools.find((t) => t.name === n).inputSchema.properties.auto_sync || tools.find((t) => t.name === n).inputSchema.properties.rounds, n)
   for (const n of ['get_configuration', 'set_configuration', 'preview_configuration', 'get_pod_config', 'set_pod_config']) assert.match(tools.find((t) => t.name === n).description, /auto_sync/, n)
-  const g0 = jsonOf(await call('auto_sync', { action: 'get', pod_id: 'pod-as' })); delete g0.dry_run; assert.deepEqual(g0, { enabled: false, pull: true, push: false, folders: true, approved_by: '' })
+  const g0 = jsonOf(await call('auto_sync', { action: 'get', pod_id: 'pod-as' })); delete g0.dry_run; assert.deepEqual(g0, { enabled: false, pull: true, push: false, approved_by: '' })
   assert.match(textOf(refused(await call('auto_sync', { action: 'set', pod_id: 'pod-as', enabled: true }))), /name of who says yes/)
   assert.match(textOf(refused(await call('auto_sync', { action: 'get' }))), /pod_id is needed/)
   assert.match(textOf(refused(await call('auto_sync', { action: 'nope' }))), /action must be/)

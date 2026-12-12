@@ -1,37 +1,12 @@
 <template>
   <CollapsibleSection :id="`sync-rules-vol-${volume.id}`" :title="$t('storage.syncRules')" icon="fa-solid fa-gear" testid="volume-sync-rules" :default-open="false" class="mt-2 mb-0">
     <template #badge><span class="badge text-bg-secondary fw-normal" data-testid="volume-rules-summary">{{ summary }}</span></template>
-    <div v-if="error" class="text-danger small mb-2" data-testid="volume-events-error">{{ error }}</div>
-    <div class="row g-3">
-      <div class="col-12 col-xl-6" data-testid="sync-pull">
-        <div class="fw-semibold">{{ $t('volumes.pull') }}</div>
-        <div class="form-text mt-0 mb-2" data-testid="sync-pull-help">{{ $t('volumes.pullHelp') }}</div>
-        <div class="mb-3" data-testid="sync-pull-on_change">
-          <div class="fw-semibold small">{{ $t('volumes.onChange') }}</div>
-          <div class="form-text mt-0 mb-1">{{ $t('volumes.onChangePullHelp') }}</div>
-          <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0">
-            <input :id="`oc-push-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.push" @change="setFlag(form, 'push', $event.target.checked)" data-testid="volume-autosync-push" />
-            <label class="mb-0" :for="`oc-push-${volume.id}`">{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</label>
-          </div>
-          <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0 ms-4">
-            <input :id="`oc-folders-${volume.id}`" type="checkbox" class="form-check-input mt-0 ms-0 flex-shrink-0" role="switch" :checked="form.folders" :disabled="!form.push" @change="setFlag(form, 'folders', $event.target.checked)" data-testid="volume-autosync-folders" />
-            <label class="mb-0" :for="`oc-folders-${volume.id}`" :title="$t('volumes.foldersHelp')">{{ $t('volumes.foldersToo') }}</label>
-          </div>
-        </div>
-        <div v-for="ev in PULL" :key="ev" class="mb-3" :data-testid="`sync-pull-${ev}`">
-          <div class="fw-semibold small">{{ $t(`volumes.pullEvent.${ev}`) }}</div>
-          <div v-for="s in storages" :key="s.id" class="d-flex align-items-center gap-2 small py-1 text-body-secondary" data-testid="volume-pull-notbuilt" data-kind="storage" :data-id="s.id" :data-event="ev">
-            <input type="checkbox" class="form-check-input mt-0" disabled /><span>{{ s.name }}</span><span class="badge text-bg-secondary fw-normal">{{ $t('syncTargets.notBuilt') }}</span>
-          </div>
-          <div class="d-flex align-items-center gap-2 small py-1 text-body-secondary" data-testid="volume-pull-notbuilt" data-kind="local" :data-event="ev">
-            <input type="checkbox" class="form-check-input mt-0" disabled /><span>{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</span><span class="badge text-bg-secondary fw-normal">{{ $t('syncTargets.notBuilt') }}</span>
-          </div>
-        </div>
-      </div>
-      <div class="col-12 col-xl-6" data-testid="sync-push">
-        <div class="fw-semibold">{{ $t('volumes.push') }}</div>
-        <div class="form-text mt-0 mb-2" data-testid="sync-push-help">{{ $t('volumes.pushHelp') }}</div>
-        <div class="mb-3" data-testid="sync-push-on_change">
+    <!-- Push only (what leaves this volume): the Local PC row already handles what comes in from This PC, and its folders (Local PC > Configure Sync > Push and Pull). Two columns: Auto Sync and the three events -->
+    <div data-testid="sync-push">
+      <div class="fw-semibold">{{ $t('volumes.push') }}</div>
+      <div class="form-text mt-0 mb-2" data-testid="sync-push-help">{{ $t('volumes.pushHelp') }}</div>
+      <div class="row g-3">
+        <div class="col-12 col-xl-6" data-testid="sync-push-on_change">
           <div class="fw-semibold small">{{ $t('volumes.onChange') }}</div>
           <div class="form-text mt-0 mb-1">{{ $t('volumes.onChangePushHelp') }}</div>
           <div class="form-check form-switch d-flex ps-0 align-items-center gap-2 small py-1 mb-0">
@@ -40,18 +15,18 @@
           </div>
           <div v-if="form.pull && !destinations" class="form-text text-warning mt-0" data-testid="volume-autosync-nowhere">{{ $t('volumes.onChangeNowhere') }}</div>
         </div>
-        <div v-for="ev in PUSH" :key="ev" class="mb-3" :data-testid="`sync-push-${ev}`">
+        <div v-for="ev in PUSH" :key="ev" class="col-12 col-xl-6" :data-testid="`sync-push-${ev}`">
           <div class="fw-semibold small">{{ $t(`storage.event.${ev}`) }}</div>
           <div class="form-text mt-0 mb-1" data-testid="volume-event-help">{{ $t(`volumes.eventWhen.${ev}`) }}</div>
           <div v-if="inherited(ev)" class="form-text text-warning mt-0" data-testid="volume-event-inherited">{{ $t('volumes.eventInherited') }}</div>
           <div v-for="s in storages" :key="s.id" class="d-flex align-items-center gap-2 small py-1" data-testid="volume-event-dest" :data-id="s.id" :data-event="ev">
-            <input :id="`ve-${volume.id}-${ev}-${s.id}`" type="checkbox" class="form-check-input mt-0" :checked="has(ev, s.id)" :disabled="busy" data-testid="volume-event-tick" :data-event="ev" :data-id="s.id" @change="tick(ev, s.id, $event.target)" />
+            <input :id="`ve-${volume.id}-${ev}-${s.id}`" type="checkbox" class="form-check-input mt-0" :checked="has(ev, s.id)" data-testid="volume-event-tick" :data-event="ev" :data-id="s.id" @change="tick(ev, s.id, $event.target)" />
             <label class="mb-0" :for="`ve-${volume.id}-${ev}-${s.id}`">{{ s.name }}</label>
             <code v-if="s.bucket" class="small text-body-secondary" data-testid="volume-event-bucket">{{ s.bucket }}</code>
             <BBadge v-if="s.default" variant="primary" class="fw-normal" data-testid="volume-event-default">{{ $t('storage.defaultBadge') }}</BBadge>
           </div>
           <div class="d-flex align-items-center gap-2 small py-1" data-testid="volume-event-local" :data-event="ev">
-            <input :id="`ve-${volume.id}-${ev}-local`" type="checkbox" class="form-check-input mt-0" :checked="hasLocal(ev)" :disabled="busy" data-testid="volume-event-local-tick" :data-event="ev" @change="tickLocal(ev, $event.target)" />
+            <input :id="`ve-${volume.id}-${ev}-local`" type="checkbox" class="form-check-input mt-0" :checked="hasLocal(ev)" data-testid="volume-event-local-tick" :data-event="ev" @change="tickLocal(ev, $event.target)" />
             <label class="mb-0" :for="`ve-${volume.id}-${ev}-local`">{{ $t('volumes.localTitle') }} ({{ $t('volumes.localId') }})</label>
           </div>
         </div>
@@ -73,31 +48,27 @@
 
 <script setup>
 /**
- * VolumeSyncRules: a RunPod volume's Configure Sync in two blocks (docs/ADR-069 amendment). Push (leaves this volume): Generated, Approved, Published -> storages (syncrules, built), and On Change -> This PC
- * (Auto Sync's pull flag). Pull (arrives at this volume): On Change from This PC (Auto Sync's push flag); Generated, Approved, Pod Started from storages and This PC: not built, disabled. Volume to volume copy is not built and is not listed (v1.11.14).
+ * VolumeSyncRules: a RunPod volume's Configure Sync, Push only (docs/ADR-069 amendment): what leaves this volume. Auto Sync's On Change -> This PC (its pull flag), and Generated, Approved, Published -> storages (syncrules, built)
+ * and This PC, in two columns. What comes in from This PC (Auto Sync's push flag) and what folders sync are the Local PC row's: Local PC > Configure Sync (LocalSyncRules.vue). Volume to volume copy is not built and is not listed (v1.11.14).
  */
 import { computed, onMounted, ref } from 'vue'
 import CollapsibleSection from './CollapsibleSection.vue'
-import { syncrulesAPI } from '../api/syncrules'
 import { autosyncAPI } from '../api/autosync'
 import { setFlag } from '../utils/volumeautosync'
-import { errorText } from '../stores/toast'
 import { t } from '../i18n'
 
 const props = defineProps({ volume: { type: Object, required: true }, storages: { type: Array, default: () => [] }, settings: { type: Object, default: null }, /** this volume's Auto Sync form, owned by the window (its one Save writes it) */ form: { type: Object, required: true }, rules: { type: Object, default: () => ({}) } })
-const emit = defineEmits(['changed'])
-const PUSH = ['generated', 'approved', 'published'], PULL = ['generated', 'approved', 'pod_started']
-const busy = ref(false), error = ref(''), newest = ref(null)
+const emit = defineEmits(['changed', 'rule'])   // 'rule' (id, event, destinations): a tick is a draft the window's one Save writes
+const PUSH = ['generated', 'approved', 'published']
+const newest = ref(null)
 const own = computed(() => props.rules[props.volume.id] || null)
 const list = (ev) => (own.value?.[ev] || []).filter((d) => d.type === 'storage')
 // This PC (docs/ADR-072). A volume's first rule for an event starts from the All Volumes list it was following, so ticking This PC never drops a storage.
 const effective = (ev) => own.value?.[ev] ?? props.rules['*']?.[ev] ?? []
 const hasLocal = (ev) => effective(ev).some((d) => d.type === 'local')
-async function tickLocal(ev, box) {
+function tickLocal(ev, box) {
   const on = box.checked
-  busy.value = true; error.value = ''
-  const next = [...effective(ev).filter((d) => d.type !== 'local'), ...(on ? [{ type: 'local' }] : [])]
-  try { await syncrulesAPI.set(props.volume.id, ev, next); emit('changed') } catch (e) { box.checked = !on; error.value = errorText(e); emit('changed') } finally { busy.value = false }
+  emit('rule', props.volume.id, ev, [...effective(ev).filter((d) => d.type !== 'local'), ...(on ? [{ type: 'local' }] : [])])
 }
 const has = (ev, id) => list(ev).some((d) => d.id === id)
 // no rule of its own for an event: the All Volumes rules (volume '*') apply, said once
@@ -105,11 +76,9 @@ const inherited = (ev) => !(own.value?.[ev] || []).length && (props.rules['*']?.
 const destinations = computed(() => PUSH.some((ev) => effective(ev).some((d) => d.type === 'storage' || d.type === 'local')))
 const count = computed(() => PUSH.reduce((n, ev) => n + list(ev).length + (hasLocal(ev) ? 1 : 0), 0))
 const summary = computed(() => `${t(props.settings?.enabled ? 'volumes.rulesAutoOn' : 'volumes.rulesAutoOff')}${newest.value ? ` (${newest.value.state})` : ''} · ${t('volumes.rulesRulesCount', { n: count.value })}`)
-async function tick(ev, id, box) {
+function tick(ev, id, box) {
   const on = box.checked
-  busy.value = true; error.value = ''
-  const next = [...list(ev).filter((d) => d.id !== id), ...(on ? [{ type: 'storage', id }] : []), ...effective(ev).filter((d) => d.type === 'local')]
-  try { await syncrulesAPI.set(props.volume.id, ev, next); emit('changed') } catch (e) { box.checked = !on; error.value = errorText(e); emit('changed') } finally { busy.value = false }
+  emit('rule', props.volume.id, ev, [...list(ev).filter((d) => d.id !== id), ...(on ? [{ type: 'storage', id }] : []), ...effective(ev).filter((d) => d.type === 'local')])
 }
 onMounted(async () => { try { const r = await autosyncAPI.volumeStatus(props.volume.id); newest.value = r.items[r.items.length - 1] || null } catch { /* a hint only */ } })
 </script>

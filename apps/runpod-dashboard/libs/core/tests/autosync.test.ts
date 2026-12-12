@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { closeSync, existsSync, mkdirSync, openSync, ftruncateSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, ftruncateSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import * as autosync from '../src/autosync.js'
 import * as push from '../src/autosyncpush.js'
@@ -58,12 +58,12 @@ beforeEach(() => {
 afterEach(() => { autosync.reset(); for (const k of ['AUTOSYNC_FILE', 'AUTOSYNC_STATE_FILE', 'AUTOSYNC_MANIFEST_FILE', 'POD_NAMES_FILE']) delete process.env[k] })
 
 describe('settings (the named yes)', () => {
-  it('defaults when never set: off, Pull on, Push off', () => { expect(autosync.get(POD)).toEqual({ enabled: false, pull: true, push: false, folders: true, approved_by: '' }) })
+  it('defaults when never set: off, Pull on, Push off', () => { expect(autosync.get(POD)).toEqual({ enabled: false, pull: true, push: false, approved_by: '' }) })
   it('turning it on needs the name of who says yes (400); the name and the time are recorded with a History entry; off needs nothing', () => {
     for (const bad of [{ enabled: true }, { enabled: true, approved_by: '   ' }]) { const e = (() => { try { store.set(POD, bad) } catch (x) { return x as CoreError } })(); expect(e).toBeInstanceOf(CoreError); expect(e!.status).toBe(400); expect(e!.message).toBe('Auto sync needs the name of who says yes') }
     expect(autosync.get(POD).enabled).toBe(false)
     const s = store.set(POD, { enabled: true, pull: true, push: false, approved_by: ' Lucas ' }, () => new Date(T0))
-    expect(s).toEqual({ enabled: true, pull: true, push: false, folders: true, approved_by: 'Lucas', approved_at: '2026-11-18T10:00:00.000Z' }); expect(autosync.get(POD)).toEqual(s)
+    expect(s).toEqual({ enabled: true, pull: true, push: false, approved_by: 'Lucas', approved_at: '2026-11-18T10:00:00.000Z' }); expect(autosync.get(POD)).toEqual(s)
     const h = history.list({ kind: 'change' }).find((e) => e.kind === 'change' && e.action === 'auto sync on')!
     expect(h).toMatchObject({ area: 'pod', approved_by: 'Lucas' })
     expect(store.set(POD, { enabled: false }).enabled).toBe(false); expect(history.list({ kind: 'change' }).some((e) => e.kind === 'change' && e.action === 'auto sync off')).toBe(true)
@@ -276,9 +276,9 @@ describe('the output trigger', () => {
   })
 })
 
-describe('mapped folders ride with Push (ADR-074)', () => {
-  const mapAll = () => { const plates = join(dir, 'plates'), proj = join(dir, 'proj'); mkdirSync(plates, { recursive: true }); mkdirSync(proj, { recursive: true }); const cfg = mounts.load(); cfg.folders.plates = plates; cfg.folders.project = proj; mounts.save(cfg); return { plates, proj } }
-  it('every mapped folder but ComfyUI-Shared is watched; after the quiet minute (or the catch-up) one folder push runs with the named yes', async () => {
+describe('mapped folders ride with Push (ADR-074; the Local PC card\'s switches decide, docs/ADR-074 amendment 2026-12-13)', () => {
+  const mapAll = (switches: Record<string, boolean> = { plates: true }) => { const plates = join(dir, 'plates'), proj = join(dir, 'proj'); mkdirSync(plates, { recursive: true }); mkdirSync(proj, { recursive: true }); const cfg = mounts.load(); cfg.folders.plates = plates; cfg.folders.project = proj; cfg.sync_folders = switches; mounts.save(cfg); return { plates, proj } }
+  it('every mapped folder whose switch is on, but ComfyUI-Shared, is watched; after the quiet minute (or the catch-up) one folder push runs with the named yes', async () => {
     const { plates, proj } = mapAll()
     enable({ push: true }); const q: { fn: () => void; ms: number }[] = [], cbs: Record<string, (n: string | null) => void> = {}; const fr: syncrun.SyncRequest[] = []
     autosync.setDeps({ watch: (d, cb) => { cbs[d] = cb; return { close() {} } }, timer: { set: (fn, ms) => { q.push({ fn, ms }); return q.length }, clear: () => {} },
@@ -292,31 +292,34 @@ describe('mapped folders ride with Push (ADR-074)', () => {
     expect(fr[0]).toMatchObject({ pod_id: POD, direction: 'push', plates: true, approved_by: 'Lucas', existing: 'size', trigger: 'auto-sync:folders' })
     expect(fr[0].only).toEqual(expect.arrayContaining(['plates', 'project'])); expect(fr[0].paths).toBeUndefined(); expect(fr[0].delete_excluded).toBeUndefined()
   })
-  it('plates found by default (ComfyUI-Shared/plates, no Plates folder mapped) are not watched or pushed unless their switch was turned on; a mapped Plates folder is as before', async () => {
-    const proj = join(dir, 'proj'); mkdirSync(proj, { recursive: true }); mkdirSync(join(shared, 'plates'), { recursive: true })
-    const cfg = mounts.load(); cfg.folders.project = proj; mounts.save(cfg)
+  it('a mapped folder is watched and pushed exactly when the card shows its switch on: the project by default, the Plates folder and custom folders only once ticked; one answer for the card, Sync and Auto Sync', async () => {
+    const { plates, proj } = mapAll({})   // nothing ticked or unticked: the defaults
+    enable({ push: true }); const cbs: string[] = []; autosync.setDeps({ watch: (d) => { cbs.push(d); return { close() {} } } })
+    expect(autosync.mappedFoldersOf(POD).map((f) => f.key)).toEqual(['project'])
+    await autosync.tick(); await autosync.settle(); expect(cbs).toContain(proj); expect(cbs).not.toContain(plates)   // the Plates folder shows off, so nothing watches or sends it (it used to ride with "Mapped Folders Too" while the card showed it off)
+    cbs.length = 0
+    const on = mounts.load(); on.sync_folders = { plates: true, project: false }; mounts.save(on)
+    expect(autosync.mappedFoldersOf(POD).map((f) => f.key)).toEqual(['plates'])
+    await autosync.tick(); await autosync.settle(); expect(cbs).toContain(plates); expect(cbs).not.toContain(proj)
+  })
+  it('the plates inside ComfyUI-Shared (its plates folder, a round\'s and a shot\'s) are never watched or pushed by Auto sync, whatever the switches, the Up and Down lists and the Plates folder say; a mapped Plates folder with its switch on still is', async () => {
+    mkdirSync(join(shared, 'plates', 'nf-41'), { recursive: true }); writeFileSync(join(shared, 'plates', 'nf-41', '0001.dpx'), 'x'); mkdirSync(join(shared, 'input'), { recursive: true })
+    mkdirSync(join(shared, 'workflows', 'canalv2', 'v050a', 'nf-41', 'plates'), { recursive: true })
+    const cfg = mounts.load(); cfg.sync_shared = ['input', 'plates', 'workflows']; cfg.pull_shared = ['output', 'plates']; cfg.sync_folders = { 'comfy-shared/plates': true, plates: true, 'comfy-shared': true }; mounts.save(cfg)
     enable({ push: true }); const cbs: string[] = []; autosync.setDeps({ watch: (d) => { cbs.push(d); return { close() {} } } })
     await autosync.tick(); await autosync.settle()
-    expect(cbs).toContain(proj); expect(cbs).not.toContain(join(shared, 'plates'))   // nobody chose that folder: nothing watches it, nothing sends it by itself
-    cbs.length = 0   // the watchers are made again when the folders to watch change
-    const on = mounts.load(); on.sync_folders = { plates: true }; mounts.save(on)   // the Local PC card's switch turned on
-    await autosync.tick(); await autosync.settle(); expect(cbs).toContain(join(shared, 'plates'))
-    cbs.length = 0
-    const mapped = mounts.load(); mapped.sync_folders = {}; mapped.folders.plates = join(dir, 'drive2-plates'); mkdirSync(mapped.folders.plates, { recursive: true }); mounts.save(mapped)   // a Plates folder that was mapped: unchanged
-    await autosync.tick(); await autosync.settle(); expect(cbs).toContain(join(dir, 'drive2-plates')); expect(cbs).not.toContain(join(shared, 'plates'))
-  })
-  it('Auto sync never moves plates through ComfyUI-Shared: not in what it pulls, not in what it watches or pushes by paths, whatever the Up and Down lists say', async () => {
-    mkdirSync(join(shared, 'plates', 'nf-41'), { recursive: true }); writeFileSync(join(shared, 'plates', 'nf-41', '0001.dpx'), 'x'); mkdirSync(join(shared, 'input'), { recursive: true })
-    const cfg = mounts.load(); cfg.sync_shared = ['input', 'plates']; cfg.pull_shared = ['output', 'plates']; mounts.save(cfg)
-    enable({ push: true, folders: false }); const cbs: string[] = []; autosync.setDeps({ watch: (d) => { cbs.push(d); return { close() {} } } })
-    await autosync.tick(); await autosync.settle()
     expect(cbs).toContain(join(shared, 'input')); expect(cbs.some((d) => d.includes('plates'))).toBe(false)
+    expect(autosync.mappedFoldersOf(POD)).toEqual([])   // no mapped Plates folder: nothing but ComfyUI-Shared's own watchers
     expect(() => syncrunPaths(['plates/nf-41/0001.dpx'])).toThrow(/not in a ComfyUI-Shared folder a sync carries/)   // and a paths run refuses a plates file outright
+    expect(() => syncrunPaths(['workflows/canalv2/v050a/nf-41/plates/0001.dpx'])).toThrow(/plates folder of a round or shot/)
+    cbs.length = 0
+    const plates = join(dir, 'drive2-plates'); mkdirSync(plates, { recursive: true }); const mapped = mounts.load(); mapped.folders.plates = plates; mounts.save(mapped)
+    await autosync.tick(); await autosync.settle(); expect(cbs).toContain(plates); expect(cbs.filter((d) => d.includes('plates'))).toEqual([plates])
   })
   it('two pods on one volume do not push the same folders at once: the second waits (-1) until the first is done', async () => {
     mapAll(); const POD2 = 'pod2'
     store.setPodVolume(POD, VOL); store.setPodVolume(POD2, VOL)
-    enable({ push: true }); store.set(POD2, { enabled: true, pull: true, push: true, folders: true, approved_by: 'Lucas' })
+    enable({ push: true }); store.set(POD2, { enabled: true, pull: true, push: true, approved_by: 'Lucas' })
     let release: () => void = () => undefined; const gate = new Promise<void>((r) => { release = r }); const fr: string[] = []
     autosync.setDeps({ run: async (req) => { fr.push(req.pod_id); await gate; return { steps: 1, failed: 0, warned: 0, cancelled: false } } })
     expect(await autosync.pushFolders(POD)).toBe(1)
@@ -325,15 +328,20 @@ describe('mapped folders ride with Push (ADR-074)', () => {
     expect(await autosync.pushFolders(POD2)).toBe(1)
     await autosync.settle(); expect(fr).toEqual([POD, POD2])
   })
-  it('Folders off, Push off, paused or nothing mapped: no watcher, no push', async () => {
-    const { plates } = mapAll(); const cbs: string[] = []; autosync.setDeps({ watch: (d) => { cbs.push(d); return { close() {} } } })
-    enable({ push: true, folders: false }); await autosync.tick(); await autosync.settle(); expect(cbs).not.toContain(plates); expect(await autosync.pushFolders(POD)).toBe(0)
-    enable({ push: false }); store.set(POD, { folders: true }); await autosync.tick(); expect(cbs).not.toContain(plates); expect(await autosync.pushFolders(POD)).toBe(0)
-    autosync.setDeps({ mappedFolders: () => [] }); enable({ push: true, folders: true }); expect(await autosync.pushFolders(POD)).toBe(0)
+  it('Every switch off, Push off, paused or nothing mapped: no watcher, no push', async () => {
+    const { plates } = mapAll({ plates: true }); const cbs: string[] = []; autosync.setDeps({ watch: (d) => { cbs.push(d); return { close() {} } } })
+    const off = mounts.load(); off.sync_folders = { plates: false, project: false }; mounts.save(off)
+    enable({ push: true }); await autosync.tick(); await autosync.settle(); expect(cbs).toEqual([]); expect(await autosync.pushFolders(POD)).toBe(0)
+    const on = mounts.load(); on.sync_folders = { plates: true }; mounts.save(on)
+    enable({ push: false }); await autosync.tick(); expect(cbs).not.toContain(plates); expect(await autosync.pushFolders(POD)).toBe(0)
+    autosync.setDeps({ mappedFolders: () => [] }); enable({ push: true }); expect(await autosync.pushFolders(POD)).toBe(0)
   })
-  it('a plates flag stored by 1.9.0 is read as folders', () => {
-    writeFileSync(process.env.AUTOSYNC_FILE!, JSON.stringify({ [POD]: { enabled: true, pull: true, push: true, plates: false, approved_by: 'Lucas' } }))
-    expect(autosync.get(POD).folders).toBe(false)
+  it('there is no Mapped Folders Too flag: not stored, not taken; an old stored `folders` (or the 1.9.0 `plates`) key is read and ignored', () => {
+    writeFileSync(process.env.AUTOSYNC_FILE!, JSON.stringify({ [POD]: { enabled: true, pull: true, push: true, folders: false, plates: false, approved_by: 'Lucas' } }))
+    expect(autosync.get(POD)).toEqual({ enabled: true, pull: true, push: true, approved_by: 'Lucas' })
+    const s = store.set(POD, { push: false, folders: true } as never)   // a caller that still sends it: nothing is kept
+    expect(s).toEqual({ enabled: true, pull: true, push: false, approved_by: 'Lucas' }); expect(Object.keys(JSON.parse(readFileSync(process.env.AUTOSYNC_FILE!, 'utf8'))[POD])).not.toContain('folders')
+    expect(() => store.set(POD, { folders: 'yes' } as never)).not.toThrow()
   })
 })
 

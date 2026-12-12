@@ -8,6 +8,7 @@ import { watch as fsWatch } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { excluded } from './syncrun.js'
+import * as platestree from './platestree.js'
 
 export const DEBOUNCE_MS = 10_000
 export interface Timer { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void }
@@ -19,7 +20,7 @@ export const nodeWatch: WatchFn = (dir, onChange) => fsWatch(dir, { recursive: t
 /** Whether a changed path (relative to ComfyUI-Shared, `input/a/b.png`) is worth pushing: in one of the chosen folders, not OS litter, git, caches. */
 export const relevant = (rel: string, dirs: string[]): boolean => {
   const parts = rel.split('/')
-  return parts.length >= 2 && dirs.includes(parts[0]) && !parts.some((p) => !p || p === '..' || excluded(p))
+  return parts.length >= 2 && dirs.includes(parts[0]) && !parts.some((p) => !p || p === '..' || excluded(p)) && !platestree.INSIDE.test(rel)   // the plates of a round or shot go to /workspace/plates with a sync of folders, never by file path
 }
 
 /** Collects paths and flushes them once, DEBOUNCE_MS after the last one. add() only records and re-arms. */

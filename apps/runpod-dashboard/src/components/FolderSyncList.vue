@@ -16,12 +16,14 @@
         <code v-else class="small text-body-secondary text-break" data-testid="folders-pod-fixed">{{ r.container }}</code>
       </div>
       <div v-if="r.key === 'comfy-shared'" class="folder-shared small pb-1" data-testid="folders-shared">
-        <div v-for="s in SHARED_ROWS" :key="s.field" class="d-flex flex-wrap align-items-center gap-3" :data-testid="`folders-${s.field}`">
+        <div v-for="s in SHARED_ROWS" :key="s.field" class="folder-shared-row" :data-testid="`folders-${s.field}`">
           <span class="text-body-secondary folder-shared-label">{{ $t(`folders.${s.label}`) }}</span>
+          <div class="folder-shared-items">
           <label v-for="d in SHARED_CHOICES" :key="d" class="d-inline-flex align-items-center gap-1 mb-0">
             <input type="checkbox" class="form-check-input mt-0" :checked="sharedOf(config, modelValue, s.field).includes(d)" :disabled="!tickOf(config, modelValue, r.key) && s.field === 'sync_shared'" :data-testid="`folders-${s.id}-${d}`" @change="emit('update:modelValue', withShared(config, modelValue, s.field, d, $event.target.checked))" />
             {{ $t(`config.syncShared_${d}`) }}
           </label>
+          </div>
         </div>
       </div>
     </template>
@@ -61,4 +63,7 @@ const set = (map, key, value, saved) => emit('update:modelValue', withValue(prop
 .folder-grid { display: grid; grid-template-columns: 2.5rem minmax(6rem, 9rem) minmax(0, 1fr) minmax(0, 1fr); column-gap: .5rem; }
 .folder-shared { margin-left: 3rem; }
 .folder-shared-label { min-width: 5rem; }
+/* the label holds the left column; the folders wrap inside the column to its right, never under the label */
+.folder-shared-row { display: grid; grid-template-columns: 5rem minmax(0, 1fr); column-gap: .5rem; align-items: start; }
+.folder-shared-items { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
 </style>

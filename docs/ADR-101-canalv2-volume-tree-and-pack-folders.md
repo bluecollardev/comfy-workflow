@@ -74,6 +74,20 @@ Decided (Lucas). It supersedes the pack path in the Decision above (`node-packs/
 - The whole tree, with a filled example for `canalv2/v050a`: `docs/canalv2-expected-tree.json`.
 - **Not built:** the pod loader `round-nodes.sh` reads `node-packs/<project>/<pack>/` and does not look in a round folder; the release adapter `canal-release-rounds` plans a pack's ZIP and manifest into `node-packs/canalv2/<pack>/_incoming/`; no link makes the graphs' plate path (`/workspace/comfy-shared/input/canalv2/plates/<shot>`) reach `/workspace/plates/...`. v051 as Bryn staged it, at `node-packs/canalv2/ComfyUI-CanalV2-v051/_incoming/`, is one level above where this puts it.
 
+## Amendment 2026-12-13: plates in the folder structure go with the sync
+
+Decided (Lucas): "if plates are in our folder structure when we sync, we sync them". It supersedes "(its own read-only mount, so a sync never carries it)" in the amendment above and
+the contract's "a sync does not carry it". The pod side is unchanged: `/workspace/plates/<project>/<round>/<shot>/`, its own mount, never under `comfy-shared/`.
+
+- **On this PC, a plates folder sits in the tree it belongs to:** `<ComfyUI-Shared>/workflows/<project>/<round>/plates/` is the round's, `<ComfyUI-Shared>/workflows/<project>/<round>/<shot>/plates/` the shot's, and
+  `<ComfyUI-Shared>/plates/` is the shared one; the custom Plates folder (Default Configuration > Folders) is a fourth, outside the tree.
+- **Mapping:** the pod path is the folder's own path below `workflows/`: `workflows/canalv2/v050a/plates` -> `/workspace/plates/canalv2/v050a/`, `workflows/canalv2/v050a/nf-41/plates` ->
+  `/workspace/plates/canalv2/v050a/nf-41/`, `<ComfyUI-Shared>/plates/` -> `/workspace/plates/` (its own tree below it), the custom folder -> `/workspace/plates/` (today's behaviour). So the project, round and shot keys
+  are exactly the ones the graphs (`workflows/`) and the outputs (`output/`) use, older flat rounds included (`/workspace/plates/<round>/<shot>/`). **Both ways:** a pull brings each part back into its folder.
+  This is the better reading of section 1 the brief asked for: it needs no project or round table, and it cannot disagree with the workflows tree; it keeps the contract's project-first shape for new releases.
+- **Built:** `platestree.inRounds` finds the folders; `sync.plan` makes one step each (`comfy-shared/plates/<path>`) and leaves them out of the ComfyUI-Shared and graphs steps; the pull planner reverses it. Tests: `libs/core/tests/platesfolder.test.ts`.
+- **Not built (unchanged):** the link from the graphs' plate path (`/workspace/comfy-shared/input/canalv2/plates/<shot>`) to `/workspace/plates/...` on the pod; plates under `input/` are not recognised as rounds' plates; no pod has been asked to read them.
+
 ## Tension to settle
 
 A fix uploaded under the **same name** changes the code of a pack that graphs were already cut against. The node-pack shape says a pack's code is never edited once

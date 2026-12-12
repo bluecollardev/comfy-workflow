@@ -281,11 +281,13 @@
               <div class="ps-3" data-testid="cfg-sync-shared">
                 <div class="fw-semibold small mb-1">{{ $t('config.syncShared') }}</div>
                 <div class="form-text mt-0 mb-2">{{ forPod ? $t('config.syncSharedPodHint') : $t('config.syncSharedHint') }}</div>
-                <div v-for="row in SHARED_ROWS" :key="row.field" class="d-flex flex-wrap align-items-center gap-3 py-1 cfg-shared-row" :data-testid="`cfg-${row.field}-row`">
-                  <span class="fw-semibold small" style="min-width:3.5rem">{{ $t(`config.${row.label}`) }}</span>
-                  <div v-for="d in SHARED_DIRS" :key="d" class="form-check mb-0">
-                    <input :id="`cfg-${row.id}-${d}`" type="checkbox" class="form-check-input" :checked="(cfg[row.field] || []).includes(d)" :data-testid="`cfg-${row.id}-${d}`" @change="toggleShared(row.field, d, $event.target.checked)" />
-                    <label class="form-check-label" :for="`cfg-${row.id}-${d}`">{{ $t(`config.syncShared_${d}`) }} <span class="text-body-secondary small font-monospace">{{ d }}/</span></label>
+                <div v-for="row in SHARED_ROWS" :key="row.field" class="cfg-shared-row py-1" :data-testid="`cfg-${row.field}-row`">
+                  <span class="fw-semibold small">{{ $t(`config.${row.label}`) }}</span>
+                  <div class="cfg-shared-items">
+                    <div v-for="d in SHARED_DIRS" :key="d" class="form-check mb-0">
+                      <input :id="`cfg-${row.id}-${d}`" type="checkbox" class="form-check-input" :checked="(cfg[row.field] || []).includes(d)" :data-testid="`cfg-${row.id}-${d}`" @change="toggleShared(row.field, d, $event.target.checked)" />
+                      <label class="form-check-label lh-sm" :for="`cfg-${row.id}-${d}`">{{ $t(`config.syncShared_${d}`) }}<span class="d-block text-body-secondary small font-monospace">{{ d }}/</span></label>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1092,7 +1094,7 @@ function followNoSpend(payload) {
 
 // ADR-095: the pod path of a built-in folder, and the Sync tick of any folder (sync_folders: the same value the This PC card switches)
 const podPath = (f) => cfg.value.containers?.[f.key] || f.default_container || f.container
-/** The Plates field is only an override: empty, the plates are looked for in ComfyUI-Shared/plates, so the empty field says where that is (the core's mounts.platesFolder). */
+/** The Plates field is only for plates on another drive or folder: empty, only the plates inside ComfyUI-Shared (ComfyUI-Shared/plates) are used, so the empty field says where that is (the core's mounts.platesSources). */
 const platesPlaceholder = computed(() => { const shared = String(cfg.value.folders?.['comfy-shared'] || '').trim().replace(/\/+$/, ''); return shared ? t('config.platesDefault', { path: `${shared}/plates` }) : t('config.notMapped') })
 function setPodPath(f, v) {
   const next = { ...(cfg.value.containers || {}) }, path = v.replace(/\/+$/, '')
@@ -1109,6 +1111,9 @@ function toggleShared(field, d, on) {
 </script>
 
 <style scoped>
+/* Push and Pull: the label holds the left column; the folders sit to its right and wrap inside that column, so nothing ever wraps under the label (Lucas, 2026-12-12) */
+.cfg-shared-row { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); column-gap: .75rem; align-items: start; }
+.cfg-shared-items { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
 .image-combo { position: relative; }
 .image-combo :deep(input) { padding-right: 2rem; }
 .image-clear { position: absolute; right: 0.55rem; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: var(--bs-secondary-color); padding: 0; line-height: 1; }

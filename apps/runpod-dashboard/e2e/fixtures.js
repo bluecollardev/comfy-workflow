@@ -213,9 +213,10 @@ const ENV_KEYS = { project: 'PROJECT_ROOT', plates: 'PLATES_ROOT', 'comfy-shared
 function mountsPayload(state) {
   const c = state.mounts.config
   const required = state.mounts.mode === 'prod' ? { project: true, plates: true, 'comfy-shared': true } : c.required || {}
-  // the core's mounts.platesFolder: the Plates folder when one is mapped, else ComfyUI-Shared/plates; `state.mounts.platesThere` says whether that default folder is on the disk
+  // the core's mounts.platesSources: the plates row is the mapped Plates folder alone; `plates_in_shared` is ComfyUI-Shared/plates (`state.mounts.platesThere`: whether it is on the disk) and `state.mounts.platesInRounds` the plates folders of rounds and shots
   const shared = (c.folders?.['comfy-shared'] || '').replace(/\/+$/, '')
-  const resolved = (key) => (key === 'plates' && !c.folders?.plates && shared ? { dir: `${shared}/plates`, from: 'comfy-shared', exists: !!state.mounts.platesThere } : { dir: c.folders?.[key] || '', from: c.folders?.[key] ? 'mapped' : '', exists: !!c.folders?.[key] })
+  const resolved = (key) => ({ dir: c.folders?.[key] || '', from: c.folders?.[key] ? 'mapped' : '', exists: key === 'plates' && state.mounts.platesFolderGone ? false : !!c.folders?.[key] })   // `state.mounts.platesFolderGone`: the mapped Plates folder is not on the disk
+  const inShared = { path: shared && `${shared}/plates` !== (c.folders?.plates || '').replace(/\/+$/, '') ? `${shared}/plates` : '', exists: !!state.mounts.platesThere, in_rounds: state.mounts.platesInRounds || 0 }
   const folders = Object.keys(CONTAINERS).map((key) => ({
     key, what: FOLDER_WHAT[key], mode: 'rw', required: !!required[key], local: resolved(key).dir, mapped: c.folders?.[key] || '', local_from: resolved(key).from, exists: resolved(key).exists,
     mirror: false, container: c.containers?.[key] || CONTAINERS[key], default_container: CONTAINERS[key], container_editable: key !== 'comfy-shared', env_key: ENV_KEYS[key], env_keys: [ENV_KEYS[key]],
@@ -227,8 +228,8 @@ function mountsPayload(state) {
   const env = Object.fromEntries(folders.filter((f) => f.env_key).map((f) => [f.env_key, f.container]))
   if (links.length) env.COMFY_LINKS = links.map((l) => `${l.path}=${l.target}`).join(';')
   const apDefault = { enabled: false, dry_run: true, window_minutes: 10, daily_cap: null, dry_run_first: true, targets: { s3: true, slack: false, tunnel: false } }
-  return { ...state.mounts, config: state.noAutoPublish ? c : { ...c, auto_publish: c.auto_publish || apDefault }, dry_run: !!c.dry_run || !!state.mounts.dryForced, dry_run_forced: !!state.mounts.dryForced, folders, links, require: Object.keys(required).filter((k) => required[k]),
-    local_env: Object.fromEntries(folders.filter((f) => f.env_key && f.local && (f.local_from !== 'comfy-shared' || f.exists)).map((f) => [f.env_key, f.local])),
+  return { ...state.mounts, config: state.noAutoPublish ? c : { ...c, auto_publish: c.auto_publish || apDefault }, dry_run: !!c.dry_run || !!state.mounts.dryForced, dry_run_forced: !!state.mounts.dryForced, folders, plates_in_shared: inShared, links, require: Object.keys(required).filter((k) => required[k]),
+    local_env: Object.fromEntries(folders.filter((f) => f.env_key && f.local).map((f) => [f.env_key, f.local])),
     preview: { env, ...(c.network_volume_id ? { network_volume_id: c.network_volume_id, volume_mount_path: c.mount_path } : {}), ...(c.network_volume_id && c.models_volume_id ? { models_volume_id: c.models_volume_id, models_volume_path: '/models-volume' } : {}) } }
 }
 
@@ -547,7 +548,7 @@ export async function mockApi(page, state) {
     if (path.startsWith('/autosync')) {
       const as = (state.autosync ||= { settings: {}, status: { paused: false, items: [] } })
       if (state.autosyncOld) return json({ detail: `no core call autosync.${path.slice(10) || 'get'}` }, 500)
-      const DEF = { enabled: false, pull: true, push: false, folders: true, approved_by: '' }
+      const DEF = { enabled: false, pull: true, push: false, approved_by: '' }
       // volume-level Auto sync (ADR-068): state.autosync.volumes = { volumeId: settings }, state.autosync.volumeItems = { volumeId: [status items] }
       if (path === '/autosync/volume' || path === '/autosync/volume/status') {
         as.volumes ||= {}

@@ -63,12 +63,12 @@ nothing about a machine is typed. Everything a runtime receives is derived:
 | a runtime on this PC (`launch.sh`, `compose.yml`) | `PROJECT_ROOT`, `PLATES_ROOT`, `COMFY_SHARED` set to the mapped folders (`GET /api/mounts/env`) | the mapping |
 | a pod | the same variables set to `/workspace/project`, `/workspace/plates`, `/workspace/comfy-shared`, plus one `COMFY_LINKS` entry per folder from the path the project's files name onto that place | the mapped project tree: the job files' `root:` line in `04_TRACKER/queue` (else the structure master's `Root:`), each shot's `02_SOURCE/SOURCES.csv` two levels above the eye folders, and `~/ComfyUI-Shared` beside the tree's home |
 
-The plates are the one folder that need not be mapped when ComfyUI-Shared is: on this PC they are
-`<ComfyUI-Shared>/plates` unless a Plates folder is mapped, which wins and is only needed when the plates
-live on another drive or folder (`PLATES_ROOT` then names the folder in use, the default one once it
-exists). A pod is the same either way, `/workspace/plates`, and the ComfyUI-Shared copy leaves the plates
-folder out when it is inside it ([ADR-095](./ADR-095-which-folders-sync-and-where.md), amendment
-2026-12-12).
+The plates need not be mapped when ComfyUI-Shared is: they are `<ComfyUI-Shared>/plates`, and a `plates` folder in a round or a shot
+below `workflows/` is that round's or shot's. A Plates folder mapped here is a second source, for plates that live on another drive or folder; it does
+not replace `<ComfyUI-Shared>/plates` (`PLATES_ROOT` for a runtime names one folder: the mapped one, else `<ComfyUI-Shared>/plates` once it exists).
+A pod is `/workspace/plates` for all of them, a round's and a shot's at their own path below it, `/workspace/plates/<project>/<round>/<shot>/`, and the
+ComfyUI-Shared copy leaves every plates folder inside it out of its own so nothing lands under `comfy-shared/`
+([ADR-095](./ADR-095-which-folders-sync-and-where.md), amendment 2026-12-13).
 
 Which folders are required is a mode question. `COMFY_MODE=prod` requires all
 three. In `dev`, the default, the panel's per-folder switches decide (none by

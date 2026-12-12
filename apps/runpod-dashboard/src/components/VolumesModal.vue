@@ -92,7 +92,7 @@
           </div>
         </div>
         <div v-if="v.models_only" v-show="!collapsed[v.id]" class="form-text mt-2 mb-0" data-testid="volume-models-only-note"><i class="fa-solid fa-cubes me-1"></i>{{ $t('volumes.modelsOnlyNoRules') }}</div>
-        <VolumeSyncRules v-else-if="volForms[v.id]" v-show="!collapsed[v.id]" :volume="v" :storages="sendStorages" :settings="volAuto[v.id] || null" :rules="rules" :form="volForms[v.id]" @changed="refreshRules" />
+        <VolumeSyncRules v-else-if="volForms[v.id]" v-show="!collapsed[v.id]" :volume="v" :storages="sendStorages" :settings="volAuto[v.id] || null" :rules="rulesView" :form="volForms[v.id]" @changed="refreshRules" @rule="setRule" />
       </div>
       </template>
       <template v-if="r.kind === 'storage'"><div v-for="s in [r.item]" :key="s.id" class="list-group-item" :class="{ 'vol-over': overId === s.id && dragId !== s.id, 'opacity-50': dragId === s.id }" data-testid="volume-storage" :data-id="s.id" @dragover="dragOver($event, s.id)" @drop.prevent="dropRow(s.id)">   <!-- an S3-compatible storage adapter: laid out like a volume row, read-only here -->
@@ -147,7 +147,7 @@
           </div>
         </div>
         <LocalFolders v-show="!collapsed.local" @changed="loadLocal" />
-        <LocalSyncRules v-show="!collapsed.local" :volumes="store.targets" :auto="volAuto" :forms="volForms" :rules="rules" :storages="storages" :storage-reason="storageSyncReason" @pull="syncBucket" @changed="refreshRules" />
+        <LocalSyncRules v-show="!collapsed.local" :volumes="store.targets" :auto="volAuto" :forms="volForms" :rules="rulesView" :storages="storages" :storage-reason="storageSyncReason" @pull="syncBucket" @changed="refreshRules" @rule="setRule" />
       </div>
       <div v-if="r.kind === 'bh'" class="list-group-item" :class="{ 'vol-over': overId === 'bh' && dragId !== 'bh', 'opacity-50': dragId === 'bh' }" data-testid="volume-bh" @dragover="dragOver($event, 'bh')" @drop.prevent="dropRow('bh')">   <!-- the BH exchange bucket: not a RunPod volume, read-only -->
         <div class="d-flex align-items-start gap-3">
@@ -173,7 +173,7 @@
 
     <template #footer>
       <div class="d-flex align-items-center gap-2 w-100">
-        <span v-if="windowSave.failed.value" class="small text-danger" data-testid="volumes-save-error">{{ $t('volumes.saveFailed') }}</span>
+        <span v-if="windowSave.failed.value" class="small text-danger" data-testid="volumes-save-error">{{ $t('volumes.saveFailed') }}<template v-if="ruleError"> {{ ruleError }}</template></span>
         <span v-else-if="windowSave.dirty.value" class="small text-warning" data-testid="volumes-unsaved">{{ $t('volumes.unsaved') }}</span>
         <span v-else-if="windowSave.saved.value" class="small text-success" data-testid="volumes-saved"><i class="fa-solid fa-check me-1"></i>{{ $t('volumes.saved') }}</span>
         <BButton class="ms-auto" variant="success" :disabled="windowSave.saving.value || !windowSave.dirty.value" data-testid="volumes-save" @click="windowSave.saveAll()">{{ $t('volumes.save') }}</BButton>
@@ -291,10 +291,10 @@ function watchUsage(s) {
 /** the events a storage receives from at least one volume, read from the per-event rules (docs/ADR-069), not from the storage's old `events` field */
 const usedEvents = (id) => ['generated', 'approved', 'published'].filter((e) => Object.values(rules.value || {}).some((r) => (r?.[e] || []).some((d) => d.type === 'storage' && d.id === id)))
 // Drag to order (docs: the storage cards' handle in the Storage tab works the same): volumes are kept in the configuration (so export and import carry them); storages go through storage.reorder, the Storage tab's own order.
-// ONE order for every row (volumes, storages, 'local' = This PC, 'bh' = the BH bucket): the configuration's volume order (volumes.getOrder / setOrder). Default: volumes, storages, This PC, BH.
+// ONE order for every row (volumes, storages, 'local' = This PC, 'bh' = the BH bucket): the configuration's volume order (volumes.getOrder / setOrder). Default: This PC first (it configures push and pull to the others), then the volumes (S3), the storages (Wasabi, your own), BH.
 const rowOrder = ref([])
 const rows = computed(() => {
-  const all = [...store.volumes.map((v) => ({ key: `volume:${v.id}`, id: v.id, kind: 'volume', item: v })), ...storages.value.map((x) => ({ key: `storage:${x.id}`, id: x.id, kind: 'storage', item: x })), { key: 'local', id: 'local', kind: 'local' }, ...(bh.value ? [{ key: 'bh', id: 'bh', kind: 'bh' }] : [])]
+  const all = [{ key: 'local', id: 'local', kind: 'local' }, ...store.volumes.map((v) => ({ key: `volume:${v.id}`, id: v.id, kind: 'volume', item: v })), ...storages.value.map((x) => ({ key: `storage:${x.id}`, id: x.id, kind: 'storage', item: x })), ...(bh.value ? [{ key: 'bh', id: 'bh', kind: 'bh' }] : [])]
   const pos = new Map(rowOrder.value.map((id, i) => [id, i]))
   return all.map((r, i) => ({ r, i })).sort((a, b) => (pos.has(a.r.id) ? pos.get(a.r.id) : 1e9) - (pos.has(b.r.id) ? pos.get(b.r.id) : 1e9) || a.i - b.i).map((x) => x.r)   // unlisted rows go after the listed ones in the default order; an id that is gone is ignored
 })
@@ -337,7 +337,30 @@ function dropRow(id) {
   rowOrder.value = moved(rows.value.map((r) => r.id), from, id)
   volumesAPI.setOrder(rowOrder.value).catch((e) => { store.error = e?.response?.data?.detail || e?.message || String(e) })
 }
-const rules = ref({})   // syncrules.all(): volume id | '*' -> { generated, approved, published }; every row reads this one state
+const rules = ref({})   // syncrules.all(): volume id | '*' -> { generated, approved, published }; the saved state
+// The rule ticks (Generated, Approved, Published: a volume's, a storage's, and Local PC's) are a draft until the window's one Save writes them (Lucas, 2026-12-12: if a form changes state, Save is enabled).
+// Every row reads `rulesView`: the saved rules with the draft laid over them.
+const ruleDraft = ref({}), ruleError = ref('')
+const norm = (l) => JSON.stringify([...(l || [])].map((d) => ({ type: d.type, ...(d.id ? { id: d.id } : {}) })).sort((a, b) => (a.type + (a.id || '')).localeCompare(b.type + (b.id || ''))))
+const savedList = (id, ev) => rules.value[id]?.[ev] ?? (storages.value.some((s) => s.id === id) ? undefined : rules.value['*']?.[ev]) ?? []   // a volume with no list of its own follows All Volumes; a storage has only its own
+function setRule(id, ev, next) {
+  const d = { ...ruleDraft.value }, k = `${id}|${ev}`
+  if (norm(next) === norm(savedList(id, ev))) delete d[k]; else d[k] = { id, ev, next }   // put back where it was: not a change
+  ruleDraft.value = d
+}
+const rulesView = computed(() => {
+  const out = {}; for (const [id, evs] of Object.entries(rules.value)) out[id] = { ...evs }
+  for (const { id, ev, next } of Object.values(ruleDraft.value)) (out[id] ||= {})[ev] = next
+  return out
+})
+windowSave.register(() => Object.keys(ruleDraft.value).length > 0, async () => {
+  ruleError.value = ''; let ok = true
+  for (const [k, { id, ev, next }] of Object.entries(ruleDraft.value)) {
+    try { await syncrulesAPI.set(id, ev, next); const d = { ...ruleDraft.value }; delete d[k]; ruleDraft.value = d } catch (e) { ok = false; ruleError.value = e?.response?.data?.detail || e?.message || String(e) }
+  }
+  await refreshRules()
+  return ok
+})
 async function refreshRules() {
   try { rules.value = (await syncrulesAPI.all()).rules || {} } catch { /* the rows keep what they had */ }
   try { setStorages((await storageAPI.list()).adapters) } catch { /* same */ }
@@ -361,7 +384,7 @@ async function loadLocal() {
   } catch { local.path = ''; local.free = null }
 }
 async function open() {
-  windowSave.reset(); for (const id of Object.keys(volForms)) { refill(id); volForms[id].error = ''; volForms[id].saved = false }   // what was discarded on close is gone
+  windowSave.reset(); ruleDraft.value = {}; ruleError.value = ''; for (const id of Object.keys(volForms)) { refill(id); volForms[id].error = ''; volForms[id].saved = false }   // what was discarded on close is gone
   store.load(); loadLocal(); refreshRules()
   volumesAPI.getOrder().then((o) => { rowOrder.value = o }).catch(() => { /* the usual order */ })
   panamaAPI.status().then((s) => { bh.value = s }).catch(() => { bh.value = null })   // no entry when the status cannot be read

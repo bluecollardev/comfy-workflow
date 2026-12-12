@@ -26,31 +26,31 @@ test('every row has a drag handle: volumes, storages, This PC and the BH bucket'
   const h = page.getByTestId('volume-drag-handle').first(); await expect(h).toHaveAttribute('aria-label', /order/i); await expect(h).toHaveAttribute('title', /.+/)
 })
 
-test('the default order: RunPod volumes, storages, This PC, then the BH exchange bucket last', async ({ page, api }) => {
+test('the default order: This PC first, then the RunPod volumes (S3), the storages (Wasabi, then your own), and the BH exchange bucket last', async ({ page, api }) => {
   await open(page, api)
-  expect(await rowIds(page)).toEqual(['vol1', 'vol2', 'wasabi', 'mine', 'local', 'bh'])
+  expect(await rowIds(page)).toEqual(['local', 'vol1', 'vol2', 'wasabi', 'mine', 'bh'])
 })
 
-test('any row can be dragged anywhere: This PC above the volumes, the BH row up, a volume below a storage; the one order is saved through the API and survives reopening', async ({ page, api }) => {
+test('any row can be dragged anywhere: This PC down below a storage, the BH row up, a volume below a storage; the one order is saved through the API and survives reopening', async ({ page, api }) => {
   await open(page, api)
-  await drag(page, page.getByTestId('local-drag-handle'), page.locator('[data-testid="volume"][data-id="vol1"]'))
-  await expect.poll(() => rowIds(page)).toEqual(['local', 'vol1', 'vol2', 'wasabi', 'mine', 'bh'])
+  await drag(page, page.getByTestId('local-drag-handle'), page.locator('[data-testid="volume-storage"][data-id="wasabi"]'))
+  await expect.poll(() => rowIds(page)).toEqual(['vol1', 'vol2', 'wasabi', 'local', 'mine', 'bh'])
   await drag(page, page.getByTestId('bh-drag-handle'), page.locator('[data-testid="volume-storage"][data-id="wasabi"]'))
-  await expect.poll(() => rowIds(page)).toEqual(['local', 'vol1', 'vol2', 'bh', 'wasabi', 'mine'])
+  await expect.poll(() => rowIds(page)).toEqual(['vol1', 'vol2', 'bh', 'wasabi', 'local', 'mine'])
   await drag(page, page.locator('[data-testid="volume"][data-id="vol1"]').getByTestId('volume-drag-handle'), page.locator('[data-testid="volume-storage"][data-id="wasabi"]'))
-  await expect.poll(() => rowIds(page)).toEqual(['local', 'vol2', 'bh', 'wasabi', 'vol1', 'mine'])
-  await expect.poll(() => api.state.volumeOrder).toEqual(['local', 'vol2', 'bh', 'wasabi', 'vol1', 'mine']); expect(api.state.volumeOrderCalls).toHaveLength(3)
+  await expect.poll(() => rowIds(page)).toEqual(['vol2', 'bh', 'wasabi', 'vol1', 'local', 'mine'])
+  await expect.poll(() => api.state.volumeOrder).toEqual(['vol2', 'bh', 'wasabi', 'vol1', 'local', 'mine']); expect(api.state.volumeOrderCalls).toHaveLength(3)
   expect(await page.evaluate(() => localStorage.getItem('runpod-manager.volume-order'))).toBeNull()
   await page.reload(); await openVolumes(page)
-  await expect.poll(() => rowIds(page)).toEqual(['local', 'vol2', 'bh', 'wasabi', 'vol1', 'mine'])
+  await expect.poll(() => rowIds(page)).toEqual(['vol2', 'bh', 'wasabi', 'vol1', 'local', 'mine'])
 })
 
 test('storage rows no longer call storage.reorder (the Storage tab keeps its own order); ids that are gone are ignored and unlisted rows go after the listed ones', async ({ page, api }) => {
   api.state.volumeOrder = ['gone', 'bh', 'vol2']
   await open(page, api)
-  await expect.poll(() => rowIds(page)).toEqual(['bh', 'vol2', 'vol1', 'wasabi', 'mine', 'local'])
+  await expect.poll(() => rowIds(page)).toEqual(['bh', 'vol2', 'local', 'vol1', 'wasabi', 'mine'])
   await drag(page, page.locator('[data-testid="volume-storage"][data-id="mine"]').getByTestId('storage-row-drag-handle'), page.locator('[data-testid="volume-storage"][data-id="wasabi"]'))
-  await expect.poll(() => rowIds(page)).toEqual(['bh', 'vol2', 'vol1', 'mine', 'wasabi', 'local'])
+  await expect.poll(() => rowIds(page)).toEqual(['bh', 'vol2', 'local', 'vol1', 'mine', 'wasabi'])
   expect(calls(api, 'order')).toHaveLength(0)
 })
 
@@ -59,6 +59,6 @@ test('a core without volume order: the drag still works for this session and not
   const errors = []; page.on('pageerror', (e) => errors.push(e.message))
   await open(page, api)
   await drag(page, page.locator('[data-testid="volume"][data-id="vol2"]').getByTestId('volume-drag-handle'), page.locator('[data-testid="volume"][data-id="vol1"]'))
-  await expect.poll(() => rowIds(page)).toEqual(['vol2', 'vol1', 'wasabi', 'mine', 'local', 'bh'])
+  await expect.poll(() => rowIds(page)).toEqual(['local', 'vol2', 'vol1', 'wasabi', 'mine', 'bh'])
   expect(errors).toEqual([])
 })

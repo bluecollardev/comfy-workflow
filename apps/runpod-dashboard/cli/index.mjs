@@ -216,7 +216,7 @@ const SYNC = {
   only: { kind: 'str', default: '', meta: 'KEYS', help: 'comma list of folder keys: project, plates, comfy-shared, workflows' },
   plates: { kind: 'bool', help: 'include the plates (client material)' },
   shared: { kind: 'str', default: '', meta: 'DIRS', help: 'which ComfyUI-Shared folders to send: a comma list of input, models, output, workflows (default: the configuration\'s; output is not in it)' },
-  'approved-by': { kind: 'str', default: '', meta: 'NAME', help: 'who said yes to copying plates off this PC; required with --plates' },
+  'approved-by': { kind: 'str', default: '', meta: 'NAME', help: 'who said yes to copying plates off this PC; required with --plates, and for the plates inside ComfyUI-Shared (its plates folder, the plates folders of rounds and shots) to go with comfy-shared to /workspace/plates' },
   'skip-renders': { kind: 'bool', help: "leave the shots' 05_TEMPS, 06_REVIEW and 07_DELIVER behind" },
   'skip-tests': { kind: 'bool', help: "leave Binc's 80_TEST-BUCKET behind" },
   existing: { kind: 'str', default: 'update', meta: 'MODE', help: 'a file already on the pod: update (send what changed; default), size (skip the same name and size), checksum (skip identical content), replace (send everything again)' },
@@ -233,9 +233,12 @@ async function sync(core, argv) {
   const bad = chosen.filter((d) => !['input', 'models', 'output', 'workflows'].includes(d))
   if (bad.length) fail(`--shared: unknown folder ${bad.join(', ')} (input, models, output, workflows)`)
   if (!['update', 'size', 'checksum', 'replace'].includes(o.existing)) fail(`--existing: ${o.existing} is not one of update, size, checksum, replace`)
-  const steps = core.sync.plan(cfg, csv(o.only), o.plates, (m) => console.error(m))
+  // docs/ADR-095 amendment 2026-12-13: the plates inside ComfyUI-Shared ride with it when this push has a name and their switch is on; without a name they stay out, with a word
+  const named = !!o['approved-by'].trim(), ride = named && cfg.sync_folders?.[core.mounts.SHARED_PLATES_KEY] !== false
+  if (!named && cfg.sync_folders?.[core.mounts.SHARED_PLATES_KEY] !== false) { const found = core.sync.platesFound(cfg); if (found.length) console.error(`skip ${core.mounts.SHARED_PLATES_KEY}: the plates inside ComfyUI-Shared (${found.join(', ')}) are client material and go with a named yes: give --approved-by`) }
+  const steps = core.sync.plan(cfg, csv(o.only), o.plates, (m) => console.error(m), ride)
     .filter((s) => s.key !== 'workflows' || chosen.includes('workflows'))
-    .map((s) => (s.key === 'comfy-shared' ? { ...s, exclude: ['input', 'models', 'output', 'workflows'].filter((d) => !chosen.includes(d)).map((d) => `/${d}/`) }
+    .map((s) => (s.key === 'comfy-shared' ? { ...s, exclude: [...(s.exclude || []), ...['input', 'models', 'output', 'workflows'].filter((d) => !chosen.includes(d)).map((d) => `/${d}/`)] }   // the plan's own (the plates inside it) stay
       : s.key === 'project' ? { ...s, exclude: [...(o['skip-renders'] ? ['05_TEMPS/', '06_REVIEW/', '07_DELIVER/'] : []), ...(o['skip-tests'] ? ['/80_TEST-BUCKET/'] : [])] } : s))
   if (!steps.length) { console.error('nothing to copy'); return 1 }
   if (o.plates) console.log(`plates approved by ${o['approved-by'].trim()}`)

@@ -39,6 +39,7 @@ import { CoreError, bad } from './errors.js'
 import * as idle from './idle.js'
 import * as modelsonly from './modelsonly.js'
 import * as mounts from './mounts.js'
+import * as platestree from './platestree.js'
 import * as podconfigs from './podconfigs.js'
 import * as podvolume from './podvolume.js'
 import * as rp from './runpod.js'
@@ -59,7 +60,7 @@ import { SHARED_TEMP } from './paths.js'
 /** The subfolders of ComfyUI-Shared a push can carry: ComfyUI's input, its models, what pods write (output) and the graphs. */
 export const SHARED_DIRS = mounts.SYNC_SHARED
 export interface SyncRequest {
-  pod_id: string; direction: 'push' | 'pull'; only?: string[]; plates?: boolean; approved_by?: string; skip_renders?: boolean; skip_tests?: boolean; existing?: sync.Existing
+  pod_id: string; direction: 'push' | 'pull'; only?: string[]; plates?: boolean; approved_by?: string; /** the person's own yes to the plates INSIDE ComfyUI-Shared going with this push (the Sync window's Start; docs/ADR-095 amendment 2026-12-13). MCP and CLI never set it: they give `approved_by`. It is not a yes to a removal (that stays `approved_by`). */ plates_inside_yes?: boolean; skip_renders?: boolean; skip_tests?: boolean; existing?: sync.Existing
   /** A push of ComfyUI-Shared: which of SHARED_DIRS go up. Left out, the pod's own configuration decides (else the Default Configuration's `sync_shared`); the app's confirmation sends the choice shown. Anything else in the folder always goes. */
   shared?: string[]
   /** Folders or files this push leaves out, for this run (rsync patterns relative to each step's local root: `/X/` the top-level folder, `X/` folders anywhere, `X` anything named X); added to the configuration's `sync_exclude`. Only ever removes things from a push. */
@@ -143,6 +144,7 @@ export function validatePaths(paths: unknown): string[] {
     if (p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.includes('\\') || /[\u0000-\u001f]/.test(p) || p.endsWith('/') || p.split('/').some((x) => x === '..' || x === '.' || x === '')) throw bad(`Not a path inside ComfyUI-Shared: ${p.slice(0, 80)}`)
     const top = p.split('/')[0]
     if (!(SHARED_DIRS as readonly string[]).includes(top) || p === top) throw bad(`${p.slice(0, 80)} is not in a ComfyUI-Shared folder a sync carries (${SHARED_DIRS.join(', ')})`)
+    if (platestree.INSIDE.test(p)) throw bad(`${p.slice(0, 80)} is in a plates folder of a round or shot: plates go to the volume's /workspace/plates with a push of folders (Sync), never by file path`)
     if (p.split('/').some((seg) => excluded(seg))) continue
     out.add(p)
   }
@@ -187,19 +189,27 @@ export function planFor(request: SyncRequest, warn: (msg: string) => void = () =
   }
   if (req.direction === 'pull') return outside(sync.pullPlan(cfg, sync.listShots(cfg.folders.project || ''), only, warn))
   if (req.plates && !req.approved_by?.trim()) throw bad('Plates leaving this PC need a named yes: give approved_by (shared/governance/policy/agent-permissions.md)')
-  let steps = sync.plan(cfg, only, !!req.plates, warn)
+  // docs/ADR-095 amendment 2026-12-13: the plates INSIDE ComfyUI-Shared (its plates folder, the plates folders of rounds and shots) go with its sync, to /workspace/plates, unless their switch on the Local PC card is off.
+  // MCP and CLI callers keep the named yes: without approved_by they are left out, with a word. The Sync window sends `plates_inside_yes` (the click on Start is the yes; it is not the yes to a removal).
+  const sf = cfg.sync_folders ?? {}, rideOn = sf[mounts.SHARED_PLATES_KEY] !== false || only.has(mounts.SHARED_PLATES_KEY), named = !!req.approved_by?.trim() || req.plates_inside_yes === true
+  let steps = sync.plan(cfg, only, !!req.plates, warn, rideOn && named)
+  if (rideOn && !named && steps.some((s) => s.key === 'comfy-shared')) {
+    const found = sync.platesFound(cfg)
+    if (found.length) warn(`skip ${mounts.SHARED_PLATES_KEY}: the plates inside ComfyUI-Shared (${found.join(', ')}) are client material and go with a named yes: give approved_by`)
+  }
   if (!only.size) {   // no folders named in the request: the Local PC card's switches decide (sync_folders; a folder not listed keeps its default)
-    const sf = cfg.sync_folders ?? {}, on = (k: string) => sf[k] !== false
+    const on = (k: string) => sf[k] !== false
     steps = steps.filter((s) => on(s.key === 'workflows' ? 'comfy-shared' : s.key))
     const extra = mounts.folderRows(cfg).filter((r) => r.custom && sf[r.key] === true).map((r) => r.key)
     if (extra.length) steps = [...steps, ...sync.plan(cfg, new Set(extra), false, warn).filter((s) => extra.includes(s.key))]
   }
-  // docs/ADR-095: a copy before a run, or with folders of its own, never takes the plates along inside another folder without their yes
-  const plates = mounts.platesFolder(cfg).dir   // the mapped Plates folder, else ComfyUI-Shared/plates
-  if (plates && !req.plates && (req.strict || req.folders)) for (const s of steps) {
-    const below = sync.platesBelow(cfg, s.local)
-    if (below && s.exclude?.includes(`/${below}/`)) continue   // the plates folder inside ComfyUI-Shared: that step leaves it out (sync.plan), so nothing of it goes with the yes missing
-    if (s.key !== 'plates' && (mounts.within(plates, s.local) || mounts.within(s.local, plates))) throw bad(`${s.key} (${s.local}) and plates (${plates}) are inside one another: copying it would send plates without their named yes. Tick plates and give the yes, or point the two folders apart.`)
+  // docs/ADR-095: a copy before a run, or with folders of its own, never takes the custom Plates folder along inside another folder without its yes
+  const custom = mounts.platesSources(cfg).custom
+  if (custom && !req.plates && (req.strict || req.folders)) for (const s of steps) {
+    if (s.key === 'plates' || s.key.startsWith(mounts.SHARED_PLATES_KEY)) continue
+    const below = sync.platesBelow({ custom, shared: '', rounds: [] }, s.local)[0]
+    if (below && s.exclude?.includes(`/${below}/`)) continue   // the Plates folder inside ComfyUI-Shared: that step leaves it out (sync.plan), so nothing of it goes with the yes missing
+    if (mounts.within(custom, s.local) || mounts.within(s.local, custom)) throw bad(`${s.key} (${s.local}) and plates (${custom}) are inside one another: copying it would send plates without their named yes. Tick plates and give the yes, or point the two folders apart.`)
   }
   // the graphs step puts the repo's workflows into ComfyUI-Shared/workflows: unchecked, it goes too
   return req.shared && !req.shared.includes('workflows') ? steps.filter((s) => s.key !== 'workflows') : steps
@@ -217,12 +227,12 @@ export const effectiveExcludes = (req: Pick<SyncRequest, 'pod_id' | 'exclude'>):
 /** Whether this push also removes what the patterns match on the volume: the request's choice, else the pod's own configuration, else the Default's. */
 export const wantsDelete = (req: Pick<SyncRequest, 'pod_id' | 'delete_excluded' | 'direction' | 'paths' | 'existing'>): boolean => req.direction === 'push' && req.existing !== 'keep' && !req.paths && !String(req.pod_id ?? '').startsWith(STORAGE_ONLY) && (req.delete_excluded ?? podconfigs.get(req.pod_id)?.sync_exclude_delete ?? mounts.load().sync_exclude_delete ?? false)
 export const excludesFor = (req: SyncRequest, step: sync.Step, graphsViaOwnStep = false): string[] => {
-  if (req.direction !== 'push') return []
+  if (req.direction !== 'push') return [...(step.exclude ?? [])]   // a pull leaves out only what the plan itself says: the parts of /workspace/plates that come down into a round's or a shot's plates folder instead
   const out: string[] = []
   if (req.skip_renders && step.key === 'project') out.push(...RENDER_DIRS.map((d) => `${d}/`))
   if (req.skip_tests && step.key === 'project') out.push(`/${TEST_DIR}/`)
   if (step.key === 'comfy-shared') out.push(`/${SHARED_TEMP}/`)   // temp/ (staged Panama rounds, scratch) stays on this PC
-  out.push(...(step.exclude ?? []))   // what the plan itself leaves out of this step: the plates folder when it is inside ComfyUI-Shared (it goes to /workspace/plates, with its own yes, never as comfy-shared/plates)
+  out.push(...(step.exclude ?? []))   // what the plan itself leaves out of this step: every plates folder inside ComfyUI-Shared (they go to /workspace/plates as steps of their own, never as comfy-shared/plates)
   if (step.key === 'comfy-shared' && graphsViaOwnStep && !out.includes('/workflows/')) out.push('/workflows/')   // the graphs step already pushes that folder (from the mapped ComfyUI-Shared): not twice
   if (!req.paths) out.push(...effectiveExcludesFor(req, step.key))   // what the person leaves out of THIS step: the configuration's lists (global, this folder's) and this run's
   if (step.key === 'comfy-shared' && req.shared) out.push(...SHARED_DIRS.filter((d) => !req.shared!.includes(d)).map((d) => `/${d}/`))
@@ -362,6 +372,8 @@ export async function transportFor(podId: string, client?: rp.RunPodClient): Pro
  *  subfolders on the pod), then each top-level directory that the excludes do not drop. A folder that cannot be read is one stream. */
 export interface Stream { name: string; local: string; remote: string; shallow: boolean }
 export const excluded = (name: string) => sync.EXCLUDE.some((p) => new RegExp('^' + p.replace(/\/$/, '').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$').test(name))
+/** The patterns one sub-stream (a top-level folder of the step) takes: the unanchored ones, and the anchored ones below that folder, rooted at it (`/workflows/a/b/plates/` for the stream `workflows` is `/a/b/plates/`). A top-level `/NAME/` is dealt with by leaving that stream out (streamsOf). */
+export const streamExcludes = (exclude: string[], name: string): string[] => exclude.flatMap((e) => (!e.startsWith('/') ? [e] : e.startsWith(`/${name}/`) && e.length > name.length + 2 ? [e.slice(name.length + 1)] : []))
 export function streamsOf(local: string, remote: string, exclude: string[] = []): Stream[] {
   const root: Stream = { name: '.', local, remote, shallow: true }
   try {
@@ -512,7 +524,7 @@ export async function s3Plan(req: SyncRequest, transport: Transport, step: sync.
 
 /** The commands for a step on a transport, given the run's progress flag. */
 function commandFor(req: SyncRequest, transport: Transport, step: sync.Step, mountPath: string, o: sync.RsyncOptions, local = step.local, remote = step.remote): string[] {
-  if (transport.kind === 's3') return req.direction === 'push' ? sync.s3Cmd(step.local, transport.volume!, step.remote, { mountPath, exclude: o.exclude }) : sync.s3PullCmd(transport.volume!, step.remote, step.local, { mountPath })
+  if (transport.kind === 's3') return req.direction === 'push' ? sync.s3Cmd(step.local, transport.volume!, step.remote, { mountPath, exclude: o.exclude }) : sync.s3PullCmd(transport.volume!, step.remote, step.local, { mountPath, exclude: o.exclude })
   const ro = req.existing && req.existing !== 'update' ? { ...o, existing: req.existing } : o   // SSH only: the S3 copy (aws s3 cp) has no such choice
   return req.direction === 'push' ? sync.rsyncCmd(local, transport.host!, transport.port!, remote, ro) : sync.rsyncPullCmd(transport.host!, transport.port!, remote, local, ro)
 }
@@ -655,22 +667,21 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
   const dry = mounts.dryRun(mounts.load())
   if (req.direction === 'push' && !req.paths && !dry) {   // a step whose local folder is not there is skipped with a word, never a failed run
     const keep: sync.Step[] = []
-    const byDefault = mounts.platesFolder(cfg).from === 'comfy-shared'   // nobody mapped the Plates folder: ComfyUI-Shared/plates is only where they are looked for, so it not being there is a word, never a failed run (not even a strict one)
     for (const st of steps) {
       if (await isDirAsync(st.local)) keep.push(st)
-      else if (req.strict && !(st.key === 'plates' && byDefault)) throw bad(`${st.key}: ${st.local} does not exist on this PC`)
-      else { const why = `${st.local} does not exist on this PC${st.key === 'plates' && byDefault ? ' (no Plates folder is mapped, so ComfyUI-Shared/plates is looked for)' : ''}`; send({ kind: 'warning', code: 'skipped', key: st.key, reason: why, text: `Skipped ${st.key}: ${why}` }) }
+      else if (req.strict) throw bad(`${st.key}: ${st.local} does not exist on this PC`)
+      else { const why = `${st.local} does not exist on this PC`; send({ kind: 'warning', code: 'skipped', key: st.key, reason: why, text: `Skipped ${st.key}: ${why}` }) }
     }
     steps = keep
     if (!steps.length) throw bad('Nothing to copy: none of the chosen folders exists on this PC')
   }
   if (req.direction === 'pull' && !req.paths && !dry) {   // a pull of the plates into ComfyUI-Shared/plates makes that folder when it is not there yet; never when ComfyUI-Shared itself is gone (an unplugged drive is not rebuilt on this disk)
-    const st = steps.find((x) => x.key === 'plates')
-    if (st && mounts.platesFolder(cfg).from === 'comfy-shared' && !(await isDirAsync(st.local))) {
+    const st = steps.find((x) => x.key === mounts.SHARED_PLATES_KEY)   // the pull's home when no Plates folder is mapped
+    if (st && !(await isDirAsync(st.local))) {
       if (await isDirAsync(dirname(st.local.replace(/\/+$/, '')))) { await mkdir(st.local, { recursive: true }); send({ kind: 'line', text: `Made the folder ${st.local}` }) }
       else {
         const why = `${dirname(st.local.replace(/\/+$/, ''))} (ComfyUI-Shared) is not there on this PC: is its drive connected?`
-        send({ kind: 'warning', code: 'skipped', key: 'plates', reason: why, text: `Skipped plates: ${why}` })
+        send({ kind: 'warning', code: 'skipped', key: st.key, reason: why, text: `Skipped plates: ${why}` })
         steps = steps.filter((x) => x !== st)
         if (!steps.length) throw bad(`Nothing to copy: ${why}`)
       }
@@ -849,7 +860,7 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
         if (folderSsh && !(parts && parts.length > 1)) send({ kind: 'line', key: step.key, streams: Math.max(1, Math.min(parallel, streams.length - 1 || 1)), text: `${streams.length} folder stream(s), up to ${parallel} at a time` })
         const one = async (u: Stream) => {
           if (signal.aborted) return
-          const cmd = commandFor(req, transport, step, mountPath, { progress, verbose: true, exclude: u.name === '.' ? exclude : exclude.filter((e) => !e.startsWith('/')), shallow: u.shallow }, u.local, u.remote)
+          const cmd = commandFor(req, transport, step, mountPath, { progress, verbose: true, exclude: u.name === '.' ? exclude : streamExcludes(exclude, u.name), shallow: u.shallow }, u.local, u.remote)
           send({ kind: 'line', key: step.key, stream: u.name === '.' ? undefined : u.name, text: '$ ' + cmd.map((c) => (/\s/.test(c) ? JSON.stringify(c) : c)).join(' ') })
           const s = tally.stream(u.name)
           codes.push(await exec(cmd, (text) => { watch(text); s.line(text) }, signal, env))
