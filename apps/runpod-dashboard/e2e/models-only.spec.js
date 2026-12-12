@@ -114,19 +114,19 @@ test.describe('Models Only: absent from every destination list, present again wh
     const local = page.getByTestId('local-sync-rules')
     await local.getByTestId('collapsible-toggle').first().click()
     const rows = (id) => ({ pull: local.locator(`[data-testid="local-onchange-pull"][data-id="${id}"]`), events: local.locator(`[data-testid="local-receives"][data-id="${id}"]`), push: local.locator(`[data-testid="local-sends"][data-id="${id}"]`) })
-    for (const id of ['vol1', 'vol2']) { const r = rows(id); await expect(r.pull).toHaveCount(1); await expect(r.events).toHaveCount(1); await expect(r.push).toHaveCount(1); await expect(r.push.getByTestId('volume-autosync-push')).toHaveCount(1); await expect(r.push.getByTestId('volume-autosync-folders')).toHaveCount(1) }
-    await expect(rows('vol2').pull).toContainText('Pull from scratch'); await expect(rows('vol2').push).toContainText('Push to scratch'); await expect(rows('vol2').push.getByTestId('volume-autosync-folders')).toBeVisible()
+    for (const id of ['vol1', 'vol2']) { const r = rows(id); await expect(r.pull).toHaveCount(1); await expect(r.events).toHaveCount(1); await expect(r.push).toHaveCount(1); await expect(r.push.getByTestId('volume-autosync-push')).toHaveCount(1) }
+    await expect(rows('vol2').pull).toContainText('Pull from scratch'); await expect(rows('vol2').push).toContainText('Push to scratch'); await expect(rows('vol2').push.getByTestId('volume-autosync-push')).toBeVisible()
     await vrow(page, 'vol2').getByTestId('volume-models-only').click()
     await expect(vrow(page, 'vol2').getByTestId('volume-models-only-badge')).toBeVisible()
     const m = rows('vol2')
     await expect(m.pull).toHaveCount(0); await expect(m.events).toHaveCount(0); await expect(m.push).toHaveCount(0)   // Pull from, the event ticks, Push to
     await expect(local.locator('[data-id="vol2"]')).toHaveCount(0)
     await expect(local.getByText('Pull from scratch')).toHaveCount(0); await expect(local.getByText('Push to scratch')).toHaveCount(0)
-    await expect(local.locator('[data-testid="volume-autosync-folders"]')).toHaveCount(1)   // only vol1's Mapped Folders Too is left
+    await expect(local.locator('[data-testid="volume-autosync-push"]')).toHaveCount(1)   // only vol1's Push switch is left
     for (const k of ['pull', 'events', 'push']) await expect(rows('vol1')[k]).toHaveCount(1)
     await vrow(page, 'vol2').getByTestId('volume-models-only').click()
     for (const k of ['pull', 'events', 'push']) await expect(rows('vol2')[k]).toHaveCount(1)
-    await expect(local.locator('[data-testid="volume-autosync-folders"]')).toHaveCount(2)
+    await expect(local.locator('[data-testid="volume-autosync-push"]')).toHaveCount(2)
   })
 
   test('a volume that is already marked when the window opens has no Pull from row, and the other volume\'s row stays', async ({ page, api }) => {

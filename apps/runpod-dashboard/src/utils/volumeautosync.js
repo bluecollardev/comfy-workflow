@@ -8,7 +8,7 @@ import { t } from '../i18n'
 export const blankForm = () => ({ enabled: false, pull: false, push: false, folders: true, approved_by: '', saving: false, saved: false, error: '' })
 export function fillForm(form, s) {
   const x = s || {}
-  form.enabled = !!x.enabled; form.pull = !!x.enabled && x.pull !== false; form.push = !!x.enabled && !!x.push; form.folders = x.folders !== false && x.plates !== false   // the other mapped folders ride with Push (ADR-074), on unless switched off
+  form.enabled = !!x.enabled; form.pull = !!x.enabled && x.pull !== false; form.push = !!x.enabled && !!x.push; form.folders = true   // there is no Mapped Folders Too switch any more (Lucas, 2026-12-12): which folders go with Push is the Folders list's (Local PC > Folders); the flag stays on
   form.approved_by = x.approved_by || (() => { try { return localStorage.getItem('runpod-manager.approved-by') || '' } catch { return '' } })()
 }
 export function setFlag(form, flag, on) {

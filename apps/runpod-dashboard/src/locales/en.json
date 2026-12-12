@@ -2696,13 +2696,11 @@
     "localPullHelp": "What arrives at This PC: tick the events whose files come down to ComfyUI-Shared (outputs into your Output Folder when one is set), from a volume or a bucket. The app has to be open when the event happens.",
     "onChange": "Auto Sync (On Change)",
     "onChangePushHelp": "New and changed files in output go to the destinations ticked below, This PC and storages alike.",
-    "foldersToo": "Mapped Folders Too",
-    "foldersHelp": "With Push on, every other mapped folder (plates, project, custom) also goes up: once when this starts, then after a minute without changes. Additive, only what the volume lacks.",
     "onChangeFrom": "Pull from {name}",
     "localPushOn": "Auto Sync (When a Mapped Folder Changes)",
     "localPullOn": "Auto Sync (When a Volume Changes)",
     "localPullWhat": "Switch a volume on, then tick the events whose files come down to ComfyUI-Shared. With none ticked nothing comes down.",
-    "localPushWhat": "ComfyUI-Shared: input and workflows by default; output and models are not pushed. With Mapped Folders Too: also plates, project and custom folders.",
+    "localPushWhat": "ComfyUI-Shared: input and workflows by default; output and models are not pushed. Plates, the project and custom folders go when their switch under Folders is on, once when Push starts and then after a minute without changes.",
     "onChangeTo": "Push to {name}",
     "saveInPush": "switch it off here, then Save under Push",
     "saveInPull": "saved with the name and Save under Pull",
@@ -2892,8 +2890,8 @@
     "syncAuto": "Auto sync is on",
     "syncEvents": "Syncs on events only, not auto",
     "toTicked": "To everything ticked below",
-    "onChangeNowhere": "Nothing is ticked below, so nothing is sent.",
-    "onChangeNotTicked": "This PC is not ticked for this volume, so nothing comes down."
+    "onChangeNowhere": "Auto Sync is on, but no destination is ticked below (a storage or Local PC), so nothing is sent. Tick at least one, or switch Auto Sync off.",
+    "onChangeNotTicked": "Auto Sync is on for this volume, but none of Generated, Approved or Published is ticked here, so no files come down. Tick at least one, or switch Auto Sync off."
   },
   "syncs": {
     "title": "Syncs",
