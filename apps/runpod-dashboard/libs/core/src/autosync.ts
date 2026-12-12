@@ -347,7 +347,12 @@ async function cycle(podId: string, mode: Mode): Promise<void> {
         try { journal.sharedPath(f.path) } catch { return }
         const loc = await deps.stat(hereOf(podId, root, f.path))
         if (!loc) { toPull.push(f); return }
-        if (loc.size === f.bytes) { synced[f.path] = { size: loc.size, mtime: loc.mtimeMs, remote_size: f.bytes, remote_modified: f.modified }; return }   // already here
+        if (loc.size === f.bytes) {
+          // the same size is not the same file: a graph edited on the volume to the same size (one digit changed). The volume's own time says it was written since the last sync and this PC's copy is as last synced: bring it down. (Never when this PC's copy changed too: that is not decided by a time.)
+          const was = manifest[f.path]
+          if (was && f.modified && was.remote_modified && f.modified !== was.remote_modified && was.remote_size === f.bytes && loc.size === was.size && Math.abs(loc.mtimeMs - was.mtime) <= 2000) { toPull.push(f); return }
+          synced[f.path] = { size: loc.size, mtime: loc.mtimeMs, remote_size: f.bytes, remote_modified: f.modified }; return   // already here
+        }
         const m = manifest[f.path]
         if (!m) { conflicts.push({ path: f.path, reason: 'It exists here with a different size and was never synced, so neither copy is known to be newer.' }); return }
         const localChanged = loc.size !== m.size || Math.abs(loc.mtimeMs - m.mtime) > 2000

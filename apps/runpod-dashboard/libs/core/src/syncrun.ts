@@ -479,7 +479,7 @@ const LS_DIRS_MAX = 4000
 /** Steps whose whole-tree listing timed out: the next plan goes straight to listing the local folders one by one. */
 const slowListing = new Set<string>()
 /** List the target one folder level at a time, only the folders this PC has files in (a pod's renders and caches below the step are never read). null: too many folders or a listing failed. */
-async function listByDirs(transport: Transport, step: sync.Step, mountPath: string, files: { rel: string; size: number }[], signal: AbortSignal, exec: Exec, env: NodeJS.ProcessEnv, progress?: (text: string) => void): Promise<Map<string, number> | null> {
+async function listByDirs(transport: Transport, step: sync.Step, mountPath: string, files: { rel: string; size: number }[], signal: AbortSignal, exec: Exec, env: NodeJS.ProcessEnv, progress?: (text: string) => void, times?: Map<string, number>): Promise<Map<string, number> | null> {
   const dirs = [...new Set(files.map((f) => (f.rel.includes('/') ? f.rel.slice(0, f.rel.lastIndexOf('/')) : '')))]
   if (dirs.length > LS_DIRS_MAX) return null
   const out = new Map<string, number>(); let next = 0, done = 0, bad = false
@@ -489,7 +489,8 @@ async function listByDirs(transport: Transport, step: sync.Step, mountPath: stri
       const lines: string[] = []
       const code = await exec(sync.s3LsDirCmd(transport.volume!, step.remote, dir, { mountPath }), (l) => lines.push(l), signal, env)
       if (code !== 0 && !(code === 1 && !lines.some((l) => l.trim()))) { bad = true; return }
-      for (const [k, v] of s3skip.parseLs(lines, '')) out.set(dir ? `${dir}/${k}` : k, v)
+      const t = times ? new Map<string, number>() : undefined
+      for (const [k, v] of s3skip.parseLs(lines, '', t)) { const key = dir ? `${dir}/${k}` : k; out.set(key, v); if (t?.has(k)) times!.set(key, t.get(k)!) }
       if (progress && ++done % 20 === 0) progress(`Listing what ${step.key} already has on the target: folder ${done.toLocaleString('en-US')} of ${dirs.length.toLocaleString('en-US')}`)
     }
   }
@@ -506,6 +507,7 @@ export async function s3Plan(req: SyncRequest, transport: Transport, step: sync.
     if (req.existing === 'replace' || !transport.volume) return { counts: all }
     const slowKey = `${transport.volume.id}|${transport.volume.prefix ?? ''}|${step.remote}`
     let remote: Map<string, number> | null = null
+    const times = new Map<string, number>()   // when each of the target's files was last written (a small file edited to the same size is told by it)
     if (!slowListing.has(slowKey)) {
       const lines: string[] = [], ac = new AbortController(), onAbort = () => ac.abort(), timer = setTimeout(() => ac.abort(), LS_TIMEOUT_MS)
       signal.addEventListener('abort', onAbort, { once: true })
@@ -513,11 +515,11 @@ export async function s3Plan(req: SyncRequest, transport: Transport, step: sync.
       try { code = await exec(sync.s3LsCmd(transport.volume, step.remote, { mountPath }), (l) => { lines.push(l); if (progress && lines.length % 500 === 0) progress(`Listing what ${step.key} already has on the target: ${n(lines.length)} file(s) so far`) }, ac.signal, env) } finally { clearTimeout(timer); signal.removeEventListener('abort', onAbort) }
       if (signal.aborted) return { counts: {} }
       if (ac.signal.aborted) slowListing.add(slowKey)   // too slow: from now on list only the folders this PC has
-      else if (code === 0 || (code === 1 && !lines.some((l) => l.trim()))) remote = s3skip.parseLs(lines, sync.s3KeyPrefix(transport.volume, step.remote, { mountPath }))   // an empty prefix answers 1 with no output
+      else if (code === 0 || (code === 1 && !lines.some((l) => l.trim()))) remote = s3skip.parseLs(lines, sync.s3KeyPrefix(transport.volume, step.remote, { mountPath }), times)   // an empty prefix answers 1 with no output
     }
-    if (!remote) { remote = await listByDirs(transport, step, mountPath, files, signal, exec, env, progress); if (signal.aborted) return { counts: {} } }
+    if (!remote) { remote = await listByDirs(transport, step, mountPath, files, signal, exec, env, progress, times); if (signal.aborted) return { counts: {} } }
     if (!remote) return { counts: all, note: keep ? `${step.key}: the target's files could not be listed, so nothing of it is sent (it could overwrite)` : `${step.key}: the target's files could not be listed, so every file is sent` }
-    const sp = s3skip.plan(files, remote, undefined, keep)
+    const sp = s3skip.plan(files, remote, undefined, keep, times)
     return { counts: sp.per_file ? { total_files: sp.send.length, total_bytes: sp.send.reduce((a, f) => a + f.size, 0), scanned_files: scanned } : all, skip: sp }
   } catch { return { counts: {} } }
 }
@@ -780,6 +782,7 @@ async function runSync(request: SyncRequest, send0: (e: SyncEvent) => void, oute
         }
         if (pl.note) send({ kind: 'warning', key: step.key, text: pl.note })
         else if (req.existing === 'keep' && pl.skip?.skipped) send({ kind: 'line', key: step.key, text: `${step.key}: ${pl.skip.skipped.toLocaleString('en-US')} file(s) are already there and are not sent${pl.skip.differ ? `; ${pl.skip.differ.toLocaleString('en-US')} of them have another size and were left as they are` : ''}` })
+        else if (pl.skip?.edited) send({ kind: 'line', key: step.key, text: `${step.key}: ${pl.skip.edited.toLocaleString('en-US')} file(s) have the same size as on the target but were written here after it, so they are sent again${pl.skip.skipped ? `; ${pl.skip.skipped.toLocaleString('en-US')} are already there and not sent` : ''}` })
         else if (pl.skip?.skipped) send({ kind: 'line', key: step.key, text: pl.skip.per_file ? `${step.key}: ${pl.skip.skipped.toLocaleString('en-US')} file(s) (${fmtBytes(pl.skip.skipped_bytes)}) are already there with the same size and are not sent again` : `${step.key}: ${pl.skip.skipped.toLocaleString('en-US')} file(s) are already there, too few to be worth going file by file: the folder is sent whole` })
       }
       send({ kind: 'step', key: step.key, local: step.local, remote: step.remote, ...totals[n], ...(req.paths ? { streams: Math.max(1, Math.min(parallel, stepPaths(req, step).length)) } : {}) })

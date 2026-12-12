@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.26 (2026-12-13)
+
+- **fix(sync): a small file edited to the same size is no longer "already there"** (`s3skip.ts`, `syncrun.ts`, `localcount.ts`, `autosync.ts`, `s3skip-edited.test.ts`, `autosync.test.ts`, docs/ADR-081 amendment). A push over S3 skipped a file whose size matched the target's, so a graph with one digit changed never went up when no pod was running. Files up to 1 MiB are also compared by the time they were last written (`aws s3 ls` gives it): written here after the target's copy, they are sent again and the run says how many. Frames and other big files stay size-only, `keep` never overwrites, and Replace is unchanged. Auto sync's pull brings down a same-size file the volume says was written since the last sync when this PC's copy is as last synced (never over a copy that changed here too).
+
 ## v1.11.25 (2026-12-13)
 
 - **fix(volumes): the Local PC card's Plates folder was not clickable after it was mapped** (`LocalFolders.vue`, `e2e/plates-in-shared.spec.js`). The Network volumes window stays mounted once shown, so the folders were read once and a folder mapped in Default Configuration afterwards still read "Not mapped" with its switch off and disabled; they are read again each time the window opens and when Default Configuration closes (unsaved ticks are kept).

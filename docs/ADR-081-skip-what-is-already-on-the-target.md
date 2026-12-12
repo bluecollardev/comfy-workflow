@@ -22,5 +22,17 @@ A push over S3 is `aws s3 cp --recursive`, which has no skip: every push sends e
 
 - A push that was interrupted carries on where the target has it, whatever order `aws` uploaded in.
 - The first look at a very large target costs a listing (RunPod's is slow past 10,000 files; the run says Listing meanwhile). A listing that times out sends everything.
-- A file changed locally to the same size is not sent. `replace` (Sync window) sends everything.
+- A file changed locally to the same size is not sent (changed by the amendment below for small files). `replace` (Sync window) sends everything.
 - Not skipped: files that changed on the target to a different size are overwritten by the local one, as before.
+
+## Amendment 2026-12-13: a small file edited to the same size
+
+Lucas: "for graphs, the main risk is the same-size edit when no pod is running". A graph with one digit changed has the same size, so it was "already there" and never reached the volume.
+
+- `aws s3 ls` also prints when each file was last written (in this PC's local time, to the second). `s3skip.parseLs` now returns it beside the size, and the local walk (`listLocal`) carries each file's modification time.
+- A file of **at most 1 MiB** with the same size on the target is still **sent again when it was written here after the target's copy** (plus 2 s of slack for the clocks and the rounding). The run says how many: "N file(s) have the same size as on the target but were written here after it, so they are sent again".
+- Bigger files (frames, videos) stay size-only: they are never edited in place, and a frame that merely looks newer (a copy made today) must not send gigabytes again.
+- `keep` (never overwrite) is unchanged: nothing there is replaced, whatever its time. `replace` still sends everything. When either time is not known, nothing changes.
+- A file sent again gets the upload time, so the next push skips it: it goes once per edit.
+- Auto sync (ADR-046), the pull side: a file the volume reports as written since the last sync, at the **same size**, is pulled when this PC's copy is as last synced (size and time as the manifest has them). A copy that changed here as well is left alone, never overwritten; a copy that differs in size is decided by the conflict rule as before.
+- Not changed: a pull of a whole folder over S3 (`aws s3 cp --recursive`) has no skip at all and copies everything again.
