@@ -63,12 +63,20 @@ nothing about a machine is typed. Everything a runtime receives is derived:
 | a runtime on this PC (`launch.sh`, `compose.yml`) | `PROJECT_ROOT`, `PLATES_ROOT`, `COMFY_SHARED` set to the mapped folders (`GET /api/mounts/env`) | the mapping |
 | a pod | the same variables set to `/workspace/project`, `/workspace/plates`, `/workspace/comfy-shared`, plus one `COMFY_LINKS` entry per folder from the path the project's files name onto that place | the mapped project tree: the job files' `root:` line in `04_TRACKER/queue` (else the structure master's `Root:`), each shot's `02_SOURCE/SOURCES.csv` two levels above the eye folders, and `~/ComfyUI-Shared` beside the tree's home |
 
+The plates are the one folder that need not be mapped when ComfyUI-Shared is: on this PC they are
+`<ComfyUI-Shared>/plates` unless a Plates folder is mapped, which wins and is only needed when the plates
+live on another drive or folder (`PLATES_ROOT` then names the folder in use, the default one once it
+exists). A pod is the same either way, `/workspace/plates`, and the ComfyUI-Shared copy leaves the plates
+folder out when it is inside it ([ADR-095](./ADR-095-which-folders-sync-and-where.md), amendment
+2026-12-12).
+
 Which folders are required is a mode question. `COMFY_MODE=prod` requires all
 three. In `dev`, the default, the panel's per-folder switches decide (none by
 default: a dev machine has no plates yet), `COMFY_REQUIRE` overrides them
 (`project,plates,comfy-shared`, `all`, `none`), and a ComfyUI-Shared mapped
 into the mirror is replaced by `~/ComfyUI-Shared` at launch instead of refused.
-Pod creation and `launch.sh` refuse to run without a required folder.
+Pod creation and `launch.sh` refuse to run without a required folder (a required Plates folder is met
+by a mapped ComfyUI-Shared).
 
 The panel shows what the tree declares under each folder. A tree that declares
 nothing gets no link, and the panel says so. Below the three required folders

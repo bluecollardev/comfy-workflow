@@ -9,12 +9,21 @@
         <input :id="`lf-${r.key}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="on(r)" :disabled="busy || !r.local" data-testid="local-folder-switch" @change="setFolder(r, $event.target.checked)" />
         <label class="mb-0 fw-semibold" :for="`lf-${r.key}`">{{ label(r) }}</label>
         <code class="text-body-secondary text-break">{{ r.local || $t('volumes.localNotMapped') }}</code>
-        <span v-if="r.key === 'plates'" class="text-warning">{{ $t('volumes.platesNeedYes') }}</span>
       </div>
       <div v-if="r.key === 'comfy-shared'" class="ms-4" data-testid="local-shared-folders">
         <div v-for="d in SHARED" :key="d" class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0 py-1" data-testid="local-shared-folder" :data-key="d">
           <input :id="`lfs-${d}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="sharedDraft.includes(d)" :disabled="busy || !on(r)" data-testid="local-shared-switch" @change="setShared(d, $event.target.checked)" />
           <label class="mb-0" :for="`lfs-${d}`">{{ d }}</label>
+        </div>
+        <!-- the sixth entry: the plates. In ComfyUI-Shared/plates unless a Plates folder is mapped (another drive or folder); its switch is the plates folder's own Sync switch (sync_folders.plates), not a ComfyUI-Shared one, and like every switch here it changes the draft the window's Save writes -->
+        <div class="form-check form-switch ps-0 d-flex align-items-center gap-2 small mb-0 py-1 flex-wrap" data-testid="local-shared-folder" data-key="plates">
+          <input :id="`lfs-${PLATES}`" type="checkbox" role="switch" class="form-check-input mt-0 ms-0 flex-shrink-0" :checked="on(platesRow)" :disabled="busy || !platesRow.local" data-testid="local-plates-switch" @change="setFolder(platesRow, $event.target.checked)" />
+          <label class="mb-0" :for="`lfs-${PLATES}`">{{ PLATES }}</label>
+          <code v-if="platesRow.local" class="text-body-secondary text-break" data-testid="local-plates-path">{{ platesRow.local }}</code>
+          <span v-else class="text-body-secondary" data-testid="local-plates-notmapped">{{ $t('volumes.localNotMapped') }}</span>
+          <span v-if="platesRow.local_from === 'mapped'" class="text-body-secondary" data-testid="local-plates-custom">({{ $t('volumes.platesCustomFolder') }})</span>
+          <span v-if="platesRow.local && !platesRow.exists" class="text-body-secondary" data-testid="local-plates-absent">{{ $t('volumes.platesNotThere') }}</span>
+          <span class="text-warning" data-testid="local-plates-yes">{{ $t('volumes.platesNeedYes') }}</span>
         </div>
       </div>
     </template>
@@ -24,8 +33,11 @@
 <script setup>
 /**
  * LocalFolders: the Local PC card's folders, each with a switch (Sync and Auto Sync); the switches are unsaved changes until the window's one Save is pressed. ComfyUI-Shared sits in the list with its own subfolders under it (input, models, node-packs, output, workflows: the
- * config's `sync_shared`); every other mapped folder (project, plates, custom ones) is `sync_folders[key]`. A folder with no entry keeps its default. The whole saved configuration is put back with the one
- * two changed blocks (a partial put would reset the blocks it leaves out).
+ * config's `sync_shared`) and the plates as the sixth entry of that group; every other mapped folder (project, custom ones) is `sync_folders[key]`, and so is the plates entry's switch (`sync_folders.plates`). A folder with no entry
+ * keeps its default. The whole saved configuration is put back with the two changed blocks (a partial put would reset the blocks it leaves out).
+ *
+ * The plates are where the core says (mounts.platesFolder, read from the row's `local`): the Plates folder mapped in Default Configuration when there is one (shown as a custom folder),
+ * else ComfyUI-Shared/plates; neither mapped = "Not mapped". There is no second Plates row.
  */
 import { computed, onMounted, ref } from 'vue'
 import { mountsAPI } from '../api/mounts'
@@ -34,10 +46,14 @@ import { t } from '../i18n'
 import { useWindowSave } from '../utils/windowsave'
 
 const SHARED = ['input', 'models', 'node-packs', 'output', 'workflows']
+const PLATES = 'plates'
 const DEFAULT_ON = new Set(['project', 'comfy-shared'])
-const rows = ref([]), cfg = ref({}), foldersDraft = ref({}), sharedDraft = ref([]), error = ref(''), busy = ref(false)
+const all = ref([]), cfg = ref({}), foldersDraft = ref({}), sharedDraft = ref([]), error = ref(''), busy = ref(false)
+const NO_PLATES = { key: PLATES, local: '', mapped: '', local_from: '', exists: false }
+const rows = computed(() => all.value.filter((r) => r.key !== 'workflows' && r.key !== PLATES && (r.local || r.key === 'project' || r.key === 'comfy-shared') && !(r.custom && !r.local)))
+const platesRow = computed(() => all.value.find((r) => r.key === PLATES) || NO_PLATES)
 const emit = defineEmits(['changed'])
-const label = (r) => (r.key === 'comfy-shared' ? 'ComfyUI-Shared' : r.key === 'project' ? t('volumes.folderProject') : r.key === 'plates' ? t('volumes.folderPlates') : r.key)
+const label = (r) => (r.key === 'comfy-shared' ? 'ComfyUI-Shared' : r.key === 'project' ? t('volumes.folderProject') : r.key)
 const on = (r) => { const v = foldersDraft.value[r.key]; return v === undefined ? DEFAULT_ON.has(r.key) : v }
 
 // The switches change a draft, not the file: the window's one Save (the footer) writes it, like every other section of the window (utils/windowsave.js).
@@ -53,7 +69,7 @@ async function load() {
   try {
     const res = await mountsAPI.get()
     cfg.value = res?.config || {}; foldersDraft.value = { ...(cfg.value.sync_folders || {}) }; sharedDraft.value = [...(cfg.value.sync_shared || [])]
-    rows.value = (res?.folders || []).filter((r) => r.key !== 'workflows' && (r.local || r.key === 'project' || r.key === 'plates' || r.key === 'comfy-shared') && !(r.custom && !r.local))
+    all.value = res?.folders || []
     error.value = ''
   } catch (e) { error.value = errorText(e) }
 }

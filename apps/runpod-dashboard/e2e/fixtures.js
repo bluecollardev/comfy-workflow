@@ -213,19 +213,22 @@ const ENV_KEYS = { project: 'PROJECT_ROOT', plates: 'PLATES_ROOT', 'comfy-shared
 function mountsPayload(state) {
   const c = state.mounts.config
   const required = state.mounts.mode === 'prod' ? { project: true, plates: true, 'comfy-shared': true } : c.required || {}
+  // the core's mounts.platesFolder: the Plates folder when one is mapped, else ComfyUI-Shared/plates; `state.mounts.platesThere` says whether that default folder is on the disk
+  const shared = (c.folders?.['comfy-shared'] || '').replace(/\/+$/, '')
+  const resolved = (key) => (key === 'plates' && !c.folders?.plates && shared ? { dir: `${shared}/plates`, from: 'comfy-shared', exists: !!state.mounts.platesThere } : { dir: c.folders?.[key] || '', from: c.folders?.[key] ? 'mapped' : '', exists: !!c.folders?.[key] })
   const folders = Object.keys(CONTAINERS).map((key) => ({
-    key, what: FOLDER_WHAT[key], mode: 'rw', required: !!required[key], local: c.folders?.[key] || '', exists: !!c.folders?.[key],
+    key, what: FOLDER_WHAT[key], mode: 'rw', required: !!required[key], local: resolved(key).dir, mapped: c.folders?.[key] || '', local_from: resolved(key).from, exists: resolved(key).exists,
     mirror: false, container: c.containers?.[key] || CONTAINERS[key], default_container: CONTAINERS[key], container_editable: key !== 'comfy-shared', env_key: ENV_KEYS[key], env_keys: [ENV_KEYS[key]],
     declared: key === 'project' && c.folders?.project ? { path: '/home/binc/CANALV2_r3/CANALV2', source: "the tree's job files", count: 17 } : null,
   }))
-  for (const cf of c.custom || []) folders.push({ key: cf.name, what: '', mode: cf.mode, required: false, custom: true, local: cf.local, exists: !!cf.local, mirror: false,
+  for (const cf of c.custom || []) folders.push({ key: cf.name, what: '', mode: cf.mode, required: false, custom: true, local: cf.local, mapped: cf.local, local_from: cf.local ? 'mapped' : '', exists: !!cf.local, mirror: false,
     container: cf.container || `${c.mount_path}/${cf.name}`, container_editable: cf.name !== 'custom-nodes', env_key: '', env_keys: [], declared: cf.link ? { path: cf.link, source: 'the path typed here', count: 1 } : null })
   const links = folders.filter((f) => f.declared).map((f) => ({ path: f.declared.path, target: f.container, required: f.required, mode: f.mode, what: f.what, folder: f.key }))
   const env = Object.fromEntries(folders.filter((f) => f.env_key).map((f) => [f.env_key, f.container]))
   if (links.length) env.COMFY_LINKS = links.map((l) => `${l.path}=${l.target}`).join(';')
   const apDefault = { enabled: false, dry_run: true, window_minutes: 10, daily_cap: null, dry_run_first: true, targets: { s3: true, slack: false, tunnel: false } }
   return { ...state.mounts, config: state.noAutoPublish ? c : { ...c, auto_publish: c.auto_publish || apDefault }, dry_run: !!c.dry_run || !!state.mounts.dryForced, dry_run_forced: !!state.mounts.dryForced, folders, links, require: Object.keys(required).filter((k) => required[k]),
-    local_env: Object.fromEntries(folders.filter((f) => f.env_key && f.local).map((f) => [f.env_key, f.local])),
+    local_env: Object.fromEntries(folders.filter((f) => f.env_key && f.local && (f.local_from !== 'comfy-shared' || f.exists)).map((f) => [f.env_key, f.local])),
     preview: { env, ...(c.network_volume_id ? { network_volume_id: c.network_volume_id, volume_mount_path: c.mount_path } : {}), ...(c.network_volume_id && c.models_volume_id ? { models_volume_id: c.models_volume_id, models_volume_path: '/models-volume' } : {}) } }
 }
 

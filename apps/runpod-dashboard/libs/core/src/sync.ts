@@ -14,7 +14,7 @@
  */
 import { readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { CoreError, bad } from './errors.js'
 import * as mounts from './mounts.js'
 import { REPO_ROOT } from './paths.js'
@@ -23,7 +23,18 @@ import type { RawPod } from './runpod.js'
 import * as settings from './settings.js'
 
 /** One copy: `local` on this PC, `remote` on the volume as the pod sees it (under the mount path). Both end in '/'. */
-export interface Step { key: string; local: string; remote: string; /** the graphs step: where its local files come from (the repo's apps/comfy-app/workflows, else the mapped ComfyUI-Shared/workflows) */ source?: 'repo' | 'shared' }
+export interface Step { key: string; local: string; remote: string; /** the graphs step: where its local files come from (the repo's apps/comfy-app/workflows, else the mapped ComfyUI-Shared/workflows) */ source?: 'repo' | 'shared'; /** rsync patterns this step always leaves out of a push, on top of the usual ones: the ComfyUI-Shared step leaves the plates folder out when it sits inside it (`/plates/`), because the plates have their own place on the volume and their own named yes */ exclude?: string[] }
+
+/** Why the plates have no folder on this PC, in the words a warning uses (push and pull). */
+export const PLATES_UNMAPPED = 'the Plates folder is not mapped on this PC, and neither is ComfyUI-Shared (plates are looked for in ComfyUI-Shared/plates unless a Plates folder is set)'
+
+/** Where the plates folder is below `root` (`plates`, no slash at either end), or '' when it is not inside it. A path look: nothing is read from the disk. */
+export function platesBelow(cfg: mounts.MountsConfig, root: string): string {
+  const plates = mounts.platesFolder(cfg).dir
+  if (!plates || !root) return ''
+  const rel = relative(resolve(root), resolve(plates))
+  return rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel.split(sep).join('/') : ''
+}
 
 /** The order a PUSH runs in (docs/ADR-011, amendment 2026-11-18): the small and important first, so a later failure (a full volume) never costs the graphs. The panel's order is only for display. */
 export const PUSH_ORDER = ['workflows', 'comfy-shared', 'project', 'plates']
@@ -50,8 +61,10 @@ export function plan(cfg: mounts.MountsConfig, only: Set<string> = new Set(), pl
   for (const r of rows) {
     if ((r.custom && !only.has(r.key)) || (only.size && !only.has(r.key))) continue
     if (r.key === 'plates' && !plates) continue
-    if (!r.local) { warn(`skip ${r.key}: not mapped on this PC`); continue }
-    out.push({ key: r.key, local: slash(r.local), remote: slash(r.container) })
+    if (!r.local) { warn(r.key === 'plates' ? `skip plates: ${PLATES_UNMAPPED}` : `skip ${r.key}: not mapped on this PC`); continue }
+    // the plates folder inside ComfyUI-Shared (the default place) is never part of the ComfyUI-Shared copy: it has its own step, its own place on the volume (/workspace/plates) and its own named yes
+    const inside = r.key === 'comfy-shared' ? platesBelow(cfg, r.local) : ''
+    out.push({ key: r.key, local: slash(r.local), remote: slash(r.container), ...(inside ? { exclude: [`/${inside}/`] } : {}) })
   }
   // The workflows ride with comfy-shared's place on the volume. Their local source: the repo's apps/comfy-app/workflows when it exists, else the mapped local ComfyUI-Shared/workflows (an installed app has no repo beside it),
   // else the step is skipped with a plain warning: a missing source never fails a run.
@@ -245,10 +258,10 @@ export function pullPlan(cfg: mounts.MountsConfig, shots: string[], only: Set<st
       out.push({ key: keyOf(d), local: own ? slash(to.dir!) : slash(shared.local) + d + '/', remote: slash(shared.container) + d + '/' })
     }
   }
-  // `plates` in the Down list: the pod's plates mount comes down into the Plates folder on this PC (a pull of a folder never needs the named yes a push of plates does)
+  // `plates` in the Down list: the pod's plates mount comes down into the Plates folder on this PC, else ComfyUI-Shared/plates (mounts.platesFolder; a pull of a folder never needs the named yes a push of plates does)
   const platesRow = rows.find((r) => r.key === 'plates')
   if (choices.includes('plates') && want('plates')) {
-    if (!platesRow?.local) warn('skip plates: the Plates folder is not mapped on this PC')
+    if (!platesRow?.local) warn(`skip plates: ${PLATES_UNMAPPED}`)
     else out.push({ key: 'plates', local: slash(platesRow.local), remote: slash(platesRow.container) })
   }
   const project = rows.find((r) => r.key === 'project')

@@ -29,11 +29,32 @@ describe('the push plan', () => {
   })
 
   it('skips an unmapped folder with a word and never a custom one', () => {
-    const cfg = mapped(); cfg.folders.plates = ''
+    const cfg = mapped(); cfg.folders.plates = ''; cfg.folders['comfy-shared'] = ''   // neither the Plates folder nor ComfyUI-Shared (where they default to) is mapped
     cfg.custom.push({ name: 'legacy', local: dir, container: '/workspace/legacy', link: '', mode: 'ro' })
     const warned: string[] = []
-    expect(sync.plan(cfg, new Set(), true, (m) => warned.push(m)).map((s) => s.key)).toEqual(['project', 'comfy-shared', 'workflows'])
-    expect(warned).toEqual(['skip plates: not mapped on this PC'])
+    expect(sync.plan(cfg, new Set(), true, (m) => warned.push(m)).map((s) => s.key)).toEqual(['project', 'workflows'])
+    expect(warned).toEqual([`skip plates: ${sync.PLATES_UNMAPPED}`, 'skip comfy-shared: not mapped on this PC'])
+    expect(sync.PLATES_UNMAPPED).toMatch(/Plates folder is not mapped.*neither is ComfyUI-Shared.*ComfyUI-Shared\/plates/)
+  })
+
+  it('with no Plates folder mapped the plates go from ComfyUI-Shared/plates, to /workspace/plates, and ComfyUI-Shared leaves that folder out', () => {
+    const cfg = mounts.defaults(); cfg.folders['comfy-shared'] = join(dir, 'shared'); cfg.folders.project = join(dir, 'tree')
+    const steps = sync.plan(cfg, new Set(), true)
+    const plates = steps.find((s) => s.key === 'plates')!, shared = steps.find((s) => s.key === 'comfy-shared')!
+    expect(plates).toEqual({ key: 'plates', local: join(dir, 'shared', 'plates') + '/', remote: '/workspace/plates/' })   // the volume's plates are NOT under comfy-shared
+    expect(shared.exclude).toEqual(['/plates/'])   // so the ComfyUI-Shared copy never sends them to /workspace/comfy-shared/plates, without the yes
+    expect(sync.plan(cfg, new Set(), false).map((s) => s.key)).not.toContain('plates')   // and without the yes they are not a step at all
+    expect(sync.plan(cfg, new Set(), false).find((s) => s.key === 'comfy-shared')!.exclude).toEqual(['/plates/'])
+  })
+
+  it('a mapped Plates folder wins over ComfyUI-Shared/plates, and one inside ComfyUI-Shared is left out of that copy too', () => {
+    const cfg = mounts.defaults(); cfg.folders['comfy-shared'] = join(dir, 'shared'); cfg.folders.plates = join(dir, 'other-drive', 'plates')
+    const steps = sync.plan(cfg, new Set(), true)
+    expect(steps.find((s) => s.key === 'plates')!.local).toBe(join(dir, 'other-drive', 'plates') + '/')
+    expect(steps.find((s) => s.key === 'comfy-shared')!.exclude).toBeUndefined()   // elsewhere: nothing to leave out
+    cfg.folders.plates = join(dir, 'shared', 'Panama')   // mapped, but inside ComfyUI-Shared: it used to ride along into comfy-shared/Panama
+    expect(sync.plan(cfg, new Set(), true).find((s) => s.key === 'comfy-shared')!.exclude).toEqual(['/Panama/'])
+    cfg.folders.plates = join(dir, 'shared'); expect(sync.plan(cfg, new Set(), true).find((s) => s.key === 'comfy-shared')!.exclude).toBeUndefined()   // the same folder: nothing is "inside"
   })
 })
 
@@ -149,9 +170,19 @@ describe('the pull plan', () => {
     expect(sync.pullPlan({ ...cfg, pull_shared: ['output', 'plates'] }, [], new Set(['output'])).map((s) => s.key)).toEqual(['output'])   // a run that names only output leaves them
     expect(sync.pullPlan(cfg, [], new Set()).map((s) => s.key)).toEqual(['output'])   // off by default
     const warned: string[] = []
-    cfg.folders.plates = ''
+    cfg.folders.plates = ''; cfg.folders['comfy-shared'] = ''   // neither mapped
     expect(sync.pullPlan({ ...cfg, pull_shared: ['plates'] }, [], new Set(), (m) => warned.push(m))).toEqual([])
-    expect(warned).toContain('skip plates: the Plates folder is not mapped on this PC')
+    expect(warned).toContain(`skip plates: ${sync.PLATES_UNMAPPED}`)
+    expect(warned[0]).toMatch(/^skip plates: the Plates folder is not mapped on this PC/)
+  })
+
+  it('with no Plates folder mapped the Down list brings the plates into ComfyUI-Shared/plates; a mapped one wins', () => {
+    const cfg = mounts.defaults(); cfg.folders['comfy-shared'] = join(dir, 'shared'); cfg.pull_shared = ['plates']
+    expect(sync.pullPlan(cfg, [], new Set())).toEqual([{ key: 'plates', local: join(dir, 'shared', 'plates') + '/', remote: '/workspace/plates/' }])
+    cfg.folders.plates = join(dir, 'drive2', 'plates')
+    expect(sync.pullPlan(cfg, [], new Set())).toEqual([{ key: 'plates', local: join(dir, 'drive2', 'plates') + '/', remote: '/workspace/plates/' }])
+    cfg.folders.plates = ''; cfg.containers = { plates: '/workspace/scans' }   // the pod path can still be changed; the local one stays the default
+    expect(sync.pullPlan(cfg, [], new Set())).toEqual([{ key: 'plates', local: join(dir, 'shared', 'plates') + '/', remote: '/workspace/scans/' }])
   })
 
   it('skips what is not mapped here with a word', () => {

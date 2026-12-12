@@ -27,7 +27,7 @@ import { folderShapes, shape } from './shape.js'
 
 /** The ComfyUI-Shared subfolders a push can carry, in the order the panel shows them; and what carries by default: not `output`, which pods write and a push of it only sends the PC's own old renders up. */
 export const SYNC_SHARED = ['input', 'models', 'node-packs', 'output', 'workflows'] as const
-/** What the Up and Down lists can name: the ComfyUI-Shared subfolders and `plates`, which is not one of them (its own mount, /workspace/plates, with its own folder row). Up: a push carries the plates, which still need a named yes on each run; Down: a pull brings them to the Plates folder. Off in both by default. */
+/** What the Up and Down lists can name: the ComfyUI-Shared subfolders and `plates`, which is not one of them (its own mount, /workspace/plates, with its own folder row). Up: a push carries the plates, which still need a named yes on each run; Down: a pull brings them to the Plates folder (platesFolder: the mapped one, else ComfyUI-Shared/plates). Off in both by default. */
 export const SYNC_CHOICES = [...SYNC_SHARED, 'plates'] as const
 export const SYNC_SHARED_DEFAULT = ['input', 'models', 'node-packs', 'workflows'] as const
 export const PULL_SHARED_DEFAULT = ['output'] as const
@@ -307,7 +307,13 @@ export const mcpHttpDefaults = (): McpHttp => ({ 'pod-manager': { enabled: false
 export interface Declared { path: string; source: string; count: number }
 export interface FolderRow {
   key: string; what: string; mode: string; required: boolean; custom?: boolean
-  local: string; exists: boolean; mirror: boolean
+  /** The folder on this PC that is used: for every row but `plates` the one mapped for it; for `plates` the one resolved by platesFolder (the mapped Plates folder, else ComfyUI-Shared/plates). '' = none. */
+  local: string
+  /** The folder exactly as mapped for this row in the Default Configuration (a pod's own configuration); '' = not mapped. Differs from `local` only for `plates`. */
+  mapped: string
+  /** Where `local` comes from: `mapped` (set for this row), `comfy-shared` (plates only: the plates folder inside the mapped ComfyUI-Shared), '' (none) */
+  local_from: 'mapped' | 'comfy-shared' | ''
+  exists: boolean; mirror: boolean
   container: string; env_key: string; env_keys: string[]; declared: Declared | null
   /** docs/ADR-095: whether the pod path can be changed, and (built-in folders) the usual one */
   container_editable: boolean; default_container?: string
@@ -565,7 +571,7 @@ export function outputFolderProblem(dir: string, cfg: MountsConfig): string {
   if (resolve(dir) === '/' || resolve(dir) === resolve(homedir())) return 'the Output Folder cannot be the whole disk or the home folder: pick a folder in it'
   try { if (statSync(dir) && !isDir(dir)) return `the Output Folder ${dir} is a file, not a folder` } catch { /* not there */ }
   if (inMirror(dir) || within(mirrorDir(), dir)) return "the Output Folder cannot be, hold or be inside Binc's read-only mirror (projects/desktop/)"
-  const plates = cfg.folders.plates || '', project = cfg.folders.project || '', shared = cfg.folders['comfy-shared'] || ''
+  const plates = platesFolder(cfg).dir, project = cfg.folders.project || '', shared = cfg.folders['comfy-shared'] || ''
   if (plates && (within(dir, plates) || within(plates, dir))) return 'the Output Folder and the plates folder cannot be inside one another'
   if (project && within(project, dir)) return 'the Output Folder cannot be the project folder or hold it'
   if (shared && within(shared, dir)) return 'the Output Folder cannot be ComfyUI-Shared or hold it'
@@ -694,6 +700,23 @@ export function declared(cfg: MountsConfig): Record<string, Declared | null> {
 
 // ----- what a runtime receives -----
 
+// ----- the plates folder on this PC (docs/ADR-095 amendment 2026-12-12) -----
+export const PLATES_KEY = 'plates', PLATES_DIR = 'plates'
+export interface PlatesFolder {
+  /** the folder on this PC; '' when neither the Plates folder nor ComfyUI-Shared is mapped */ dir: string
+  /** `mapped`: the Plates folder set for it (plates that live on another drive or folder); `comfy-shared`: `plates` inside the mapped ComfyUI-Shared (the default); '': neither is mapped */ from: 'mapped' | 'comfy-shared' | ''
+}
+/**
+ * The one place that decides where the plates are on this PC: the mapped Plates folder when one is set, else `plates` inside the mapped ComfyUI-Shared, else nowhere. Pure (it looks at the
+ * configuration, never at the disk): whether the folder is there is the caller's question. On a pod nothing changes: the volume's plates are `/workspace/plates`, not under comfy-shared.
+ */
+export function platesFolder(cfg: Pick<MountsConfig, 'folders'>): PlatesFolder {
+  const own = String(cfg.folders?.[PLATES_KEY] ?? '').trim()
+  if (own) return { dir: own, from: 'mapped' }
+  const shared = String(cfg.folders?.['comfy-shared'] ?? '').trim()
+  return shared ? { dir: join(shared, PLATES_DIR), from: 'comfy-shared' } : { dir: '', from: '' }
+}
+
 /** The Custom Nodes folder (ADR-076): a built-in row of the folders list (a custom folder with this name, kept in `custom` once a path is set), the pod path ComfyUI scans for node packs. */
 export const NODES_FOLDER = { name: 'custom-nodes', container: '/workspace/custom_nodes', what: 'ComfyUI custom node packs (Python code): ComfyUI on a pod scans it for packs at start, beside the ones in the image' } as const
 
@@ -777,12 +800,20 @@ export function withFolders(cfg: MountsConfig, raw?: FolderOverride): MountsConf
 export function folderRows(cfg: MountsConfig): FolderRow[] {
   const dec = declared(cfg)
   const req = requiredKeys(cfg)
+  // each path is looked at once per call: a folder inside ComfyUI-Shared (the default plates) would otherwise cost a second walk up a path that may not be there (a drive that is unplugged, a slow share)
+  const dirs = new Map<string, boolean>(), mirrors = new Map<string, boolean>()
+  const dirOf = (p: string) => { let v = dirs.get(p); if (v === undefined) dirs.set(p, v = !!p && isDir(p)); return v }
+  const mirrorOf = (p: string) => { let v = mirrors.get(p); if (v === undefined) mirrors.set(p, v = inMirror(p)); return v }
   const rows: FolderRow[] = folderShapes().map((m) => {
-    const local = cfg.folders[m.name] || ''
+    const mapped = cfg.folders[m.name] || ''
+    const at = m.name === PLATES_KEY ? platesFolder(cfg) : { dir: mapped, from: (mapped ? 'mapped' : '') as FolderRow['local_from'] }   // plates: the mapped folder, else ComfyUI-Shared/plates
+    const local = at.dir
     const envKeys = Object.keys(m.env || {})
+    const inShared = at.from === 'comfy-shared', shared = inShared ? String(cfg.folders['comfy-shared'] ?? '').trim() : ''
+    const exists = inShared ? dirOf(shared) && dirOf(local) : dirOf(local)   // not there when ComfyUI-Shared is not there
     return {
       key: m.name, what: m.what || '', mode: m.mode || 'rw', required: req.has(m.name),
-      local, exists: !!local && isDir(local), mirror: inMirror(local),
+      local, mapped, local_from: at.from, exists, mirror: inShared && !exists ? mirrorOf(shared) : mirrorOf(local),   // a plates folder that is not there yet is where ComfyUI-Shared is
       container: podPathOf(cfg, m.name, m.container as string), env_key: envKeys[0] || '', env_keys: envKeys, declared: dec[m.name] ?? null,
       container_editable: POD_PATH_EDITABLE.includes(m.name), default_container: m.container as string,
     }
@@ -791,14 +822,14 @@ export function folderRows(cfg: MountsConfig): FolderRow[] {
   for (const c of cfg.custom) {
     rows.push({
       key: c.name, what: '', mode: c.mode || 'rw', required: false, custom: true,
-      local: c.local, exists: !!c.local && isDir(c.local), mirror: inMirror(c.local),
+      local: c.local, mapped: c.local, local_from: c.local ? 'mapped' : '', exists: !!c.local && isDir(c.local), mirror: inMirror(c.local),
       container: c.container || `${base}/${c.name}`, env_key: '', env_keys: [],
       declared: c.link ? { path: c.link, source: 'the path typed here', count: 1 } : null, container_editable: c.name !== NODES_FOLDER.name,
     })
   }
   const nodes = rows.find((r) => r.custom && r.key === NODES_FOLDER.name)
   if (nodes) nodes.what ||= NODES_FOLDER.what
-  else rows.push({ key: NODES_FOLDER.name, what: NODES_FOLDER.what, mode: 'rw', required: false, custom: true, local: '', exists: false, mirror: false, container: NODES_FOLDER.container, env_key: '', env_keys: [], declared: null, container_editable: false })
+  else rows.push({ key: NODES_FOLDER.name, what: NODES_FOLDER.what, mode: 'rw', required: false, custom: true, local: '', mapped: '', local_from: '', exists: false, mirror: false, container: NODES_FOLDER.container, env_key: '', env_keys: [], declared: null, container_editable: false })
   return rows
 }
 
@@ -814,7 +845,8 @@ export function allLinks(cfg: MountsConfig): Link[] {
 /** Env for a runtime on this PC: each folder's variable set to the local folder (launch.sh, compose.yml). */
 export function localEnv(cfg: MountsConfig): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const r of folderRows(cfg)) if (r.local) for (const k of r.env_keys) out[k] = r.local
+  // plates found by default (inside ComfyUI-Shared) set PLATES_ROOT only when that folder is there: nothing was mapped, so a variable naming a folder that is not there would only mislead
+  for (const r of folderRows(cfg)) if (r.local && (r.local_from !== 'comfy-shared' || r.exists)) for (const k of r.env_keys) out[k] = r.local
   return out
 }
 
