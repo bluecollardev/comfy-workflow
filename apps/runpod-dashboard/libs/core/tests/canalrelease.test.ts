@@ -65,7 +65,12 @@ describe('canal-release-rounds (a staged release folder)', () => {
     expect(p.ops.filter((o) => o.op === 'copy').map((o) => o.to).sort()).toEqual([
       'node-packs/canalv2/ComfyUI-CanalV2-v051a/_incoming/ComfyUI-CanalV2-v051a.zip', 'node-packs/canalv2/ComfyUI-CanalV2-v051a/_incoming/Pack_manifest.json',
       'workflows/canalv2/nonnf-v051a/archival-071/archival-071__main__nonnf-v051a.json', 'workflows/canalv2/nonnf-v051a/archival-071/archival-071__main__nonnf-v051a_api.json'])
-    expect(p.findings.some((f) => f.level === 'warn')).toBe(false)
+    // a re-cut has only the NonNF round, no NF one to put the pack under: the plan says so (one warning, since v1.11.28) and names the way out
+    expect(p.findings.filter((f) => f.level === 'warn').map((f) => f.text)).toEqual([expect.stringMatching(/^The release has no NF round, so its pack was planned into node-packs\/canalv2\/<pack>\/ without a round folder.*round=<round>/)])
+    // with the round named (the pod round) the pack goes under it and nothing is warned
+    const named = await im.plan(root, 'canal-release-rounds', { round: 'v051a' })
+    expect(named.ops.filter((o) => o.kind === 'node-pack').map((o) => o.to)).toEqual(['node-packs/canalv2/v051a/ComfyUI-CanalV2-v051a/_incoming/ComfyUI-CanalV2-v051a.zip'])
+    expect(named.findings.some((f) => f.level === 'warn')).toBe(false)
   }, 30000)
 
   it('keeps the manifest in place when there is no single pack ZIP to keep it with, and files each of two ZIPs in its own pack', async () => {
