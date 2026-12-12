@@ -250,7 +250,7 @@
             </td>
             <td>
               <div class="d-flex gap-2">
-                <BFormInput v-model.trim="cfg.folders[f.key]" size="sm" class="font-monospace" :class="{ 'is-warning': folderMissing(f, cfg.folders[f.key]) }" :placeholder="f.key === 'plates' ? platesPlaceholder : $t('config.notMapped')" :state="folderState(f, cfg.folders[f.key])" data-testid="folder-local" />
+                <BFormInput :id="`cfg-folder-${f.key}`" v-model.trim="cfg.folders[f.key]" size="sm" class="font-monospace" :class="{ 'is-warning': folderMissing(f, cfg.folders[f.key]) }" :placeholder="f.key === 'plates' ? platesPlaceholder : $t('config.notMapped')" :state="folderState(f, cfg.folders[f.key])" data-testid="folder-local" />
                 <BButton size="sm" variant="outline-light" class="text-nowrap" data-testid="folder-browse" @click="browse(f.key, label(f), cfg.folders[f.key])"><i class="fa-regular fa-folder-open me-1"></i>{{ $t('config.browse') }}</BButton>
               </div>
               <small v-if="f.key === 'plates'" class="d-block text-body-secondary" data-testid="folder-plates-help">{{ $t('config.platesHelp') }}</small>
@@ -989,6 +989,7 @@ async function focusSection() {
   }
   if (where === 'adapters') { tab.value = 'adapters'; await nextTick(); document.querySelector('[data-testid="section-adapters"]')?.scrollIntoView({ block: 'start' }) }
   if (where === 'panama') { tab.value = 'storage'; await nextTick(); await scrollToField('cfg-panama-access', 'storage') }
+  if (where === 'plates') await scrollToField('cfg-folder-plates', 'folders')   // from the Network volumes window's Plates row, not mapped yet: the Folders tab, the Plates path field in view and focused
   if (where === 's3') await scrollToField('cfg-s3-access')    // from Browse / Erase / Clone: the RunPod S3 key fields, in view and focused
   if (where === 'claude') await scrollToField('cfg-claude-key')
 }
@@ -997,11 +998,17 @@ async function focusSection() {
 async function scrollToField(id, where = 'runpod') {
   tab.value = where
   let input = null
-  for (let i = 0; i < 30 && !input; i++) { await nextTick(); input = document.getElementById(id); if (!input) await new Promise((r) => setTimeout(r, 100)) }
+  const shown = () => { const el = document.getElementById(id); return el && el.getClientRects().length ? el : null }   // in the page and on the screen: the window is still fading in, or its tab has not switched yet, while it is not (focus on a hidden field is lost)
+  for (let i = 0; i < 40 && !input; i++) { await nextTick(); input = shown(); if (!input) await new Promise((r) => setTimeout(r, 100)) }
   if (!input) return
   input.scrollIntoView({ block: 'center' })
   input.focus({ preventScroll: true })
-  for (const ms of [250, 700, 1500]) setTimeout(() => { if (document.activeElement === input) input.scrollIntoView({ block: 'center' }) }, ms)
+  // the window puts the focus on itself once it has finished opening: give it back to the field, but never take it from one the person has since clicked into
+  for (const ms of [250, 700, 1500]) setTimeout(() => {
+    const a = document.activeElement
+    if (a === input) input.scrollIntoView({ block: 'center' })
+    else if (!a || a === document.body || a.classList?.contains('modal')) { input.focus({ preventScroll: true }); input.scrollIntoView({ block: 'center' }) }
+  }, ms)
 }
 
 const slotId = `cfg-slot-${Math.random().toString(36).slice(2, 8)}`   // where Teleport puts the Outputs / Delivery / Render blocks: Publishing, or Options for a pod's own configuration
