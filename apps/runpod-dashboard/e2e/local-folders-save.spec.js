@@ -49,3 +49,19 @@ test('the Network Volumes window has one Save button', async ({ page, api }) => 
   await page.goto('/'); await openVolumes(page)
   await expect(modalOf(page).getByRole('button', { name: t('volumes.save'), exact: true })).toHaveCount(1)
 })
+
+test('each of the two plates switches is an unsaved change of its own that the one Save writes (docs/ADR-095 amendment 2026-12-13): the Plates folder (off until ticked) and the plates inside ComfyUI-Shared (on until unticked)', async ({ page, api }) => {
+  setup(api)
+  api.state.mounts.config.folders.plates = '/Volumes/Client/plates'; api.state.mounts.platesThere = true
+  await page.goto('/'); await openVolumes(page)
+  const d = modalOf(page), save = d.getByTestId('volumes-save')
+  const mine = d.locator('[data-testid="local-folder"][data-key="plates"]').getByTestId('local-folder-switch')
+  const inside = d.locator('[data-testid="local-shared-folder"][data-key="plates"]').getByTestId('local-shared-plates-switch')
+  await expect(mine).not.toBeChecked(); await expect(inside).toBeChecked(); await expect(save).toBeDisabled()
+  await mine.click(); await expect(save).toBeEnabled(); await mine.click(); await expect(save).toBeDisabled()   // each put back is not a change
+  await inside.click(); await expect(save).toBeEnabled(); await inside.click(); await expect(save).toBeDisabled()
+  await mine.click(); await inside.click()
+  await save.click(); await expect(d.getByTestId('volumes-saved')).toBeVisible(); await expect(save).toBeDisabled()
+  expect(api.state.mounts.config.sync_folders).toMatchObject({ plates: true, 'comfy-shared/plates': false })
+  expect(api.state.mounts.config.sync_shared).toEqual(expect.arrayContaining(['input', 'models', 'node-packs', 'plates']))   // the lists were not touched
+})

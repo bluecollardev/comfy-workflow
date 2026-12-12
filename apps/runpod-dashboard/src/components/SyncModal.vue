@@ -395,10 +395,10 @@ function ingest(ev) {
   if (!scrollQueued) { scrollQueued = true; nextTick(() => { scrollQueued = false; for (const el of [out.value, fileList.value]) if (el) el.scrollTop = el.scrollHeight }) }
 }
 
-/** The named yes the core wants before plates leave this PC. In this window the human's tick on the Plates box is that yes, so it goes as a fixed line; MCP and CLI callers still give a person's name. A name typed for the removal wins. */
+/** The named yes the core wants before plates leave this PC. In this window the human's tick on the Plates box is that yes for the custom Plates folder, so it goes as a fixed line, and the click on Start is the yes for the plates inside ComfyUI-Shared (`plates_inside_yes`: they go with its sync, docs/ADR-095 amendment 2026-12-13); MCP and CLI callers still give a person's name. A name typed for the removal wins, and the window's yes is never one for a removal. */
 const platesYes = () => t('sync.platesYes')
 const platesOn = () => direction.value === 'push' && plates.value
-const request = () => ({ pod_id: pod.value.id, direction: direction.value, plates: platesOn(), approved_by: direction.value === 'push' && delDelete.value && delApproved.value ? delApproved.value : platesOn() ? platesYes() : '', skip_renders: skipRenders.value, skip_tests: skipTests.value, existing: existing.value, ...(direction.value === 'push' && delDelete.value ? { delete_excluded: true } : {}), ...(runPatterns.value.length ? { exclude: [...runPatterns.value] } : {}), ...(shared.value ? { shared: [...shared.value] } : {}) })
+const request = () => ({ pod_id: pod.value.id, direction: direction.value, plates: platesOn(), ...(direction.value === 'push' ? { plates_inside_yes: true } : {}), approved_by: direction.value === 'push' && delDelete.value && delApproved.value ? delApproved.value : platesOn() ? platesYes() : '', skip_renders: skipRenders.value, skip_tests: skipTests.value, existing: existing.value, ...(direction.value === 'push' && delDelete.value ? { delete_excluded: true } : {}), ...(runPatterns.value.length ? { exclude: [...runPatterns.value] } : {}), ...(shared.value ? { shared: [...shared.value] } : {}) })
 async function loadPlan() {
   planError.value = null
   try { const r = await syncAPI.plan(request()); plan.value = r.steps; transport.value = r.transport; if (shared.value === null && r.shared) shared.value = r.shared.filter((d) => d !== 'plates') } catch (e) { plan.value = []; planError.value = e.message }   // the Plates box is the window's own: a configuration that lists plates does not tick it
