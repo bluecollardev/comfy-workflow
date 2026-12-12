@@ -3,7 +3,7 @@
     <div class="sticky-top bg-body app-top" data-testid="app-top">
     <BNavbar class="border-bottom px-3 py-2" data-testid="navbar">
       <BNavbarBrand tag="div" class="fw-semibold">
-        <AppBrand />
+        <AppBrand show-version />
       </BNavbarBrand>
       <div class="d-flex gap-2">
         <BButton variant="outline-light" size="sm" :title="$t('app.connectTitle')" :disabled="!settings.ready" data-testid="open-connect" @click="ui.connectOpen = true">
