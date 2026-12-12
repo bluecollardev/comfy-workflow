@@ -1316,7 +1316,9 @@ export type Action = keyof typeof ACTIONS
 /** Do something to the queue from any process: here when this process owns it (or nobody does), otherwise by asking the owner. The app window and the MCP server use only this. */
 export async function send<K extends Action>(fn: K, ...args: Parameters<(typeof ACTIONS)[K]>): Promise<Awaited<ReturnType<(typeof ACTIONS)[K]>>> {
   type R = Awaited<ReturnType<(typeof ACTIONS)[K]>>
-  if (queueowner.other()) return (await queueowner.ask(fn, args)) as R
+  if (queueowner.other()) {
+    try { return (await queueowner.ask(fn, args)) as R } catch (e) { if (!(e instanceof queueowner.OwnerGone)) throw e }   // the owner stopped beating and the queue is nobody's now: this process takes it and does the action
+  }
   state(); start()
   return (await (ACTIONS[fn] as (...a: unknown[]) => unknown)(...args)) as R
 }

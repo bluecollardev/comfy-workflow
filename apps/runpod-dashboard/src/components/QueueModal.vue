@@ -222,7 +222,8 @@ const liveFailedTasks = computed(() => view.value.tasks.filter((t) => t.state ==
 const finishedOk = computed(() => finished.value.filter((i) => !failedIn(i)))
 async function purge(only) {
   const n = (only === 'failed' ? finishedFailed : finishedOk).value.length, m = only === 'failed' ? liveFailedTasks.value : 0
-  if (!(await confirm.ask(t(only === 'failed' ? 'queue.confirmPurgeFailed' : 'queue.confirmPurge', { n, m }), { okLabel: t(only === 'failed' ? 'queue.purgeFailed' : 'queue.purge') }))) return   // the user says yes first
+  const r = only === 'failed' ? view.value.tasks.filter((x) => x.state === 'failed' && finishedFailed.value.some((i) => i.id === x.import_id)).length : 0   // the red rows the person sees, not only the imports that hold them
+  if (!(await confirm.ask(t(only === 'failed' ? 'queue.confirmPurgeFailed' : 'queue.confirmPurge', { n, m, r }), { okLabel: t(only === 'failed' ? 'queue.purgeFailed' : 'queue.purge') }))) return   // the user says yes first
   await act(() => queueAPI.purge({ confirmed: true, only }))
 }
 /** The whole Queue (tasks and their events, volume jobs, publish and render jobs, graph failures) as one log: CSV or PDF, through the Save dialog. */

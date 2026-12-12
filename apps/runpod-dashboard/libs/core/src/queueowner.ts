@@ -12,13 +12,19 @@ import { CoreError } from './errors.js'
 
 export type OwnerKind = 'window' | 'process'
 export interface Owner { pid: number; kind: OwnerKind; at: string; beat: string }
-export interface OwnerDeps { pid: () => number; alive: (pid: number) => boolean; now: () => number; /** how long a follower waits for an answer */ timeoutMs: number; pollMs: number }
-const defaults = (): OwnerDeps => ({ pid: () => process.pid, alive: (pid) => { try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' } }, now: () => Date.now(), timeoutMs: 120_000, pollMs: 200 })
+export interface OwnerDeps { pid: () => number; alive: (pid: number) => boolean; now: () => number; /** how long a follower waits for an answer */ timeoutMs: number; pollMs: number; /** how long a heartbeat that has gone stale is watched before the queue is taken from its owner */ graceMs: number }
+const defaults = (): OwnerDeps => ({ pid: () => process.pid, alive: (pid) => { try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' } }, now: () => Date.now(), timeoutMs: 120_000, pollMs: 200, graceMs: 15_000 })
 let deps = defaults()
-export const setDeps = (d: Partial<OwnerDeps> | null) => { deps = d ? { ...deps, ...d } : defaults() }
+export const setDeps = (d: Partial<OwnerDeps> | null) => { deps = d ? { ...deps, ...d } : defaults(); quietBeat = ''; quietSince = 0 }
 
-/** A live pid with a heartbeat this old is a number the system gave to some other program after a crash. Long, so a sleeping computer keeps its owner. */
-const STALE_MS = 6 * 3_600_000
+/**
+ * A live pid with a heartbeat this old is not an owner: the number was given to some other program after a crash or a restart, or the owner is wedged (a hung
+ * call that never returns stops both its passes and its answers). Just over `TAKEN_MS`, the longest a request may take, so a slow round is never taken over.
+ * It was 6 hours, and then Brynley's window, 4.7 hours after its owner stopped, waited on pid 604 for every action and gave up each time (2026-12-13).
+ */
+const STALE_MS = 20 * 60_000
+/** The stale heartbeat this process is watching, and since when (this process's own clock). A computer that slept wakes with its owner beating again within seconds, so the queue is taken only from a heartbeat that stays the same for `graceMs` of watching. */
+let quietBeat = '', quietSince = 0
 
 const ownerFile = () => `${queueFile()}.owner`
 const requestDir = () => `${queueFile()}.requests`
@@ -26,7 +32,12 @@ const requestDir = () => `${queueFile()}.requests`
 export function owner(): Owner | null {
   try { const o = JSON.parse(readFileSync(ownerFile(), 'utf8')) as Owner; return o && typeof o.pid === 'number' ? o : null } catch { return null }
 }
-const living = (o: Owner) => deps.alive(o.pid) && deps.now() - Date.parse(o.beat) < STALE_MS
+const living = (o: Owner) => {
+  if (!deps.alive(o.pid)) return false
+  if (deps.now() - Date.parse(o.beat) < STALE_MS) return true
+  if (quietBeat !== o.beat) { quietBeat = o.beat; quietSince = deps.now() }   // first look at this heartbeat since it went stale
+  return deps.now() - quietSince < deps.graceMs
+}
 export const mine = () => owner()?.pid === deps.pid()
 /** The live owner that is not this process, if there is one. */
 export function other(): Owner | null { const o = owner(); return o && o.pid !== deps.pid() && living(o) ? o : null }
@@ -66,6 +77,9 @@ function write(file: string, value: unknown): void {
 interface Request { fn: string; args: unknown[] }
 interface Answer { ok: boolean; value?: unknown; error?: string; status?: number }
 
+/** The owner went away before it picked a request up: nothing was changed, and the caller may do it itself. */
+export class OwnerGone extends CoreError {}
+
 let seq = 0
 /** How long a request the owner has taken may take to be answered. Picking it up is quick (`timeoutMs`), doing it is not: queueing a round of 49 shots reads the round from the volume and prices every card, which took longer than the pick-up time over a far-away connection, and the window gave up on work the owner was doing (Lucas, 2026-12-13: "queueing is taking a long time" and then "did not answer"). */
 export const TAKEN_MS = 15 * 60_000
@@ -90,8 +104,9 @@ export async function ask(fn: string, args: unknown[], timeoutMs = deps.timeoutM
       try { unlinkSync(req); untouched = true } catch { /* taken */ }
       if (!untouched && existsSync(res)) continue
       const o = owner(), who = o ? ` (${o.kind === 'window' ? 'the app window' : 'a background process, such as the MCP server'}, pid ${o.pid}, last sign of life ${Math.max(0, Math.round((deps.now() - Date.parse(o.beat)) / 1000))} s ago)` : ''   // which process, and whether it is beating: what to quit when it hangs
+      if (untouched && gone) throw new OwnerGone(503, `The process that runs the queue${who} stopped: nothing was changed. Try again.`)
       throw new CoreError(503, untouched
-        ? `The process that runs the queue${who} ${gone ? 'stopped' : 'did not answer'}: nothing was changed. Try again.`
+        ? `The process that runs the queue${who} did not answer: nothing was changed. Try again.`
         : 'The process that runs the queue took this but has not answered: check the Queue before trying again.')
     }
     await new Promise((r) => setTimeout(r, deps.pollMs))

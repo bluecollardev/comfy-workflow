@@ -79,6 +79,55 @@ describe('one owner', () => {
   })
 })
 
+describe('an owner that stopped beating', () => {
+  // Brynley's screenshot, 2026-12-13: "the app window, pid 604, last sign of life 17046 s ago did not answer: nothing was changed". The pid was alive (a hung window, or the number was given to another program after a reboot); the heartbeat was 4.7 hours old, under the 6 hours it took to call an owner dead. Purge Failed and queueing a round both waited on it and gave up.
+  const stuckOwner = (ageMs: number, kind = 'window') => { owner.setDeps({ alive: () => true, pollMs: 5, timeoutMs: 100, graceMs: 60 }); writeFileSync(`${file()}.owner`, JSON.stringify({ pid: 999_999, kind, at: new Date(Date.now() - ageMs).toISOString(), beat: new Date(Date.now() - ageMs).toISOString() })) }
+  it('Purge Failed is carried out here when the owner has not beaten for hours, instead of waiting on it', async () => {
+    write([imp('a', { state: 'finished' })], [task('t1', 'a', { state: 'failed' }), task('t2', 'a', { state: 'failed' })])
+    stuckOwner(17_046_000)
+    const r = await queue.send('purge', { confirmed: true, only: 'failed' })
+    expect(r).toMatchObject({ removed_imports: 1 })
+    expect(onDisk().tasks).toEqual([])
+    expect(owner.mine()).toBe(true)
+  })
+  it('a real running process that never beats (no stubbed pid check) loses the queue after the watch, and Purge Failed lands', async () => {
+    const { spawn } = await import('node:child_process')
+    const sleeper = spawn('sleep', ['60'], { stdio: 'ignore' })   // a live pid that is not an owner: the reused number, or a hung window
+    try {
+      write([imp('a', { state: 'finished' })], [task('t1', 'a', { state: 'failed' })])
+      owner.setDeps({ pollMs: 5, timeoutMs: 100, graceMs: 60 })   // the real "is this pid alive" check stays
+      const old = new Date(Date.now() - 17_046_000).toISOString()
+      writeFileSync(`${file()}.owner`, JSON.stringify({ pid: sleeper.pid, kind: 'window', at: old, beat: old }))
+      expect(owner.other()?.pid).toBe(sleeper.pid)   // alive, and just seen: it is waited for for the watch
+      const r = await queue.send('purge', { confirmed: true, only: 'failed' })
+      expect(r).toMatchObject({ removed_imports: 1 })
+      expect(owner.mine()).toBe(true)
+      expect(owner.owner()?.pid).toBe(process.pid)
+    } finally { sleeper.kill(); await new Promise((r) => sleeper.once('exit', r)) }
+  })
+  it('an owner that beats again while this process is watching is kept: a computer that slept wakes with its owner alive', async () => {
+    write([imp('a')], [task('t1', 'a')])
+    stuckOwner(3 * 3_600_000)
+    expect(owner.other()).not.toBeNull()   // the first look: the watch starts
+    writeFileSync(`${file()}.owner`, JSON.stringify({ pid: 999_999, kind: 'window', at: new Date().toISOString(), beat: new Date().toISOString() }))
+    await new Promise((r) => setTimeout(r, 120))   // longer than the watch
+    expect(owner.other()).not.toBeNull()
+  })
+  it('an owner whose heartbeat stays the same for the whole watch is not one', async () => {
+    write([imp('a')], [task('t1', 'a')])
+    stuckOwner(3 * 3_600_000)
+    expect(owner.other()).not.toBeNull()
+    await new Promise((r) => setTimeout(r, 120))
+    expect(owner.other()).toBeNull()
+  })
+  it('an owner that is only quiet for a short while (a long pass) is not touched', async () => {
+    write([imp('a')], [task('t1', 'a')])
+    stuckOwner(5 * 60_000)
+    await new Promise((r) => setTimeout(r, 120))
+    expect(owner.other()).not.toBeNull()
+  })
+})
+
 describe('one bad task does not stall the queue', () => {
   const world = (over: Partial<queue.Deps> = {}) => {
     const created: string[] = []; let clock = Date.parse('2026-12-08T00:00:00Z')

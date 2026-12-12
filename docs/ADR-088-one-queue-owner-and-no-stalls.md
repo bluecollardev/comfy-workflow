@@ -29,3 +29,13 @@ The app window and the MCP server an agent starts are separate processes over on
 ## Verified
 
 Core tests `queue-owner.test.ts` (ownership, requests, takeover, a throwing task, the pod limit, names, and **two real processes** sharing one file), `emptyfiles.test.ts`, and the browser test `empty-files.spec.js`. Not verified: any of it against RunPod, or in the packaged app.
+
+## Amendment 2026-12-13: an owner that stopped beating
+
+A live pid with a heartbeat under 6 hours old was always an owner. Brynley's window waited on "pid 604, last sign of life 17046 s ago" (4.7 hours: a hung window, or the number reused after a restart) for every action, and each ended in "did not answer: nothing was changed", Purge Failed included. Now:
+
+- An owner with no heartbeat for 20 minutes (just over `TAKEN_MS`, the longest a request may take) is **watched** for 15 s by the process that finds it. A sleeping computer wakes with its owner beating again, so a heartbeat that changes in that time keeps its owner; one that stays the same loses the queue.
+- A follower's request that finds the owner gone before it was picked up (`OwnerGone`) is carried out by that process itself, after it takes the queue, instead of failing with "Try again".
+- Tests: `queue-owner.test.ts`, "an owner that stopped beating", including a real running process (no stubbed pid check) and the exact 17,046 s case.
+- Not covered: a wedged owner that still beats (its event loop is alive but a call never returns). Its requests wait out the pick-up time and say so.
+
