@@ -8,7 +8,7 @@
       </template>
       <div v-else class="input-group input-group-sm flex-grow-1" style="min-width: 0">
         <input v-model="draft" type="text" class="form-control" maxlength="80" :placeholder="pod.runpod_name || pod.name" :aria-label="$t('pod.editTitle')" data-testid="pod-rename-input" @keydown.enter="saveRename" @keydown.esc="renaming = false" />
-        <button type="button" class="btn btn-primary" :title="$t('pod.renameSave')" data-testid="pod-rename-save" @click="saveRename"><i class="fa-solid fa-check"></i></button>
+        <button type="button" class="btn btn-primary" :title="$t('pod.renameSave')" data-testid="pod-rename-save" :disabled="(draft.trim() || pod.runpod_name || pod.name) === pod.name" @click="saveRename"><i class="fa-solid fa-check"></i></button>
         <button type="button" class="btn btn-outline-light" :title="$t('pod.renameCancel')" data-testid="pod-rename-cancel" @click="renaming = false"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <div class="d-flex align-items-center gap-2 ms-auto flex-shrink-0" data-testid="pod-head-actions">
@@ -127,7 +127,7 @@
           <div v-else class="d-flex align-items-center gap-1">
             <BFormInput v-model.number="idleDraft" type="number" min="0" size="sm" style="width: 5rem" data-testid="pod-idle-input" @keydown.enter.prevent="saveIdle" @keydown.esc.prevent="editingIdle = false" />
             <span class="text-body-secondary">{{ $t('pod.idleMinutes') }}</span>
-            <BButton size="sm" variant="primary" data-testid="pod-idle-save" @click="saveIdle">{{ $t('pod.idleSave') }}</BButton>
+            <BButton size="sm" variant="primary" :disabled="(Number(idleDraft) || 0) === (pod.idle_stop_minutes || 0)" data-testid="pod-idle-save" @click="saveIdle">{{ $t('pod.idleSave') }}</BButton>
             <BButton size="sm" variant="outline-light" @click="editingIdle = false">{{ $t('picker.cancel') }}</BButton>
           </div>
         </dd>

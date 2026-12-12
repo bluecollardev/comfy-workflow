@@ -1,4 +1,4 @@
-import { test, expect, openCreatePod, podCard, modal, cfgTab, answerConfirm } from './fixtures'
+import { test, expect, openCreatePod, podCard, modal, cfgTab, answerConfirm, touchConfig } from './fixtures'
 import { t } from './i18n'
 
 // The Configuration panel (gear icon): the RunPod key, the pod volume, the three folders mapped on
@@ -154,7 +154,7 @@ test.describe('configuration', () => {
     api.state.failures['PUT /mounts'] = 'plates: a folder is an absolute path on this PC'
     await page.goto('/')
     const dialog = await openConfig(page)
-    await dialog.getByTestId('config-save').click()
+    await touchConfig(dialog); await dialog.getByTestId('config-save').click()
     await expect(dialog).toBeVisible()
     await expect(dialog.getByTestId('config-error')).toContainText('absolute path')
     await expect(toast(page).first()).toContainText(t('toast.failedWith', { label: t('toast.saveConfig'), error: 'plates: a folder is an absolute path on this PC' }))
@@ -298,7 +298,7 @@ test.describe('no-spend mode', () => {
     await cfgTab(dialog, 'volume')
     await expect(dialog.getByTestId('cfg-dry-run')).toBeDisabled()
     await expect(dialog.getByTestId('cfg-dry-forced')).toContainText('RUNPOD_DRY_RUN=1')
-    await dialog.getByTestId('config-save').click()
+    await touchConfig(dialog); await dialog.getByTestId('config-save').click()
     await expect(page.getByTestId('no-spend-badge')).toBeVisible()
   })
 

@@ -14,8 +14,10 @@ test.describe('Save feedback', () => {
     await expect(tt).toContainText(/Configuration saved \d{2}:\d{2}:\d{2}: (Sync|Settings)/)
     expect(api.calls.filter((c) => c.method === 'GET' && c.path === '/mounts').length).toBeGreaterThanOrEqual(2)   // asked again after the PUT
   })
-  test('a save that changed nothing says so', async ({ page, api }) => {
+  test('a save that changed nothing says so (the Save is off until something differs, so the change is one the core drops: spaces)', async ({ page, api }) => {
     let d = await open(page)
+    await expect(d.getByTestId('config-save')).toBeDisabled()
+    await d.getByTestId('config-sync-exclude').fill('   ')
     await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
     await expect(toast(page).filter({ hasText: 'Configuration saved' }).first()).toContainText('nothing changed')
   })
