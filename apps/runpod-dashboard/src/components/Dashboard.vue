@@ -84,7 +84,7 @@
               </template>
               <div v-else-if="sec.round" class="input-group input-group-sm" style="max-width: 24rem">
                 <input v-model="roundDraft" type="text" class="form-control" maxlength="80" :placeholder="sec.round" :aria-label="$t('dashboard.roundRename')" data-testid="round-rename-input" @keydown.enter="saveRenameRound(sec)" @keydown.esc="renamingRound = ''" />
-                <button type="button" class="btn btn-primary" :title="$t('dashboard.roundRenameSave')" data-testid="round-rename-save" @click="saveRenameRound(sec)"><i class="fa-solid fa-check"></i></button>
+                <button type="button" class="btn btn-primary" :title="$t('dashboard.roundRenameSave')" :disabled="(roundDraft.trim() || sec.round) === sec.label" data-testid="round-rename-save" @click="saveRenameRound(sec)"><i class="fa-solid fa-check"></i></button>
                 <button type="button" class="btn btn-outline-light" data-testid="round-rename-cancel" @click="renamingRound = ''"><i class="fa-solid fa-xmark"></i></button>
               </div>
               <BBadge variant="secondary" pill class="fw-normal" :class="{ 'ms-auto': !sec.round || renamingRound === sec.round }" data-testid="round-count">{{ $t('dashboard.roundPods', { n: sec.pods.length }) }}</BBadge>

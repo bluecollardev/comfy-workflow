@@ -28,8 +28,7 @@
       <!-- The pod's name, above the tabs: a name in this app only (RunPod keeps its own) -->
       <BFormGroup v-if="forPod && podId" :label="$t('config.podNameLabel')" label-for="cfg-pod-name" :description="$t('config.podNameHelp', { name: runpodName || podName })" class="mb-3">
         <div class="input-group input-group-sm">
-          <input id="cfg-pod-name" v-model="nameDraft" type="text" class="form-control" maxlength="80" :placeholder="runpodName || podName" data-testid="cfg-pod-name" @keydown.enter.prevent="saveName" />
-          <button type="button" class="btn btn-outline-light" :disabled="!nameChanged" :title="$t('config.podNameSave')" data-testid="cfg-pod-name-save" @click="saveName"><i class="fa-solid fa-check"></i></button>
+          <input id="cfg-pod-name" v-model="nameDraft" type="text" class="form-control" maxlength="80" :placeholder="runpodName || podName" data-testid="cfg-pod-name" @keydown.enter.prevent />
         </div>
       </BFormGroup>
       <BAlert v-if="gated" :model-value="true" variant="warning" class="mb-3" data-testid="cfg-key-gate">
@@ -269,7 +268,7 @@
               </div>
             </td>
             <td class="small" data-testid="folder-container">
-              <BFormInput v-if="f.container_editable" :model-value="podPath(f)" size="sm" class="font-monospace" :aria-label="$t('folders.podOf', { folder: label(f) })" data-testid="folder-pod-path" @change="setPodPath(f, $event.target.value.trim())" />
+              <BFormInput v-if="f.container_editable" :model-value="podPathDraft[f.key] ?? podPath(f)" size="sm" class="font-monospace" :aria-label="$t('folders.podOf', { folder: label(f) })" data-testid="folder-pod-path" @update:model-value="(v) => onPodPath(f, v)" @blur="delete podPathDraft[f.key]" />
               <div v-else class="font-monospace">{{ f.container }}</div>
               <span class="text-body-secondary font-monospace" data-testid="folder-env">{{ f.env_key }}</span>
               <div v-if="!f.container_editable" class="text-body-secondary" data-testid="folder-pod-fixed">{{ $t('config.podPathFixed') }}</div>
@@ -456,16 +455,17 @@
     <template #footer>
       <template v-if="forPod">
         <small class="text-body-secondary me-auto">{{ initial ? $t('config.podOwn') : $t('config.podFromDefault') }}</small>
+        <small v-if="dirty" class="text-warning" data-testid="config-unsaved">{{ $t('config.unsaved') }}</small>
         <BButton variant="outline-danger" size="sm" :disabled="saving || !initial" data-testid="config-use-defaults" @click="useDefaults">{{ $t('config.useDefaults') }}</BButton>
         <BButton variant="outline-light" size="sm" data-testid="config-close" @click="emit('update:modelValue', false)">{{ $t('config.close') }}</BButton>
-        <BButton variant="primary" size="sm" :disabled="saving" data-testid="config-apply" @click="apply"><BSpinner v-if="saving" small class="me-1" />{{ $t('config.apply') }}</BButton>
+        <BButton variant="primary" size="sm" :disabled="saving || !dirty" data-testid="config-apply" @click="apply"><BSpinner v-if="saving" small class="me-1" />{{ $t('config.apply') }}</BButton>
       </template>
       <template v-else>
-        <small v-if="pubDirty" class="text-warning" data-testid="config-unsaved">{{ $t('publish.unsaved') }}</small>
         <small class="text-body-secondary me-auto">{{ stored ? $t('config.savedIn', { store }) : $t('config.nothingSaved') }}</small>
+        <small v-if="dirty" class="text-warning" data-testid="config-unsaved">{{ $t('config.unsaved') }}</small>
         <BButton v-if="!gated" variant="outline-danger" size="sm" :disabled="saving || !stored" data-testid="config-clear" @click="reset">{{ $t('config.clear') }}</BButton>
         <BButton v-if="!gated" variant="outline-light" size="sm" data-testid="config-close" @click="closeWindow">{{ $t('config.close') }}</BButton>
-        <BButton variant="primary" size="sm" :disabled="saving || (gated && !newKey)" data-testid="config-save" @click="save"><BSpinner v-if="saving" small class="me-1" />{{ gated ? $t('config.saveKey') : $t('config.save') }}</BButton>
+        <BButton variant="primary" size="sm" :disabled="saving || (gated ? !newKey : !dirty)" data-testid="config-save" @click="save"><BSpinner v-if="saving" small class="me-1" />{{ gated ? $t('config.saveKey') : $t('config.save') }}</BButton>
       </template>
     </template>
 
@@ -523,6 +523,7 @@ import { useToastStore } from '../stores/toast'
 import { changedSections, changedKeys, notLanded, clockNow } from '../utils/savefeedback'
 import { RENDER_DEFAULTS, renderProblem, renderIsDefault, renderBody, renderPublishProblem } from '../utils/renders'
 import { deliveryFill, deliveryIsDefault, deliveryBody } from '../utils/deliveryprepare'
+import { provideWindowSave } from '../utils/windowsave'
 
 const props = defineProps({
   mode: { type: String, default: 'default' },      // 'default' | 'pod'
@@ -534,7 +535,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue', 'apply'])
 const forPod = computed(() => props.mode === 'pod')
-/** The pod's name is saved on its own, at once (it is a map on our side), not with Apply. */
+/** The pod's name is a map on our side, not part of the configuration; it is an edit like the others: Apply writes it (Lucas, 2026-12-12: if a form changes state, Save is enabled; nothing takes effect before it). */
 const nameDraft = ref(props.podName)
 const nameChanged = computed(() => nameDraft.value.trim() !== props.podName && !(nameDraft.value.trim() === '' && !props.runpodName))
 const saveName = async () => { const n = nameDraft.value.trim(); await podsStore.rename(props.podId, n === props.runpodName ? '' : n) }
@@ -550,6 +551,7 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref(null)
 const cfg = ref(null)
+const windowSave = provideWindowSave()   // sections that write on their own API (the Storage tab) register here; the footer's one Save runs them
 const folders = ref([])
 const dryForced = computed(() => !forPod.value && !!mounts.payload?.dry_run_forced)   // RUNPOD_DRY_RUN=1 in the app's environment: the switch is not the one in charge
 /** The ComfyUI-Shared subfolders a sync can carry (the order they are shown in). */
@@ -648,7 +650,7 @@ const panamaCfgChanged = () => { const k = keyInfo.value; return panamaCfg.bucke
 /** The agent rules: one setting for the whole app (a system setting like the Panama bucket), never part of a pod's configuration. */
 const agentRules = reactive({ namedYes: false, cap: 0 })
 watch(keyInfo, (k) => { agentRules.namedYes = !!k.agent_named_yes_required; agentRules.cap = Number(k.agent_spend_cap_usd) || 0 }, { immediate: true })
-const agentRulesChanged = () => agentRules.namedYes !== !!keyInfo.value.agent_named_yes_required || (Number(agentRules.cap) || 0) !== (Number(keyInfo.value.agent_spend_cap_usd) || 0)
+const agentRulesChanged = () => !!agentRules.namedYes !== !!keyInfo.value.agent_named_yes_required || (Number(agentRules.cap) || 0) !== (Number(keyInfo.value.agent_spend_cap_usd) || 0)
 /** docs/ADR-098: kept outside the Default Configuration (its own file), so it is read and saved on its own. Not shown when it cannot be read. */
 const depthClear = reactive({ loaded: false, on: false, saved: false })
 async function loadDepthClear() {
@@ -699,6 +701,7 @@ function take(payload) {
   require.value = payload.require || []
   requireSource.value = payload.require_source || 'config'
   cfg.value.required ||= {}
+  savedSyncFolders = { ...(payload.config.sync_folders || {}) }
   autoSyncStored = !!payload.config.auto_sync   // an untouched, unticked object is not added to what is saved
   cfg.value.auto_sync = { enabled: false, pull: true, push: false, approved_by: '', ...(cfg.value.auto_sync || {}) }
   if (!cfg.value.auto_sync.approved_by) try { cfg.value.auto_sync.approved_by = localStorage.getItem('runpod-manager.approved-by') || '' } catch { /* storage blocked */ }
@@ -728,6 +731,7 @@ function take(payload) {
   deliveryStored = !forPod.value && payload.config.delivery_prepare !== undefined
   if (forPod.value) delete cfg.value.delivery_prepare; else cfg.value.delivery_prepare = deliveryFill(payload.config.delivery_prepare)
   renderError.value = ''
+  formBase.value = formState()   // what the form holds now is what is saved: the footer's Save stays off until something differs
 }
 let renderStored = false, renderLoadedKeys = [], outputsStored = false, deliveryStored = false
 /** The Tunnel proxy preset is a quick proxy: it takes the kind with it. */
@@ -903,6 +907,7 @@ async function apply() {
   saving.value = true; error.value = null
   try {
     const payload = await mountsAPI.preview(body())
+    if (props.podId && nameChanged.value) await saveName()
     emit('apply', payload.config)
     emit('update:modelValue', false)
   } catch (e) { error.value = e.response?.data?.detail || e.message }
@@ -1002,6 +1007,19 @@ async function scrollToField(id, where = 'runpod') {
 const slotId = `cfg-slot-${Math.random().toString(36).slice(2, 8)}`   // where Teleport puts the Outputs / Delivery / Render blocks: Publishing, or Options for a pod's own configuration
 const pubS3Ref = ref(null), storageRef = ref(null), confirm = useConfirmStore()
 const pubDirty = computed(() => !!pubS3Ref.value?.dirty || apDirty.value)
+/** Whether anything differs from what is saved (Lucas, 2026-12-12: "if form changes state we enable save button ... if form is not dirty it should be disabled"): the whole configuration as the form holds it against the copy taken when it was loaded, the keys typed, the settings the window writes beside the configuration, the publish destination and the Storage tab's own drafts. Put back where it was, it is clean again. */
+// Nothing and "none" are one state in the compare: a switch that is unticked reads undefined (bootstrap-vue-next gives the native checkbox an undefined false-value) where the file says false, a field cleared
+// is '' where the file has no key, and an emptied list or map is {} or [] where the file has none. Leaving those out makes a value put back where it was clean.
+/** `keep`: false means something here (the Sync ticks: a folder that is on unless the file says false), so it is not left out. */
+function nothing(v, keep = false) {
+  if (Array.isArray(v)) { const a = v.map((x) => nothing(x)); return a.length ? a : undefined }
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) { const n = nothing(x, keep || k === 'sync_folders'); if (n !== undefined) o[k] = n } return Object.keys(o).length ? o : undefined }
+  return (v === false && !keep) || v === '' ? undefined : v
+}
+const formState = () => JSON.stringify(nothing([cfg.value, envRows.value, syncExcludeText.value, syncExcludeDelete.value, folderEx]))
+const formBase = ref('')
+const formDirty = computed(() => !!cfg.value && (formState() !== formBase.value || !!(newKey.value || newS3.access || newS3.secret || newPanama.access || newPanama.secret || newClaude.value || newHf.value) || panamaCfgChanged() || agentRulesChanged() || (depthClear.loaded && !!depthClear.on !== !!depthClear.saved) || (forPod.value && nameChanged.value)))
+const dirty = computed(() => formDirty.value || pubDirty.value || windowSave.dirty.value)
 let forceClose = false
 /** Close, asking first when Publishing has edits nobody saved. */
 async function closeWindow() {
@@ -1017,38 +1035,45 @@ async function save() {
   if (!gated.value && pubS3Ref.value?.validate()) { tab.value = 'storage'; return }   // the destination's form is the publish-s3 card in the Storage tab (docs/ADR-063)
   saving.value = true; error.value = null
   const wasGated = gated.value
+  const sectionsDirty = !wasGated && windowSave.dirty.value
+  const pubWillSave = !wasGated && !!pubS3Ref.value?.dirty
+  let keysSaved = false   // anything written to the app's settings (keys, the Panama bucket, the agent rules): the toast names it instead of saying "nothing changed"
+  if (sectionsDirty) {   // the Storage tab writes its own file: first, so a refusal stops here with its reason beside the card
+    await windowSave.saveAll()
+    if (windowSave.failed.value) { saving.value = false; tab.value = 'storage'; error.value = t('config.sectionNotSaved'); return }
+  }
   if (newKey.value) {
     try { keyInfo.value = await settingsAPI.set({ runpod_api_key: newKey.value }); newKey.value = ''; await settingsStore.load() }
     catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
   }
   if (wasGated) { saving.value = false; return }   // the key is in: the rest of the panel appears, nothing else to save yet
   if (newS3.access || newS3.secret) {
-    try { keyInfo.value = await settingsAPI.set({ runpod_s3_access_key: newS3.access || undefined, runpod_s3_secret_key: newS3.secret || undefined }); newS3.access = ''; newS3.secret = '' }
+    try { keyInfo.value = await settingsAPI.set({ runpod_s3_access_key: newS3.access || undefined, runpod_s3_secret_key: newS3.secret || undefined }); newS3.access = ''; newS3.secret = ''; keysSaved = true }
     catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
   }
   if (panamaCfgChanged()) {
-    try { keyInfo.value = await settingsAPI.set({ panama_bucket: panamaCfg.bucket, panama_region: panamaCfg.region, panama_profile: panamaCfg.profile }); await panamaStore.loadStatus() }
+    try { keyInfo.value = await settingsAPI.set({ panama_bucket: panamaCfg.bucket, panama_region: panamaCfg.region, panama_profile: panamaCfg.profile }); await panamaStore.loadStatus(); keysSaved = true }
     catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
   }
   if (agentRulesChanged()) {
-    try { keyInfo.value = await settingsAPI.set({ agent_named_yes_required: !!agentRules.namedYes, agent_spend_cap_usd: Math.max(0, Number(agentRules.cap) || 0) }) }
+    try { keyInfo.value = await settingsAPI.set({ agent_named_yes_required: !!agentRules.namedYes, agent_spend_cap_usd: Math.max(0, Number(agentRules.cap) || 0) }); keysSaved = true }
     catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
   }
   if (newPanama.access || newPanama.secret) {
-    try { keyInfo.value = await settingsAPI.set({ panama_aws_access_key: newPanama.access || undefined, panama_aws_secret_key: newPanama.secret || undefined }); newPanama.access = ''; newPanama.secret = ''; await panamaStore.loadStatus() }
+    try { keyInfo.value = await settingsAPI.set({ panama_aws_access_key: newPanama.access || undefined, panama_aws_secret_key: newPanama.secret || undefined }); newPanama.access = ''; newPanama.secret = ''; await panamaStore.loadStatus(); keysSaved = true }
     catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
   }
   if (newClaude.value) {
-    try { keyInfo.value = await settingsAPI.set({ anthropic_api_key: newClaude.value }); claudeSaved = true; newClaude.value = ''; await settingsStore.load() }
+    try { keyInfo.value = await settingsAPI.set({ anthropic_api_key: newClaude.value }); claudeSaved = true; newClaude.value = ''; await settingsStore.load(); keysSaved = true }
     catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
   }
   if (newHf.value) {
-    try { keyInfo.value = await settingsAPI.set({ hf_token: newHf.value }); newHf.value = '' }
+    try { keyInfo.value = await settingsAPI.set({ hf_token: newHf.value }); newHf.value = ''; keysSaved = true }
     catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
   }
   let depthChanged = false
-  if (depthClear.loaded && depthClear.on !== depthClear.saved) {
-    try { depthClear.saved = depthClear.on = (await depthCleanupAPI.set(depthClear.on)).enabled; depthChanged = true }
+  if (depthClear.loaded && !!depthClear.on !== !!depthClear.saved) {
+    try { depthClear.saved = depthClear.on = (await depthCleanupAPI.set(!!depthClear.on)).enabled; depthChanged = true }
     catch (e) { error.value = e.response?.data?.detail || e.message; saving.value = false; return }
   }
   const before = JSON.parse(JSON.stringify(mounts.config || {})), sent = body()
@@ -1062,7 +1087,7 @@ async function save() {
     try { loaded = (await mounts.load())?.config } catch { loaded = null }
     const missing = loaded ? notLanded(before, loaded, keys, sent) : []
     if (missing.length) { error.value = t('config.notLanded', { what: missing.join(', ') }); toastStore.error(error.value, t('toast.failed')) }
-    else toastStore.success(`${t('toast.configSaved')} ${clockNow()}${(() => { const sec = [...changedSections(before, loaded || sent), ...(depthChanged ? [t('config.clearDepthSection')] : [])]; return sec.length ? `: ${sec.join(', ')}` : ` · ${t('config.nothingChanged')}` })()}`, t('toast.done'), 10000)
+    else toastStore.success(`${t('toast.configSaved')} ${clockNow()}${(() => { const sec = [...changedSections(before, loaded || sent), ...(depthChanged ? [t('config.clearDepthSection')] : []), ...(sectionsDirty ? [t('storage.tab')] : []), ...(pubWillSave ? [t('publish.tab')] : []), ...(keysSaved ? [t('config.settingsSection')] : [])]; return sec.length ? `: ${sec.join(', ')}` : ` · ${t('config.nothingChanged')}` })()}`, t('toast.done'), 10000)
     if (missing.length) { saving.value = false; return }
   }
   followNoSpend(r.value)
@@ -1101,7 +1126,15 @@ function setPodPath(f, v) {
   if (!path || path === (f.default_container || f.container)) delete next[f.key]; else next[f.key] = path
   cfg.value.containers = next
 }
-const setSyncTick = (key, on) => { cfg.value.sync_folders = { ...(cfg.value.sync_folders || {}), [key]: on } }
+/** The pod path changes the form as it is typed (a change on leaving the field left Save off until then); the box keeps what is typed, so a trailing slash can be followed by the next letter. */
+const podPathDraft = reactive({})
+function onPodPath(f, v) { podPathDraft[f.key] = v; setPodPath(f, v.trim()) }
+let savedSyncFolders = {}   // what the file said when it was loaded: a tick put back to its default is only dropped when the file did not say it
+const setSyncTick = (key, on) => {
+  const next = { ...(cfg.value.sync_folders || {}), [key]: on }
+  if (!(key in savedSyncFolders) && on === savedTick({}, key)) delete next[key]
+  cfg.value.sync_folders = next
+}
 const SHARED_ROWS = [{ field: 'sync_shared', id: 'sync-shared', label: 'sharedPush' }, { field: 'pull_shared', id: 'pull-shared', label: 'sharedPull' }]
 function toggleShared(field, d, on) {
   const have = new Set(cfg.value[field])

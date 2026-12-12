@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { test, expect, answerConfirm, podCard, modal, cfgTab, openPublishing } from './fixtures'
+import { test, expect, answerConfirm, podCard, modal, cfgTab, openPublishing, touchConfig } from './fixtures'
 import { t } from './i18n'
 import { makeDpx } from '../src/utils/dpx-fixture.mjs'
 
@@ -56,7 +56,8 @@ test.describe('Default Configuration', () => {
     const c = modal(page, t('config.title'))
     const [download] = await Promise.all([page.waitForEvent('download'), c.getByTestId('cfg-io-export').click()])
     expect(JSON.parse(readFileSync(await download.path(), 'utf8')).config.render).toEqual(want)
-    await c.getByTestId('config-save').click(); await expect(c).toBeHidden()
+    await expect(c.getByTestId('config-save')).toBeDisabled()
+    await touchConfig(c); await c.getByTestId('config-save').click(); await expect(c).toBeHidden()
     expect(calls(api, 'PUT', '/mounts').at(-1).body.render).toEqual(want)   // the Default Configuration passes it through
   })
 
@@ -96,7 +97,8 @@ test.describe('a pod\'s own configuration', () => {
     await expect(p.getByTestId('config-render')).toBeVisible()
     await p.getByTestId('config-render-codec-prores').uncheck(); await p.getByTestId('config-apply').click()
     await expect(p.getByTestId('config-render-error')).toBeVisible()
-    await p.getByTestId('config-render-codec-prores').check(); await p.getByTestId('config-apply').click(); await expect(p).toBeHidden()
+    await p.getByTestId('config-render-codec-prores').check(); await expect(p.getByTestId('config-apply')).toBeDisabled()   // put back: nothing to apply
+    await touchConfig(p); await cfgTab(p, 'options'); await p.getByTestId('config-apply').click(); await expect(p).toBeHidden()
     expect(calls(api, 'POST', '/mounts/preview').at(-1).body).not.toHaveProperty('render')
   })
 })
@@ -179,14 +181,15 @@ test.describe('Render: Sync, Publish and Skip existing as starting values; Outpu
     let d = await openFolders(page)
     const o = d.getByTestId('config-outputs'); await o.scrollIntoViewIfNeeded()
     await expect(o.getByTestId('config-outputs-hide-empty')).toBeChecked(); await expect(o.getByTestId('config-outputs-help')).toHaveText('Starting value of the Outputs window')
-    await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
+    await expect(d.getByTestId('config-save')).toBeDisabled()
+    await touchConfig(d); await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
     expect(calls(api, 'PUT', '/mounts')[0].body).not.toHaveProperty('outputs')
     d = await openFolders(page)
     await d.getByTestId('config-outputs-hide-empty').uncheck(); await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
     expect(calls(api, 'PUT', '/mounts').at(-1).body.outputs).toEqual({ hide_empty_folders: false })
     d = await openFolders(page)
     await expect(d.getByTestId('config-outputs-hide-empty')).not.toBeChecked()
-    await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
+    await touchConfig(d); await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
     expect(calls(api, 'PUT', '/mounts').at(-1).body.outputs).toEqual({ hide_empty_folders: false })   // loaded with it: saved with it
   })
   test('Default Configuration: the Prepare For Delivery section (ADR-055 section 12): the defaults show, untouched sends no delivery_prepare key, a change saves the whole block and loads again; a pod\'s own configuration has none', async ({ page, api }) => {

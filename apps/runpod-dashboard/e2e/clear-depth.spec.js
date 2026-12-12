@@ -1,4 +1,4 @@
-import { test, expect, modal, cfgTab } from './fixtures'
+import { test, expect, modal, cfgTab, touchConfig } from './fixtures'
 import { t } from './i18n'
 
 // Default Configuration > Clear Depth Working Passes After a Run (docs/ADR-098), against the fake API.
@@ -18,7 +18,8 @@ test.describe('Clear Depth Working Passes After a Run', () => {
     const dialog = await openConfig(page)
     await expect(dialog.getByRole('checkbox', { name: t('config.clearDepth') })).toBeVisible()
     await expect(toggle(dialog)).not.toBeChecked()
-    await dialog.getByTestId('config-save').click()
+    await expect(dialog.getByTestId('config-save')).toBeDisabled()
+    await touchConfig(dialog); await dialog.getByTestId('config-save').click()
     await expect(dialog).toBeHidden()
     expect(puts(api)).toEqual([])
   })

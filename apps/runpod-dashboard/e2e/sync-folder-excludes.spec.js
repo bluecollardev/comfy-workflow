@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { test, expect, podCard, modal, cfgTab, openVolumeSync } from './fixtures'
+import { test, expect, podCard, modal, cfgTab, openVolumeSync, touchConfig } from './fixtures'
 import { t } from './i18n'
 
 // Exclude by default, per mapped folder (v1.5.0): `folder_excludes` in the Default Configuration and a pod's own configuration, and the Sync window listing them per step.
@@ -15,7 +15,7 @@ test.describe('Configuration: Exclude by default', () => {
     for (const k of ['project', 'plates', 'comfy-shared']) { await expect(field(d, k)).toHaveValue(''); await expect(d.locator(`[data-testid="folder-exclude-block"][data-folder="${k}"]`)).toContainText('Exclude by default') }
     await expect(d.getByTestId('config-folder-exclude-help')).toHaveText('Patterns left out of every push of this folder (for example CANALV2/ on the project folder). They also apply with Remove from the volume.')
     await expect(d.getByTestId('config-folder-exclude-inherit')).toHaveCount(0)   // the Default inherits from nothing
-    await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
+    await touchConfig(d); await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
     expect(calls(api, 'PUT', '/mounts')[0].body).not.toHaveProperty('folder_excludes')
   })
   test('lines save per folder, reload, are in the export, and clearing a loaded key saves it as []', async ({ page, api }) => {
@@ -69,7 +69,7 @@ test.describe('Configuration: Exclude by default', () => {
   test('an untouched pod configuration adds no folder_excludes', async ({ page, api }) => {
     api.state.mounts.config.folder_excludes = { project: ['CANALV2/'] }
     const p = await openPod(page)
-    await p.getByTestId('config-apply').click(); await expect(p).toBeHidden()
+    await touchConfig(p); await p.getByTestId('config-apply').click(); await expect(p).toBeHidden()
     expect(calls(api, 'POST', '/mounts/preview').at(-1).body).not.toHaveProperty('folder_excludes')
   })
 })

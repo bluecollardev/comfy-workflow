@@ -1,4 +1,4 @@
-import { test, expect, podCard, modal, cfgTab, openVolumeSync } from './fixtures'
+import { test, expect, podCard, modal, cfgTab, openVolumeSync, touchConfig } from './fixtures'
 import { formatBytes } from '../src/sync-progress'
 import { t } from './i18n'
 
@@ -181,7 +181,7 @@ test.describe('Configuration: Sync: leave out', () => {
     const d = await openDefault(page)
     await expect(d.getByTestId('config-sync-exclude')).toHaveValue('')
     await expect(d.getByTestId('config-sync-exclude-help')).toHaveText('Folders or patterns the Sync window never pushes (for example CANALV2/). Each Sync can add more.')
-    await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
+    await touchConfig(d); await d.getByTestId('config-save').click(); await expect(d).toBeHidden()
     expect(calls(api, 'PUT', '/mounts')[0].body).not.toHaveProperty('sync_exclude')
   })
   test('lines save as a list (trimmed, blanks and duplicates dropped), reload, and clearing a stored list saves []', async ({ page, api }) => {
