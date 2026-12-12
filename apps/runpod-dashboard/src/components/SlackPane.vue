@@ -60,7 +60,7 @@
         <div class="form-text mt-0" data-testid="slack-reports-help">{{ $t('publish.reports.help') }}</div>
       </div>
       <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
-        <BButton variant="primary" size="sm" :disabled="saving" data-testid="publish-slack-save" @click="save()"><BSpinner v-if="saving" small class="me-1" />{{ $t('publish.save') }}</BButton>
+        <BButton variant="primary" size="sm" :disabled="saving || !dirty" data-testid="publish-slack-save" @click="save()"><BSpinner v-if="saving" small class="me-1" />{{ $t('publish.save') }}</BButton>
         <span v-if="savedFlag" class="small text-success" data-testid="publish-slack-saved">{{ $t('publish.saved') }}</span>
         <span v-if="error && !errField" class="small text-danger" data-testid="publish-slack-error">{{ error }}</span>
         <BButton size="sm" variant="outline-light" :disabled="testing || dirty" data-testid="publish-slack-test" @click="runTest"><BSpinner v-if="testing" small class="me-1" />{{ $t('publish.slack.test') }}</BButton>

@@ -37,7 +37,7 @@
           <BCol v-if="choice === CUSTOM" md="5">
             <div class="d-flex gap-1">
               <BFormInput v-model.trim="typed" size="sm" :placeholder="$t('mcp.targetPlaceholder')" data-testid="mcp-target-url" @keydown.enter.prevent="applyTyped" />
-              <BButton size="sm" variant="primary" :disabled="!typed" data-testid="mcp-target-apply" @click="applyTyped">{{ $t('mcp.targetApply') }}</BButton>
+              <BButton size="sm" variant="primary" :disabled="!typed || typed === store.target" data-testid="mcp-target-apply" @click="applyTyped">{{ $t('mcp.targetApply') }}</BButton>
             </div>
           </BCol>
           <BCol cols="12"><div class="form-text mt-0">{{ $t('mcp.targetHelp') }}</div></BCol>

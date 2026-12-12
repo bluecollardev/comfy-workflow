@@ -18,7 +18,7 @@
       <div class="flex-grow-1 lh-sm" style="min-width: 0">
         <div v-if="renaming === a.id" class="d-flex align-items-center gap-2 flex-wrap" data-testid="adapter-rename-row">
           <BFormInput v-model="draft" size="sm" style="max-width: 26rem" maxlength="80" data-testid="adapter-rename-input" @keyup.enter="saveName(a)" @keyup.esc="renaming = ''" />
-          <BButton size="sm" variant="primary" :disabled="busy || !draft.trim()" data-testid="adapter-rename-save" @click="saveName(a)">{{ $t('adapters.renameSave') }}</BButton>
+          <BButton size="sm" variant="primary" :disabled="busy || !draft.trim() || draft.trim() === a.name" data-testid="adapter-rename-save" @click="saveName(a)">{{ $t('adapters.renameSave') }}</BButton>
           <BButton size="sm" variant="outline-light" data-testid="adapter-rename-cancel" @click="renaming = ''">{{ $t('adapters.renameCancel') }}</BButton>
         </div>
         <div v-else class="d-flex align-items-baseline gap-2" style="min-width: 0">
