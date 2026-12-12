@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.27 (2026-12-13)
+
+- **fix(queue): an owner that stopped beating no longer blocks Purge Failed, Import Round or any queue action** (`queueowner.ts`, `queue.ts`, `queue-owner.test.ts`, docs/ADR-088). Brynley's window said "the app window, pid 604, last sign of life 17046 s ago did not answer: nothing was changed" on every action. The pid was alive (a hung window, or the number given to another program after a restart) and its heartbeat was 4.7 hours old, under the 6 hours it took to call an owner dead. Now an owner with no sign of life for 20 minutes is watched for 15 s (a computer that slept wakes with its owner beating again) and, if the heartbeat stays the same, the queue is taken and the action runs here. Reproduced first with a real live process and the real pid check, then fixed.
+- **fix(queue): the Purge Failed confirm counts the failed runs**, not only the imports that hold them ("Remove 1 failed import(s) (with 6 failed run(s) and every other task in them)").
+
 ## v1.11.26 (2026-12-13)
 
 - **fix(sync): a small file edited to the same size is no longer "already there"** (`s3skip.ts`, `syncrun.ts`, `localcount.ts`, `autosync.ts`, `s3skip-edited.test.ts`, `autosync.test.ts`, docs/ADR-081 amendment). A push over S3 skipped a file whose size matched the target's, so a graph with one digit changed never went up when no pod was running. Files up to 1 MiB are also compared by the time they were last written (`aws s3 ls` gives it): written here after the target's copy, they are sent again and the run says how many. Frames and other big files stay size-only, `keep` never overwrites, and Replace is unchanged. Auto sync's pull brings down a same-size file the volume says was written since the last sync when this PC's copy is as last synced (never over a copy that changed here too).
