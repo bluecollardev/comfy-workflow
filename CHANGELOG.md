@@ -3,6 +3,11 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.21 (2026-12-12)
+
+- **feat(sync-ui): the Sync window is two dropdowns, From and To, with a Swap** (`SyncRoute.vue`, `SyncModal.vue`, `src/utils/syncroute.js`; [ADR-067](./docs/ADR-067-sync-source-and-targets.md) amendment 2026-12-12). Both list places by name: Local PC, the storages and the network volumes that have S3 (never the Models Only volume). The title is live, "Sync <From> to <To>". A pair the core cannot carry stays in the list, disabled, with a short reason (storage to volume and volume to volume are "Not built yet"; a copy between clouds "Needs a running pod to carry it"). The Push and Pull switch is gone: Local PC to a volume pushes, a volume to Local PC pulls through a pod or downloads over S3 with No Pod; Start and the amber text follow. How it goes (a pod over SSH, or no pod over S3) is a hint line and the Pod picker. Each entry point opens it with its own row on one side: a volume row, a pod and the Auto sync banner (Local PC to the volume), the Local PC row (Local PC to the default volume that has S3), a storage row (that storage to Local PC). To is one dropdown, so a run has one destination (the request is still a list of one); two destinations are two runs.
+- **feat(sync-ui): Plates is a checkbox in the ComfyUI-Shared row, and the approval field is gone.** One row: Input, Models, Node Packs, Output, Workflows, Plates (client material). Ticking Plates is the yes in the window: it sends the fixed `approved_by` "ticked in the Sync window". The core's rule is unchanged: MCP and CLI callers still need a named `approved_by` for plates. A configuration that lists plates does not tick the box, and Auto sync never moves plates.
+
 ## v1.11.20 (2026-12-12)
 
 - **Released with the gate skipped** on Lucas's say-so (2026-12-12, "release now"; `.gate/skips.log`). Run on the plates change before the merge: core (2329 tests), MCP (109), IPC (53) and the whole browser suite (1247), all passing. Not run on the merged code: `./start.sh test` as a whole, the unit suite and the real-Electron suite.
