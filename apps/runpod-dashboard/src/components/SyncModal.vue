@@ -1,10 +1,10 @@
 <template>
-  <BModal :model-value="modelValue" :title="volumeId ? $t('sync.title', { name: volumeName }) : $t('sync.titleBucket', { name: volumeName })" size="lg" lazy scrollable data-testid="sync-modal" :ok-title="okTitle" :ok-variant="okVariant" :ok-disabled="okDisabled" :cancel-title="started ? $t('sync.close') : $t('picker.cancel')" cancel-variant="outline-light" @ok="onOk" @update:model-value="emit('update:modelValue', $event)" @show="open">
+  <BModal :model-value="modelValue" :title="$t('sync.title', { from: placeName(route.from), to: placeName(route.to) })" size="lg" lazy scrollable data-testid="sync-modal" :ok-title="okTitle" :ok-variant="okVariant" :ok-disabled="okDisabled" :cancel-title="started ? $t('sync.close') : $t('picker.cancel')" cancel-variant="outline-light" @ok="onOk" @update:model-value="emit('update:modelValue', $event)" @show="open">
     <template v-if="!syncAPI.available">
       <BAlert :model-value="true" variant="info" class="mb-0" data-testid="sync-unavailable"><i class="fa-solid fa-circle-info me-2"></i>{{ $t('sync.unavailable') }}</BAlert>
     </template>
     <template v-else>
-    <SyncRoute v-model:from="from" v-model:to="to" :locked="running || jobsCount > 0" :volume-id="volumeId" :volumes="lists.volumes" :pods="runningPods" :carry-pods="carryPods" @loaded="onLoaded" />
+    <SyncRoute v-model:route="route" :locked="running || jobsCount > 0" :volumes="lists.volumes" :open-volume-id="volumeId" :open-volume-name="volumeName" :pods-on="podsOn" :carry="carryPods.length > 0" @loaded="onLoaded" />
     <div v-if="bucketTargets.length" class="border rounded p-2 mb-3" data-testid="sync-run-on-block">
       <label class="form-label small fw-semibold mb-1" for="sync-run-on">{{ $t('syncTargets.runOn') }}</label>
       <select id="sync-run-on" v-model="runOn" class="form-select form-select-sm" style="max-width: 22rem" :disabled="running || jobsCount > 0" data-testid="sync-run-on">
@@ -12,20 +12,19 @@
       </select>
     </div>
     <template v-if="showPod && !started">
-      <BAlert :model-value="true" variant="warning" data-testid="sync-confirm"><i class="fa-solid fa-triangle-exclamation me-2"></i>{{ $t('sync.confirm') }}</BAlert>
-      <div class="mb-3">
-        <BFormRadioGroup v-model="direction" :options="[{ value: 'push', text: $t('sync.push') }, { value: 'pull', text: $t('sync.pull'), disabled: !!directStorage }]" button-variant="outline-light" size="sm" buttons data-testid="sync-direction" />
-      </div>
-      <div v-if="direction === 'push'" class="d-flex align-items-center gap-3 mb-2">
-        <BFormCheckbox v-model="plates" switch data-testid="sync-plates">{{ $t('sync.plates') }}</BFormCheckbox>
-        <BFormInput v-if="plates" v-model.trim="approvedBy" size="sm" style="max-width: 16rem" :placeholder="$t('sync.approvedBy')" data-testid="sync-approved-by" />
-      </div>
-      <div v-if="direction === 'push' && shared && plan.some((s) => s.key === 'comfy-shared')" class="mb-2" data-testid="sync-shared">
+      <BAlert :model-value="true" variant="warning" data-testid="sync-confirm" :data-direction="direction"><i class="fa-solid fa-triangle-exclamation me-2"></i>{{ direction === 'push' ? $t('sync.confirmPush', confirmArgs) : $t('sync.confirmPull', confirmArgs) }}</BAlert>
+      <div v-if="direction === 'push' && shared" class="mb-2" data-testid="sync-shared">
         <div class="small fw-semibold mb-1">{{ $t('sync.sharedTitle') }}</div>
-        <div class="d-flex flex-wrap gap-3">
-          <div v-for="d in SHARED" :key="d" class="form-check form-check-inline">
-            <input :id="`sync-shared-${d}`" type="checkbox" class="form-check-input" :checked="(shared || []).includes(d)" :data-testid="`sync-shared-${d}`" @change="toggleShared(d, $event.target.checked)" />
-            <label class="form-check-label" :for="`sync-shared-${d}`">{{ $t(`config.syncShared_${d}`) }}</label>
+        <div class="d-flex flex-wrap" style="column-gap: 1rem; row-gap: 0.25rem">
+          <template v-if="plan.some((s) => s.key === 'comfy-shared')">
+            <div v-for="d in SHARED" :key="d" class="form-check form-check-inline me-0">
+              <input :id="`sync-shared-${d}`" type="checkbox" class="form-check-input" :checked="(shared || []).includes(d)" :data-testid="`sync-shared-${d}`" @change="toggleShared(d, $event.target.checked)" />
+              <label class="form-check-label" :for="`sync-shared-${d}`">{{ $t(`config.syncShared_${d}`) }}</label>
+            </div>
+          </template>
+          <div class="form-check form-check-inline me-0">
+            <input id="sync-shared-plates" v-model="plates" type="checkbox" class="form-check-input" data-testid="sync-shared-plates" />
+            <label class="form-check-label" for="sync-shared-plates">{{ $t('config.syncShared_plates') }} <span class="small text-body-secondary" data-testid="sync-plates-note">({{ $t('sync.platesNote') }})</span></label>
           </div>
         </div>
         <div class="form-text">{{ $t('sync.sharedHelp') }}</div>
@@ -155,8 +154,8 @@
     <BAlert v-if="volumesError" :model-value="true" variant="warning" class="small py-2" data-testid="sync-volumes-error"><i class="fa-solid fa-triangle-exclamation me-2"></i>{{ volumesError }}</BAlert>
     <BAlert v-for="(m, i) in targetErrors" :key="`te-${i}`" :model-value="true" variant="danger" class="small py-2" data-testid="sync-target-start-error"><i class="fa-solid fa-circle-xmark me-2"></i>{{ m }}</BAlert>
     <template v-if="!jobsCount && opened">
-      <template v-if="from.type === 'pod' && pod.id && !directFrom && !podRunShown">
-        <SyncPlanCard v-for="id in to.storages" :key="`vs:${id}:${cardGen}`" kind="volumesync" :card-key="`vs:${id}`" :title="$t('syncTargets.storageTarget', { name: storageName(id) })" :request="{ volume_id: volumeId, storage_id: id, pod_id: pod.id }" @state="onCard(`vs:${id}`, $event)" />
+      <template v-if="from.type === 'pod' && pod.id && !directFrom && !to.pc && !podRunShown">
+        <SyncPlanCard v-for="id in to.storages" :key="`vs:${id}:${cardGen}`" kind="volumesync" :card-key="`vs:${id}`" :title="$t('syncTargets.storageTarget', { name: storageName(id) })" :request="{ volume_id: srcVolumeId, storage_id: id, pod_id: pod.id }" @state="onCard(`vs:${id}`, $event)" />
       </template>
       <template v-if="runOn">
         <SyncPlanCard v-for="id in bucketTargets" :key="`${bsKey(id)}:${cardGen}`" kind="bucketsync" :card-key="bsKey(id)" :title="$t('syncTargets.bucketTarget', { name: storageName(id) })" :request="{ source: bucketSource, target: { storage_id: id }, run_on: { pod_id: runOn } }" @state="onCard(bsKey(id), $event)" />
@@ -174,7 +173,8 @@
 /**
  * SyncModal — from a card's Sync button: a confirmation naming what will be copied, then the run with
  * rsync's output streamed from the main process. Push copies the folders mapped on this PC onto the
- * pod's volume (plates only with a named yes); Pull brings renders back. The run outlives this window:
+ * pod's volume (plates only when the Plates box is ticked: that tick is the yes); Pull brings renders back. Push or pull is the route's: From Local PC To a volume
+ * pushes, From a volume To Local PC through a pod pulls (SyncRoute, utils/syncroute.js). The run outlives this window:
  * reopening shows the job's state; the card shows it as an action in flight.
  */
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
@@ -196,55 +196,64 @@ import { podsAPI } from '../api/pods'
 import { mountsAPI } from '../api/mounts'
 import { errorText } from '../stores/toast'
 import { excludeProblem, listProblem, folderPattern, isCanalV2 } from '../utils/syncexclude'
+import { initialRoute, project } from '../utils/syncroute'
 
 const props = defineProps({ modelValue: Boolean, volumeId: { type: String, default: '' }, volumeName: { type: String, default: '' }, source: { type: Object, default: null } })
 const emit = defineEmits(['update:modelValue'])
 const pods = usePodsStore()
 
-const direction = ref('push')
-// From and To (docs/ADR-067): this pod to this PC is the window as it was; a storage ticked next to it adds a Storage target section; a volume or a storage as the source downloads to this PC.
+// From and To (docs/ADR-067): two places, each Local PC, a network volume or a storage; the route turns into the request the panels below already work with (utils/syncroute.js).
 const confirm = useConfirmStore()
-const from = ref({ type: 'volume', id: props.volumeId })
-const to = ref({ pc: true, storages: [], volumes: [] })
 const lists = ref({ volumes: [], storages: [] }), volumesError = ref('')
 const cards = ref({})              // card key -> { phase, plan_id, plan, ready }
 const startedKeys = ref([])        // cards whose job started: their section gives way to the job
 const targetErrors = ref([])
 const jobsRef = ref(null), jobsRunning = ref(false), jobsCount = ref(0), cardGen = ref(0)
-const opened = ref(false)             // From is settled (the pod or the volume): sections plan only after that
-const podId = ref('')               // the running pod on this volume that a pod sync uses (the From's dropdown)
-const directFrom = computed(() => from.value.type === 'pod' && String(from.value.id || '').startsWith('volume:'))
-const directStorage = computed(() => (directFrom.value && to.value.storages.length ? to.value.storages[0] : ''))   // this PC straight to a storage over S3 (docs/ADR-080): the same window, a different target
-const pod = computed(() => (directStorage.value ? { id: `storage:${directStorage.value}`, name: lists.value.storages.find((s) => s.id === directStorage.value)?.name || directStorage.value } : null) || pods.pods.find((p) => p.id === podId.value) || (podId.value.startsWith('volume:') ? { id: podId.value, name: props.volumeName || podId.value.slice(7) } : { id: '', name: '' }))   // volume:<id> = this PC and the volume over S3, no pod
-/** The running pods on this volume that have SSH: the volume's own list (RunPod), else the pods that say they are on it. */
-const runningPods = computed(() => {
-  if (!props.volumeId) return []
-  const onVol = new Set((lists.value.volumes.find((v) => v.id === props.volumeId)?.pods || []).map((p) => p.id))
-  return pods.pods.filter((p) => p.status === 'running' && p.ssh_command && (onVol.has(p.id) || p.volume_id === props.volumeId))
-})
+const opened = ref(false)             // the route is settled (the row's volume or storage, its running pods): sections plan only after that
+/** The running pods with SSH on a volume: the volume's own list (RunPod), else the pods that say they are on it. */
+const podsOn = (volumeId) => {
+  if (!volumeId) return []
+  const onVol = new Set((lists.value.volumes.find((v) => v.id === volumeId)?.pods || []).map((p) => p.id))
+  return pods.pods.filter((p) => p.status === 'running' && p.ssh_command && (onVol.has(p.id) || p.volume_id === volumeId))
+}
 /** Running pods with SSH, on any volume: one of them carries a bucket to bucket copy (Run On). */
 const carryPods = computed(() => pods.pods.filter((p) => p.status === 'running' && p.ssh_command))
+const rctx = computed(() => ({ volumeOf: (id) => lists.value.volumes.find((v) => v.id === id), podsOn, carry: carryPods.value.length > 0 }))
+const route = ref(initialRoute({ volumeId: props.volumeId, source: props.source }, rctx.value))   // { from: place, to: place, via: a pod id or '' } (the title follows it)
+const projected = computed(() => project(route.value, rctx.value))
+const from = computed(() => projected.value.from)
+const to = computed(() => projected.value.to)
+const direction = computed(() => projected.value.direction)   // Local PC to a volume is a push; a volume to Local PC through a pod is a pull
+const podId = computed(() => (from.value.type === 'pod' ? from.value.id : ''))
+const srcVolumeId = computed(() => (route.value.from.kind === 'volume' ? route.value.from.id : ''))
+const volumeNameOf = (id) => lists.value.volumes.find((v) => v.id === id)?.name || (id === props.volumeId ? props.volumeName : '') || id
+const storageName = (id) => (id === 'panama-s3' ? t('syncTargets.bhBucket') : lists.value.storages.find((s) => s.id === id)?.name || (props.source?.id === id ? props.volumeName : '') || id)
+const placeName = (p) => (p.kind === 'pc' ? t('syncTargets.localPc') : p.kind === 'volume' ? volumeNameOf(p.id) : storageName(p.id))
+const directFrom = computed(() => from.value.type === 'pod' && String(from.value.id || '').startsWith('volume:'))   // Local PC and a volume over S3, no pod
+const pod = computed(() => {   // the pod a pod sync uses; volume:<id> = Local PC and the volume over S3 (no pod); storage:<id> = Local PC straight to a storage (docs/ADR-080)
+  const id = podId.value
+  if (id.startsWith('storage:')) return { id, name: storageName(id.slice(8)) }
+  if (id.startsWith('volume:')) return { id, name: volumeNameOf(id.slice(7)) }
+  return pods.pods.find((p) => p.id === id) || { id: '', name: '' }
+})
 const runOn = ref('')
 watch(carryPods, (l) => { if (!l.some((p) => p.id === runOn.value)) runOn.value = l[0]?.id || '' }, { immediate: true })
 const bucketTargets = computed(() => (from.value.type !== 'pod' ? to.value.storages : []))   // bucket to bucket: a volume, a storage or the BH bucket to storages
-const showPod = computed(() => from.value.type === 'pod' && (to.value.pc || !!directStorage.value) && !!pod.value.id)
+const showPod = computed(() => from.value.type === 'pod' && to.value.pc && !!pod.value.id)
 const podRunShown = computed(() => showPod.value && started.value)
 const downloadOn = computed(() => from.value.type !== 'pod' && to.value.pc)
-const storageName = (id) => (id === 'panama-s3' ? t('syncTargets.bhBucket') : lists.value.storages.find((s) => s.id === id)?.name || id)
-const sourceName = computed(() => (from.value.type === 'volume' ? (lists.value.volumes.find((v) => v.id === from.value.id)?.name || from.value.id) : storageName(from.value.id)))
+const sourceName = computed(() => (from.value.type === 'volume' ? volumeNameOf(from.value.id) : storageName(from.value.id)))
 const bucketSource = computed(() => (from.value.type === 'volume' ? { type: 'volume', volume_id: from.value.id } : { type: 'storage', storage_id: from.value.id }))
 const sourceRequest = computed(() => ({ source: from.value.type === 'volume' ? { type: 'volume', volume_id: from.value.id } : { type: 'storage', storage_id: from.value.id } }))
 const onLoaded = (l) => { lists.value = { ...lists.value, storages: l.storages } }
-watch(from, (f) => { if (f.type === 'pod') podId.value = f.id }, { deep: true })
 function onCard(key, st) { if (st) cards.value = { ...cards.value, [key]: st }; else { const { [key]: _gone, ...rest } = cards.value; cards.value = rest } }
 const bsKey = (id) => `bs:${from.value.type}:${from.value.id}:${id}`
-const activeKeys = computed(() => new Set([...(from.value.type === 'pod' && pod.value.id && !directFrom.value ? to.value.storages.map((id) => `vs:${id}`) : []), ...(runOn.value ? bucketTargets.value.map(bsKey) : []), ...(downloadOn.value ? [`ss:${from.value.type}:${from.value.id}`] : [])]))
+const activeKeys = computed(() => new Set([...(from.value.type === 'pod' && pod.value.id && !directFrom.value && !to.value.pc ? to.value.storages.map((id) => `vs:${id}`) : []), ...(runOn.value ? bucketTargets.value.map(bsKey) : []), ...(downloadOn.value ? [`ss:${from.value.type}:${from.value.id}`] : [])]))
 const openCards = computed(() => Object.entries(cards.value).filter(([k]) => activeKeys.value.has(k) && !startedKeys.value.includes(k)))
 const readyCards = computed(() => openCards.value.filter(([, c]) => c.ready))
 const anyListing = computed(() => openCards.value.some(([, c]) => c.phase === 'listing'))
 const logsOpen = ref(false)   // the Sync logs window (docs/ADR-046)
-const plates = ref(false)
-const approvedBy = ref('')
+const plates = ref(false)   // the Plates box in the folder list: client material, sent only when ticked here (the tick is the yes; see request())
 const SHARED = ['input', 'models', 'node-packs', 'output', 'workflows']   // the same list as the configuration's: leaving node-packs out dropped it from every push whose boxes were touched here
 const shared = ref(null)   // the ComfyUI-Shared subfolders this run carries: this pod's own configuration, else the default's, until changed here
 const EXISTING = ['update', 'size', 'checksum', 'replace']
@@ -254,6 +263,8 @@ const skipRenders = ref(true)   // the shots' existing renders stay behind on a 
 const plan = ref([])
 const transport = ref({ kind: 'none', reason: '' })
 const planError = ref(null)
+// the amber text follows the route: push or pull, over SSH through a pod or over S3 without one
+const confirmArgs = computed(() => ({ how: transport.value.kind === 's3' ? t(from.value.id?.startsWith('storage:') ? 'sync.howStorage' : 'sync.howS3') : t('sync.howSsh'), pod: transport.value.kind === 's3' ? '' : t('sync.confirmPodHeld') }))
 const counts = ref({ pending: false, all: {}, without_renders: undefined })   // from the listing passes: what the push would send, both ways
 // the figure follows the switch: with the renders skipped, what the push sends without them (a pull, or no project step, has one figure)
 const skipping = computed(() => (skipRenders.value || skipTests.value) && counts.value.without_renders?.total_files != null)
@@ -384,20 +395,31 @@ function ingest(ev) {
   if (!scrollQueued) { scrollQueued = true; nextTick(() => { scrollQueued = false; for (const el of [out.value, fileList.value]) if (el) el.scrollTop = el.scrollHeight }) }
 }
 
-const request = () => ({ pod_id: pod.value.id, direction: direction.value, plates: plates.value, approved_by: direction.value === 'push' && delDelete.value && delApproved.value ? delApproved.value : approvedBy.value, skip_renders: skipRenders.value, skip_tests: skipTests.value, existing: existing.value, ...(direction.value === 'push' && delDelete.value ? { delete_excluded: true } : {}), ...(runPatterns.value.length ? { exclude: [...runPatterns.value] } : {}), ...(shared.value ? { shared: [...shared.value] } : {}) })
+/** The named yes the core wants before plates leave this PC. In this window the human's tick on the Plates box is that yes, so it goes as a fixed line; MCP and CLI callers still give a person's name. A name typed for the removal wins. */
+const platesYes = () => t('sync.platesYes')
+const platesOn = () => direction.value === 'push' && plates.value
+const request = () => ({ pod_id: pod.value.id, direction: direction.value, plates: platesOn(), approved_by: direction.value === 'push' && delDelete.value && delApproved.value ? delApproved.value : platesOn() ? platesYes() : '', skip_renders: skipRenders.value, skip_tests: skipTests.value, existing: existing.value, ...(direction.value === 'push' && delDelete.value ? { delete_excluded: true } : {}), ...(runPatterns.value.length ? { exclude: [...runPatterns.value] } : {}), ...(shared.value ? { shared: [...shared.value] } : {}) })
 async function loadPlan() {
   planError.value = null
-  try { const r = await syncAPI.plan(request()); plan.value = r.steps; transport.value = r.transport; if (shared.value === null && r.shared) { shared.value = r.shared.filter((d) => d !== 'plates'); if (r.shared.includes('plates')) plates.value = true } } catch (e) { plan.value = []; planError.value = e.message }
+  try { const r = await syncAPI.plan(request()); plan.value = r.steps; transport.value = r.transport; if (shared.value === null && r.shared) shared.value = r.shared.filter((d) => d !== 'plates') } catch (e) { plan.value = []; planError.value = e.message }   // the Plates box is the window's own: a configuration that lists plates does not tick it
   if (plan.value.length && transport.value.kind !== 'none') loadCounts()
 }
-watch([direction, plates, approvedBy], loadPlan)
-watch(directStorage, (s) => { if (s) direction.value = 'push' })   // a storage takes a push only
+watch([direction, plates], () => { if (pod.value.id) loadPlan() })   // the route's direction and the Plates box change the plan; a route without a pod sync plans nothing here
 let excludeTimer = null
 watch([skipRenders, skipTests, existing], () => { if (plan.value.length && transport.value.kind !== 'none') loadCounts() })
 watch(delDelete, (on) => { delConfirm.value = false; if (plan.value.length && transport.value.kind !== 'none') loadCounts().then(() => { if (on && !counts.value.pending && delPreview.value === null) { deleteUnsupported.value = true; delDelete.value = false } }) })   // a core without the fields answers no would_delete: the option goes away quietly
 watch(runPatterns, () => { clearTimeout(excludeTimer); excludeTimer = setTimeout(() => { if (plan.value.length && transport.value.kind !== 'none') loadCounts() }, 300) })   // each tick or pattern re-counts, debounced; a stale count is dropped (countRun)   // the figure is for the switches as set
-watch(shared, (v, old) => { if (old) { loadPlan() } }, { deep: true })   // another set of folders is another plan and another count
+let seeding = false
+watch(shared, (v, old) => { if (old && !seeding) loadPlan() }, { deep: true, flush: 'sync' })   // another set of folders is another plan and another count (not when the window sets its own start)
 
+/** The ComfyUI-Shared folders a push starts with, minus plates: this pod's own configuration, else the Default's (null: the core decides). */
+async function initialShared() {
+  let own = null, d = null
+  try { own = await podsAPI.config(pod.value.id) } catch { /* no own configuration */ }
+  try { d = await mountsAPI.get() } catch { /* the core's default */ }
+  const list = own && Object.keys(own).length ? own.sync_shared : d?.config?.sync_shared
+  return Array.isArray(list) ? SHARED.filter((x) => list.includes(x)) : null
+}
 let off = () => {}
 let boundId = ''
 /** Everything that belongs to the pod of a pod sync: its folders, plan, saved patterns, Auto sync switch and the run's events. Again when the From's pod changes. */
@@ -405,7 +427,8 @@ async function bindPod() {
   const id = pod.value.id
   if (!id || boundId === id) return
   boundId = id
-  shared.value = null; runPatterns.value = []; meas.value = {}; remember.value = false; rememberError.value = ''; newPattern.value = ''; patternError.value = ''
+  runPatterns.value = []; meas.value = {}; remember.value = false; rememberError.value = ''; newPattern.value = ''; patternError.value = ''
+  const start = await initialShared(); seeding = true; shared.value = start; seeding = false   // before the first plan: a configuration that lists plates would otherwise refuse it until they are ticked
   delDelete.value = false; delConfirm.value = false; deleteUnsupported.value = false; deleteEvents.value = []
   loadSavedPatterns(); loadFolders()
   await loadPlan()
@@ -421,15 +444,12 @@ async function bindPod() {
 }
 watch(() => pod.value.id, () => bindPod())
 async function open() {
-  to.value = { pc: true, storages: [], volumes: [] }; startedKeys.value = []; targetErrors.value = []; cards.value = {}; jobsCount.value = 0; jobsRunning.value = false; cardGen.value++
-  opened.value = false; boundId = ''; podId.value = ''; started.value = false; running.value = false; reset(); plan.value = []; planError.value = null
+  startedKeys.value = []; targetErrors.value = []; cards.value = {}; jobsCount.value = 0; jobsRunning.value = false; cardGen.value++
+  opened.value = false; boundId = ''; started.value = false; running.value = false; reset(); plan.value = []; planError.value = null; plates.value = false
   volumesError.value = ''
   try { const v = await volumesAPI.list(); lists.value = { ...lists.value, volumes: Array.isArray(v) ? v : (v?.volumes || []) } } catch (e) { volumesError.value = errorText(e) }
-  // From starts as the pod sync when a pod is running on the volume (today's window), else the volume over S3
-  const modelsOnlyHere = !!lists.value.volumes.find((v) => v.id === props.volumeId)?.models_only   // docs/ADR-097: nothing is pushed to it, so only the volume itself can be the source
-  const first = modelsOnlyHere ? undefined : runningPods.value[0]
-  from.value = props.source ? { type: props.source.type, id: props.source.id } : first ? { type: 'pod', id: first.id } : { type: 'volume', id: props.volumeId }   // a bucket's own Sync button names its source
-  podId.value = props.source ? '' : first?.id || ''
+  // The route starts from the row that opened the window (utils/syncroute.js initialRoute): a volume, a pod, the Local PC row, a storage
+  route.value = initialRoute({ volumeId: props.volumeId, source: props.source }, rctx.value)
   opened.value = true
   await bindPod()
 }
@@ -450,9 +470,9 @@ function again() { reset(); started.value = false; if (!jobsRunning.value) { job
 // The modal's own footer (Lucas, 2026-10-21: the built-in buttons): OK starts the copy, then stops it, then offers another run; Cancel closes, the run goes on in the app.
 // With a storage ticked or a volume or storage as the source, one Start starts the pod sync (if This PC is ticked) and every ready target; each is its own job below.
 const jobsPhase = computed(() => !podRunShown.value && jobsCount.value > 0)
-const okTitle = computed(() => (podRunShown.value ? (running.value ? t('sync.cancelRun') : t('sync.again')) : jobsPhase.value ? t('sync.again') : showPod.value && (!to.value.storages.length || !!directStorage.value) ? (direction.value === 'push' ? t('sync.startPush') : t('sync.startPull')) : t('syncTargets.start')))
+const okTitle = computed(() => (podRunShown.value ? (running.value ? t('sync.cancelRun') : t('sync.again')) : jobsPhase.value ? t('sync.again') : showPod.value ? (direction.value === 'push' ? t('sync.startPush') : t('sync.startPull')) : t('syncTargets.start')))
 const okVariant = computed(() => (podRunShown.value ? (running.value ? 'outline-danger' : 'outline-light') : jobsPhase.value ? 'outline-light' : 'warning'))
-const podOk = computed(() => plan.value.length && transport.value.kind !== 'none' && !(plates.value && !approvedBy.value) && !overCap.value && !(deleting.value && (!delApproved.value || !delConfirm.value)))
+const podOk = computed(() => plan.value.length && transport.value.kind !== 'none' && !overCap.value && !(deleting.value && (!delApproved.value || !delConfirm.value)))
 const okDisabled = computed(() => {
   if (podRunShown.value) return false
   if (jobsPhase.value) return jobsRunning.value

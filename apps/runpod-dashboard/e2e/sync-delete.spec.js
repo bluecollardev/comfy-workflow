@@ -112,7 +112,7 @@ test('with nothing to remove the option is a quiet no-op: a plain line, no name 
 test('it is never offered for a pull', async ({ page }) => {
   const d = await openSync(page)
   await expect(d.getByTestId('sync-exclude-delete')).toBeVisible()
-  await d.getByTestId('sync-direction').locator('label').last().click()
+  await d.getByTestId('sync-swap').click()   // the volume to Local PC is a pull
   await expect(d.getByTestId('sync-exclude')).toHaveCount(0); await expect(d.getByTestId('sync-exclude-delete')).toHaveCount(0)
 })
 

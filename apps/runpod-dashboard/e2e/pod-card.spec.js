@@ -185,7 +185,7 @@ test.describe('pod card', () => {
     await expect(card.getByTestId('pod-config')).toHaveAttribute('title', /^Config: /)   // the tooltip explains it
     await expect(card.getByTestId('pod-sync')).toHaveCount(0)
     await openVolumeSync(page)
-    const dialog = page.locator('.modal.show', { hasText: t('sync.title', { name: 'comfy-workspace' }) })
+    const dialog = page.locator('.modal.show', { hasText: t('sync.title', { from: 'Local PC', to: 'comfy-workspace' }) })
     await expect(dialog.getByTestId('sync-unavailable')).toContainText(t('sync.unavailable'))
   })
 

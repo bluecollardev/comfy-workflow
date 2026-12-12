@@ -108,8 +108,8 @@ test.describe('card actions over IPC', () => {
     await expect(dialog).toBeHidden()
     const card = podCard(page, 'Sim-Card')
     await openSimVolumeSync(page, configDir, 'Sim-Card')
-    const sync = page.locator('.modal.show', { hasText: t('sync.title', { name: SIM_VOLUME.name }) })
-    await expect(sync.getByTestId('sync-confirm')).toContainText(t('sync.confirm'))
+    const sync = page.locator('.modal.show', { hasText: t('sync.title', { from: t('syncTargets.localPc'), to: SIM_VOLUME.name }) })
+    await expect(sync.getByTestId('sync-confirm')).toContainText(t('sync.confirmPush', { how: t('sync.howSsh'), pod: t('sync.confirmPodHeld') }))
     await expect(sync.getByTestId('sync-step')).toHaveCount(1)                       // this pod has its own configuration (no project mapped there): the repo's workflows only
     await expect(sync.getByTestId('sync-transport')).toContainText('no-spend mode')
     await expect(sync.getByTestId('sync-plan-counts')).toHaveText(t('sync.planCounts', { files: 3, bytes: '4.5 GB' }))   // the listing pass; no project in this plan, so no second figure
@@ -148,7 +148,7 @@ test.describe('card actions over IPC', () => {
     await expect(toast(page).filter({ hasText: t('toast.podCreated', { name: 'Sim-Sync' }) })).toBeVisible()
     const card = podCard(page, 'Sim-Sync')
     await openSimVolumeSync(page, configDir, 'Sim-Sync')
-    const sync = page.locator('.modal.show', { hasText: t('sync.title', { name: SIM_VOLUME.name }) })
+    const sync = page.locator('.modal.show', { hasText: t('sync.title', { from: t('syncTargets.localPc'), to: SIM_VOLUME.name }) })
     await expect(sync.getByTestId('sync-step')).toHaveCount(3)
     await expect(sync.getByTestId('sync-skip-renders')).toBeChecked()                                     // the shots' renders stay home unless asked
     // which ComfyUI-Shared folders this run carries: the configuration's choice (input, models, workflows; not output) until changed here

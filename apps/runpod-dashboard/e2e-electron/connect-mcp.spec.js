@@ -111,7 +111,7 @@ test.describe('Connect › MCP › served from the app', () => {
     expect((await toolJson(url, 'sync_status', { pod_id: pod.id })).running).toBe(true)
     expect(await toolText(url, 'sync', { pod_id: pod.id, only: ['workflows'] })).toContain('already running')
     await card.getByTestId('pod-progress').click()                                 // the bar opens the Sync modal on the running job
-    const sync = page.locator('.modal.show', { hasText: t('sync.title', { name: SIM_VOLUME.name }) })
+    const sync = page.locator('.modal.show', { hasText: t('sync.title', { from: t('syncTargets.localPc'), to: SIM_VOLUME.name }) })
     await expect(sync.getByTestId('sync-status')).toContainText(t('sync.finished', { steps: 1 }), { timeout: 30_000 })
     await expect.poll(async () => (await toolJson(url, 'sync_status', { pod_id: pod.id })).done).toBe(true)
 

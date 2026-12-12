@@ -56,7 +56,7 @@ test('with no ComfyUI-Shared folder mapped the row still shows, says where to ma
   await expect(row.getByTestId('volume-local-explore')).toBeDisabled()
 })
 
-test('nothing in the window adds a second one: the create form offers a volume, Wasabi and S3 only; This PC is not a From of the Sync window', async ({ page, api }) => {
+test('nothing in the window adds a second one: the create form offers a volume, Wasabi and S3 only; the Sync window names Local PC once on each side, never This PC', async ({ page, api }) => {
   mapped(api)
   await page.addInitScript(() => { window.__e2eSync = { plan: async () => ({ steps: [], transport: { kind: 'ssh', reason: 'ssh' }, shared: null }), count: async () => ({ all: {} }), start: async () => ({ ok: true }), cancel: async () => ({ ok: true }), state: async () => ({ running: false, events: [] }), onEvent: () => () => {}, folders: async () => ({ steps: [] }) } })
   await page.goto('/'); await openVolumes(page)
@@ -66,7 +66,10 @@ test('nothing in the window adds a second one: the create form offers a volume, 
   await expect(d.getByTestId('volume-local')).toHaveCount(1)
   await d.locator('[data-testid="volume"][data-id="vol1"]').getByTestId('volume-sync-btn').click()
   const s = page.getByTestId('sync-modal')
-  const opts = await s.getByTestId('sync-from').locator('option').allInnerTexts()
-  expect(opts.join('|')).not.toMatch(/This PC|ComfyUI-Shared/)
-  await expect(s.locator('[data-testid="sync-to-item"][data-kind="pc"]').getByTestId('sync-to-check')).toBeChecked()   // it stays the default target
+  for (const side of ['from', 'to']) {
+    const opts = await s.getByTestId(`sync-${side}`).locator('option').allInnerTexts()
+    expect(opts.join('|')).not.toMatch(/This PC|ComfyUI-Shared/)
+    await expect(s.locator(`[data-testid="sync-${side}-option"][data-kind="pc"]`)).toHaveCount(1)   // Local PC, once
+  }
+  await expect(s.getByTestId('sync-from')).toHaveValue('pc'); await expect(s.getByTestId('sync-to')).toHaveValue('volume:vol1')
 })

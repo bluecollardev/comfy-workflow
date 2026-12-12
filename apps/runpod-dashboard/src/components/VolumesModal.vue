@@ -253,8 +253,8 @@ const bhOff = ref(false)   // the Panama bucket's adapter is switched off (Sync 
 const bhSyncReason = computed(() => (!bh.value?.configured ? t('volumes.syncBhNoKeys') : bhOff.value ? t('volumes.syncBhOff') : ''))
 const storageSyncReason = (s) => (!s.ready ? t('volumes.syncNotReady', { problem: s.problem || '' }) : s.enabled === false ? t('volumes.syncStorageOff') : '')
 /** Sync a bucket (docs/ADR-067): the window opens with it as From and This PC ticked; no volume. */
-/** Local PC's own Sync (docs/ADR-080): the Sync window from This PC (no pod), for the default volume else the first; its To offers the volume over S3 and each storage. */
-const localSyncVolume = computed(() => store.targets.find((v) => v.is_default) || store.targets[0] || null)   // never a Models Only volume: This PC's Sync pushes to it
+/** Local PC's own Sync (docs/ADR-080): the Sync window opens From Local PC To the default volume with S3 (else the default, else the first volume with S3, else the first); both sides are dropdowns there. */
+const localSyncVolume = computed(() => store.targets.find((v) => v.is_default && v.s3) || store.targets.find((v) => v.is_default) || store.targets.find((v) => v.s3) || store.targets[0] || null)   // never a Models Only volume: Local PC's Sync pushes to it
 const localSyncReason = computed(() => (!local.path ? t('volumes.localNotMapped') : !localSyncVolume.value ? t('volumes.localSyncNoVolume') : ''))
 function syncLocal() { const v = localSyncVolume.value; if (v) ui.syncFor = { volumeId: v.id, volumeName: v.name, source: { type: 'pod', id: `volume:${v.id}` } } }
 function syncBucket(s) { ui.syncFor = { volumeId: '', volumeName: s.name, source: { type: 'storage', id: s.id } } }
