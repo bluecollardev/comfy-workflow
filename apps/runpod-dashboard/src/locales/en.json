@@ -678,6 +678,7 @@
       "crumbNote": "The folder scope will use this folder; All outputs ignores it."
     },
     "volumeCapped": "Showing the first {n} of {total} files here: open a subfolder to see the rest.",
+    "volumePartial": "{why}. Open a folder above to look inside it, or press Refresh to try again.",
     "volumeError": "The volume's outputs could not be listed: {reason}. No pod is needed for this: press Refresh to try again.",
     "volumeStart": "Started in the pod's shot folder.",
     "volumeRun": "{when} · {files} file(s) · {size}",

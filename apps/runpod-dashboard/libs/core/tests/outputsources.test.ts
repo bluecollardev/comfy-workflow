@@ -249,3 +249,43 @@ describe('All outputs mode (ADR-045): the whole output/ tree in one listing', ()
     expect(outputsources.jobCancel(j.job_id).state).toBe('cancelled'); await expect(Promise.resolve().then(() => outputsources.jobStatus('nope'))).rejects.toMatchObject({ status: 404 })
   })
 })
+
+describe('a folder lists progressively: its own level whole, then the runs below it as far as RunPod answers', () => {
+  const rowsOf = (n: number) => Object.entries(TREE).filter(([k]) => k.startsWith(`${O}/proxy_v004/`)).slice(0, n).map(([k, [b, t]]) => ROW(k, b, t)).join('\n') + '\n'
+  const fileCount = (l: { runs: { files: unknown[] }[] }) => l.runs.reduce((n, r) => n + r.files.length, 0)
+
+  it('a deep listing that runs past its budget is stopped and what it had printed is used: the folders are whole, partial says why', async () => {
+    const slow: podpull.AwsRunner = async (args, env, o) => {
+      if (!args.includes('--recursive')) return aws(args, env, o)
+      return new Promise((res) => o!.signal!.addEventListener('abort', () => res({ code: 137, stdout: rowsOf(3), stderr: '' }), { once: true }))
+    }
+    const l = await outputsources.volumeS3.list({ volume_id: VOL }, { aws: slow, fresh: true, prefix: 'proxy_v004', deepBudgetMs: 40 })
+    expect(l.partial).toBe(true); expect(l.partial_reason).toMatch(/slow.*first 3 files/); expect(l.capped).toBe(true); expect(l.total).toBe(3)
+    expect(l.folders).toEqual(['archival-080', 'archival-084']); expect(fileCount(l)).toBe(3)
+    const all = await outputsources.listOutputs({ volume_id: VOL }, { aws: slow, fresh: true, prefix: 'proxy_v004', source: 'volume-s3', deepBudgetMs: 40 })
+    expect(all.partial).toBe(true); expect(all.partial_reason).toMatch(/slow/); expect(all.sources[0].ok).toBe(true)
+  })
+
+  it('a listing that goes quiet after printing something keeps what it printed (no throw), the cut last line is dropped', async () => {
+    const quiet: podpull.AwsRunner = async (args, env, o) => (args.includes('--recursive') ? { code: podpull.AWS_STALLED, stdout: `${rowsOf(2)}2026-11-17 10:00:00      1000 ${O}/proxy_v004/archival-0`, stderr: 'no answer for 90 s' } : aws(args, env, o))
+    const l = await outputsources.volumeS3.list({ volume_id: VOL }, { aws: quiet, fresh: true, prefix: 'proxy_v004' })
+    expect(l.partial).toBe(true); expect(fileCount(l)).toBe(2); expect(l.folders).toEqual(['archival-080', 'archival-084'])
+  })
+
+  it('a listing that printed nothing before the stall falls back to the folder\'s own level: its folders and the files directly in it', async () => {
+    TREE[`${O}/proxy_v004/readme.txt`] = [12, '2026-11-17 11:00:00']
+    const dead: podpull.AwsRunner = async (args, env, o) => (args.includes('--recursive') ? { code: podpull.AWS_STALLED, stdout: '', stderr: 'no answer for 90 s' } : aws(args, env, o))
+    const l = await outputsources.volumeS3.list({ volume_id: VOL }, { aws: dead, fresh: true, prefix: 'proxy_v004' })
+    expect(l.partial).toBe(true); expect(l.partial_reason).toMatch(/did not list everything below this folder/); expect(l.folders).toEqual(['archival-080', 'archival-084']); expect(l.folder_info).toEqual({ 'archival-080': {}, 'archival-084': {} })
+    expect(l.runs.map((r) => r.files.map((f) => f.filename))).toEqual([['readme.txt']])
+  })
+
+  it('a finished listing is unchanged (not partial); a cancelled one still throws; a volume that cannot answer at all still throws', async () => {
+    const l = await outputsources.volumeS3.list({ volume_id: VOL }, { ...opts(), prefix: 'proxy_v004' })
+    expect(l.partial).toBeUndefined(); expect(l.capped).toBe(false)
+    const ac = new AbortController(); ac.abort()
+    await expect(outputsources.volumeS3.list({ volume_id: VOL }, { ...opts(), prefix: 'proxy_v004', signal: ac.signal })).rejects.toThrow(/cancelled/)
+    const down: podpull.AwsRunner = async () => ({ code: 1, stdout: '', stderr: 'NoSuchBucket' })
+    await expect(outputsources.volumeS3.list({ volume_id: VOL }, { aws: down, fresh: true, prefix: 'proxy_v004' })).rejects.toThrow()
+  })
+})

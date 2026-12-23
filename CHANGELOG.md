@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.30 (2026-12-23)
+
+- **fix(outputs): a folder in the Outputs window lists progressively instead of coming back empty** (`outputsources.ts`, `podpull.ts`, `PodOutputsModal.vue`, `en.json`, `mcp/server.mjs`, `outputsources.test.ts`, `outputs-all.spec.js`). Opening a folder such as `output/canalv2` on the 4 TB Shared volume ran one recursive `aws s3 ls` and showed nothing until it ended; RunPod's S3 went quiet for 90 s, the call was killed and everything it had read was thrown away, so the window was empty although the files were there. The folder's own level is read first (it answers at once: the folder buttons are whole), then everything below it for at most 20 s (`DEEP_BUDGET_MS`), and what it had printed by then (or when the S3 goes quiet) is used: the answer says `partial: true` with a `partial_reason` and the window shows it ("RunPod's S3 was slow, so only the first 1,000 files below this folder are listed. Open a folder above to look inside it"). When it printed nothing the window shows the folder's folders and its own files. A finished listing, a cancelled one and a real S3 error behave as before. Live on `canalv2`: 21.8 s, 17 folders, the first 1,000 files, instead of an empty list after 90 s.
+
 ## v1.11.29 (2026-12-13)
 
 - **feat(config): a FAL API key field in Default Configuration > RunPod** (`settings.ts`, `ConfigModal.vue`, `en.json`, `mcp/app-tools.mjs`). Stored like the Hugging Face token: in the config `.env` as `FAL_KEY`, shown as its last four characters, removable, in the configuration export, and settable over MCP (`set_settings` `fal_api_key`). It is **not** sent to pods: a graph with `FalAPI_*` nodes needs `FAL_KEY` in the pod's environment (Default Configuration, Environment). Tests: `settings.test.ts`, `configio.test.ts`, `server.test.mjs`, `config-save-follows-form.spec.js`.

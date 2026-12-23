@@ -28,8 +28,8 @@ export interface OutputRun {
   folder?: string
 }
 export interface OutputCtx { pod_id?: string; volume_id?: string; shot?: string; round?: string }
-export interface ListOpts extends volumeround.VolumeOpts { prefix?: string; /** volume-s3: the WHOLE comfy-shared/output/ tree in one recursive listing ("All outputs"), see listAll */ all?: boolean; /** with `all`: start the listing as a job and return `{ job_id }` (outputsJob / outputsStatus) */ job?: boolean; /** stops an `all` listing */ signal?: AbortSignal; /** `all`: how many lines the listing has produced so far */ onProgress?: (lines: number) => void }
-export interface OutputListing { source: SourceId; runs: OutputRun[]; /** volume-s3: the folders under `prefix` (names) */ folders: string[]; /** `all`: false when the listing stopped counting at the hard limit (total is then a floor) */ total_exact?: boolean; /** volume-s3: per folder name, what a one-key probe found (`empty: true` is a shell with no files; absent when unknown). `folders` stays an array of names. */ folder_info?: Record<string, { empty?: boolean }>; /** volume-s3: the prefix listed, relative to output/ ('' = the root) */ prefix: string; capped: boolean; total: number; start_note?: string }
+export interface ListOpts extends volumeround.VolumeOpts { /** a folder: how long its deep listing (everything below it) may run before the answer is the part read so far (default DEEP_BUDGET_MS) */ deepBudgetMs?: number; prefix?: string; /** volume-s3: the WHOLE comfy-shared/output/ tree in one recursive listing ("All outputs"), see listAll */ all?: boolean; /** with `all`: start the listing as a job and return `{ job_id }` (outputsJob / outputsStatus) */ job?: boolean; /** stops an `all` listing */ signal?: AbortSignal; /** `all`: how many lines the listing has produced so far */ onProgress?: (lines: number) => void }
+export interface OutputListing { source: SourceId; runs: OutputRun[]; /** volume-s3: the folders under `prefix` (names) */ folders: string[]; /** `all`: false when the listing stopped counting at the hard limit (total is then a floor) */ total_exact?: boolean; /** volume-s3: per folder name, what a one-key probe found (`empty: true` is a shell with no files; absent when unknown). `folders` stays an array of names. */ folder_info?: Record<string, { empty?: boolean }>; /** volume-s3: the prefix listed, relative to output/ ('' = the root) */ prefix: string; capped: boolean; total: number; start_note?: string; /** volume-s3 folder: the deep listing was cut short (too slow, or RunPod's S3 went quiet): the folders are whole, the runs are the start of the folder (or only its own files). `partial_reason` says why. */ partial?: boolean; partial_reason?: string }
 export interface OutputSource {
   id: SourceId; name: string; hint: string
   available(ctx: OutputCtx, opts?: ListOpts): Promise<{ ok: boolean; reason: string }>
@@ -39,6 +39,8 @@ export interface OutputSource {
 }
 
 export const OUTPUT_ROOT = 'comfy-shared/output'
+/** A folder is shown at once from its own level; the listing of everything below it may take this long, then what it has printed is used. */
+export const DEEP_BUDGET_MS = 20_000
 export const MAX_OBJECTS = 3000
 export const MAX_OBJECTS_ALL = 25_000, HARD_LIMIT = 200_000, ALL_CACHE_MS = 60_000
 export const PRIORITY: SourceId[] = ['pod-history', 'saved', 'volume-s3']
@@ -263,14 +265,26 @@ export const volumeS3: OutputSource = {
     if (opts.all && opts.prefix === undefined) return listAll(id, opts)
     let prefix = '', note: string | undefined
     if (opts.prefix === undefined) ({ prefix, note } = await startPrefix(id, ctx, opts)); else prefix = cleanPrefix(opts.prefix)
-    // The root is one level (everything below it is All Outputs). A folder is listed with everything in its subfolders.
+    // The root is one level (everything below it is All Outputs). A folder is listed progressively: its own level first (one call that answers at once, however big the volume), then everything below it for the runs, for at most DEEP_BUDGET_MS.
     if (prefix) {
-      const r = await podpull.listVolumeKeysChunked(id, `${OUTPUT_ROOT}/${prefix}`, { keep: MAX_OBJECTS_ALL, hardLimit: HARD_LIMIT, ...(opts.signal ? { signal: opts.signal } : {}) }, opts)
-      if (r === null) throw new CoreError(409, (await volumeround.availability(id, opts)).reason || 'This volume cannot be listed over the S3 API.')
-      const folder_info: Record<string, { empty?: boolean }> = {}
-      const names = [...r.dirs.keys()].filter((d) => !d.includes('/')).sort()
-      for (const n of names) folder_info[n] = { empty: r.dirs.get(n) === 0 }
-      return { source: 'volume-s3', runs: buildRuns(id, r.keys), folders: names, folder_info, prefix, capped: r.counted > r.keys.length, total: r.counted, ...(note ? { start_note: note } : {}) }
+      const dirKey = `${OUTPUT_ROOT}/${prefix}`
+      const own = await volumeround.listPrefix(id, dirKey, { recursive: false }, opts)   // the folder buttons are whole whatever the deep listing does
+      const ownFolders = new Set<string>(), ownFiles: { key: string; bytes: number; modified?: string }[] = []
+      for (const k of own) {
+        if (!k.key.startsWith(`${dirKey}/`) || k.key === `${dirKey}/`) continue
+        const rel = k.key.slice(dirKey.length + 1)
+        if (k.key.endsWith('/')) { const n = rel.replace(/\/$/, ''); if (n && !n.includes('/')) ownFolders.add(n) } else if (!rel.includes('/')) ownFiles.push(k)
+      }
+      let r: Awaited<ReturnType<typeof podpull.listVolumeKeysChunked>> = null, why = ''
+      try { r = await podpull.listVolumeKeysChunked(id, dirKey, { keep: MAX_OBJECTS_ALL, hardLimit: HARD_LIMIT, budgetMs: opts.deepBudgetMs ?? DEEP_BUDGET_MS, ...(opts.signal ? { signal: opts.signal } : {}) }, opts) }
+      catch (e) { if (opts.signal?.aborted || (e as { status?: number }).status === 499) throw e; why = (e as Error).message }   // the one-level answer stands in
+      if (r === null && !why) throw new CoreError(409, (await volumeround.availability(id, opts)).reason || 'This volume cannot be listed over the S3 API.')
+      const names = (r && !r.partial ? [...r.dirs.keys()].filter((d) => !d.includes('/')) : [...ownFolders]).sort(), folder_info: Record<string, { empty?: boolean }> = {}
+      for (const n of names) folder_info[n] = r && (!r.partial || r.dirs.has(n)) ? { empty: r.dirs.get(n) === 0 } : {}
+      if (r && !r.partial) return { source: 'volume-s3', runs: buildRuns(id, r.keys), folders: names, folder_info, prefix, capped: r.counted > r.keys.length, total: r.counted, ...(note ? { start_note: note } : {}) }
+      const keys = r ? r.keys : ownFiles, counted = r ? r.counted : ownFiles.length
+      const partial_reason = r ? `RunPod's S3 was slow, so only the first ${counted.toLocaleString('en-US')} files below this folder are listed` : `RunPod's S3 did not list everything below this folder (${why}), so only its folders and the files directly in it are shown`
+      return { source: 'volume-s3', runs: buildRuns(id, keys), folders: names, folder_info, prefix, capped: true, total: counted, partial: true, partial_reason, ...(note ? { start_note: note } : {}) }
     }
     const base = OUTPUT_ROOT
     const keys = await volumeround.listPrefix(id, base, { recursive: false }, opts)
@@ -315,7 +329,7 @@ export function mergeRuns(groups: Partial<Record<SourceId, OutputRun[]>> | Outpu
   return out.map((r, i) => ({ r, i })).sort((a, b) => (when(a.r) && when(b.r) ? when(b.r).localeCompare(when(a.r)) : when(a.r) ? -1 : when(b.r) ? 1 : a.i - b.i)).map((x) => x.r)
 }
 
-export interface Answer { sources: { id: SourceId; name: string; hint: string; ok: boolean; reason: string }[]; runs: OutputRun[]; folders: string[]; folder_info: Record<string, { empty?: boolean }>; prefix: string; capped: boolean; total: number; /** false when an `all` listing stopped counting at the hard limit */ total_exact: boolean; volume_id: string; start_note?: string }
+export interface Answer { sources: { id: SourceId; name: string; hint: string; ok: boolean; reason: string }[]; runs: OutputRun[]; folders: string[]; folder_info: Record<string, { empty?: boolean }>; prefix: string; capped: boolean; total: number; /** false when an `all` listing stopped counting at the hard limit */ total_exact: boolean; volume_id: string; start_note?: string; partial?: boolean; partial_reason?: string }
 /** What the sources know: every one asked (or just `source`), a failing source reported with its reason and never throwing for the rest. */
 export async function listOutputs(ctx: OutputCtx, o: ListOpts & { source?: string } = {}): Promise<Answer | { job_id: string }> {
   if (o.all && o.job) return startAllJob(ctx, o)
@@ -326,7 +340,7 @@ export async function listOutputs(ctx: OutputCtx, o: ListOpts & { source?: strin
     try { const l = await s.list(ctx, o); groups[s.id] = l.runs; if (s.id === 'volume-s3') vol = l; st.push({ id: s.id, name: s.name, hint: s.hint, ok: true, reason: '' }) }
     catch (e) { st.push({ id: s.id, name: s.name, hint: s.hint, ok: false, reason: (e as Error).message }) }
   }
-  return { sources: st, runs: mergeRuns(groups), folders: vol?.folders ?? [], folder_info: vol?.folder_info ?? {}, prefix: vol?.prefix ?? '', capped: !!vol?.capped, total: vol?.total ?? 0, total_exact: vol?.total_exact ?? true, volume_id: await volumeOfCtx(ctx, o).catch(() => ''), ...(vol?.start_note ? { start_note: vol.start_note } : {}) }
+  return { sources: st, runs: mergeRuns(groups), folders: vol?.folders ?? [], folder_info: vol?.folder_info ?? {}, prefix: vol?.prefix ?? '', capped: !!vol?.capped, total: vol?.total ?? 0, total_exact: vol?.total_exact ?? true, volume_id: await volumeOfCtx(ctx, o).catch(() => ''), ...(vol?.start_note ? { start_note: vol.start_note } : {}), ...(vol?.partial ? { partial: true, partial_reason: vol.partial_reason ?? '' } : {}) }
 }
 /** Which sources could answer for this context, with the reason when not (no listing). */
 export async function availability(ctx: OutputCtx, opts: ListOpts = {}) {

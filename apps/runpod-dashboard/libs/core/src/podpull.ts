@@ -1496,18 +1496,26 @@ export async function probeEmpty(a: { id: string; secret: string; endpoint: stri
 }
 
 /** A recursive listing of a volume prefix for the "All outputs" mode: ONE `aws s3 ls --recursive`, parsed in chunks of 500 lines with a yield between them (the main process stays free), abortable, with a live count of the lines seen. Only the first `keep` files are returned; the others are counted (up to `hardLimit`) and their folders recorded, so a huge volume is honest without being held in memory. null when the volume cannot be listed over the S3 API. */
-export async function listVolumeKeysChunked(volumeId: string, prefix: string, o: { signal?: AbortSignal; onSeen?: (lines: number) => void; keep?: number; hardLimit?: number; match?: (key: string) => boolean } = {}, opts: Opts = {}): Promise<{ keys: { key: string; bytes: number; modified?: string }[]; counted: number; limited: boolean; dirs: Map<string, number> } | null> {
+export async function listVolumeKeysChunked(volumeId: string, prefix: string, o: { signal?: AbortSignal; onSeen?: (lines: number) => void; keep?: number; hardLimit?: number; match?: (key: string) => boolean; /** stop the listing after this long and keep what it had printed: `partial` is then true (keys come in key order, so the first folders are whole) */ budgetMs?: number } = {}, opts: Opts = {}): Promise<{ keys: { key: string; bytes: number; modified?: string }[]; counted: number; limited: boolean; dirs: Map<string, number>; /** the listing was cut short (budget or a stall): what is here is the start of it */ partial?: boolean } | null> {
   volLabel(volumeId)
   if (!/^[\w .+@=,()/-]{1,300}$/.test(prefix) || prefix.split('/').includes('..') || prefix.startsWith('/')) throw bad(`Not a path inside the volume: ${prefix}`)
   const dir = prefix.replace(/\/+$/, '') + '/', keep = o.keep ?? 25_000, hardLimit = o.hardLimit ?? 200_000
   if (mounts.dryRun(mounts.load())) return { keys: [], counted: 0, limited: false, dirs: new Map() }
   const vol = await volumeOf({ ...opts, volumeId })
   const a = s3Access(vol); if (!a.ok) return null
-  const r = await (opts.aws ?? defaultAws)(['s3', 'ls', `s3://${a.bucket}/${dir}`, '--recursive', '--endpoint-url', a.endpoint, '--region', a.region], { AWS_ACCESS_KEY_ID: a.id, AWS_SECRET_ACCESS_KEY: a.secret }, { stallMs: opts.s3StallMs ?? S3_STALL_MS, ...(o.signal ? { signal: o.signal } : {}), ...(o.onSeen ? { onLines: o.onSeen } : {}) })
+  const ac = new AbortController(), forward = () => ac.abort(); let outOfTime = false
+  if (o.signal?.aborted) ac.abort(); else o.signal?.addEventListener('abort', forward, { once: true })
+  const clock = o.budgetMs ? setTimeout(() => { outOfTime = true; ac.abort() }, o.budgetMs) : null
+  let r: Awaited<ReturnType<AwsRunner>>
+  try { r = await (opts.aws ?? defaultAws)(['s3', 'ls', `s3://${a.bucket}/${dir}`, '--recursive', '--endpoint-url', a.endpoint, '--region', a.region], { AWS_ACCESS_KEY_ID: a.id, AWS_SECRET_ACCESS_KEY: a.secret }, { stallMs: opts.s3StallMs ?? S3_STALL_MS, signal: ac.signal, ...(o.onSeen ? { onLines: o.onSeen } : {}) }) } finally { if (clock) clearTimeout(clock); o.signal?.removeEventListener('abort', forward) }
   if (o.signal?.aborted) throw new CoreError(499, 'The listing was cancelled')
-  if (r.code !== 0 && !emptyLs(r)) throw s3Error(r)
+  // A listing that ran out of time, or went quiet for the stall limit, still has everything it printed before that: keep it (RunPod's S3 answers in key order, so the first folders are whole).
+  const partial = (outOfTime || r.code === AWS_STALLED) && r.stdout.trim() !== ''
+  if (outOfTime && !partial) throw new CoreError(504, `RunPod's S3 had not listed anything in ${dir} after ${Math.round((o.budgetMs ?? 0) / 1000)} s`)
+  if (!partial && r.code !== 0 && !emptyLs(r)) throw s3Error(r)
   const keys: { key: string; bytes: number; modified?: string }[] = [], dirs = new Map<string, number>()
-  const lines = r.stdout.split('\n'); let counted = 0, limited = false
+  const lines = r.stdout.split('\n'); if (partial && !r.stdout.endsWith('\n')) lines.pop()   // the last line may be cut mid-key
+  let counted = 0, limited = false
   const touch = (rel: string, file: boolean) => { const segs = rel.split('/'); if (!file) segs.pop(); let at = ''; for (let i = 0; i < segs.length - (file ? 1 : 0); i++) { at = at ? `${at}/${segs[i]}` : segs[i]; if (!segs[i]) continue; if (dirs.size < 20_000 || dirs.has(at)) dirs.set(at, (dirs.get(at) ?? 0) + (file ? 1 : 0)) } }
   for (let i = 0; i < lines.length && !limited; i += 500) {
     for (const line of lines.slice(i, i + 500)) {
@@ -1521,5 +1529,5 @@ export async function listVolumeKeysChunked(volumeId: string, prefix: string, o:
     await new Promise<void>((res) => setImmediate(res))
     if (o.signal?.aborted) throw new CoreError(499, 'The listing was cancelled')
   }
-  return { keys, counted, limited, dirs }
+  return { keys, counted, limited: limited || partial, dirs, ...(partial ? { partial: true } : {}) }
 }
