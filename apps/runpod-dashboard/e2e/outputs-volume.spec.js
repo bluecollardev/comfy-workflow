@@ -139,3 +139,55 @@ test('a pod with a round whose folder is not on the volume stays on This Round (
   await m.getByTestId('pod-outputs-scope-all').click()
   await expect.poll(() => api.state.outputCalls.filter((c) => c.all).length).toBeGreaterThan(0)
 })
+
+// The round's folder is gone from the volume (cleaned up after it was copied to Wasabi): the window looks for the copy and opens it with a badge.
+const wasabiCopy = (api, tree) => {
+  api.state.storage = { adapters: [{ id: 'wasabi', name: 'Wasabi', builtin: true, kind: 'wasabi', enabled: true, endpoint: 'https://s3.wasabisys.com', region: 'ap-southeast-1', bucket: 'runpod-output', prefix: '', ready: true, key_hint: '…OW9H', default: true }], trees: { wasabi: tree } }
+}
+const f = (name) => ({ name, bytes: 1000, modified: '2026-12-17T15:00:00' })
+test('a round with no folder on the volume but a copy on Wasabi opens the copy with a badge, and Back to the Volume returns to the notice', async ({ page, api }) => {
+  stopAll(api); api.state.history.runs = {}
+  const dev = api.state.pods.find((p) => p.name === 'ComfyUI-Dev'); dev.round = 'canalv2/r-gone'; dev.shot = 'All Shots'
+  api.state.s3Outputs = { files: FILES }
+  wasabiCopy(api, { 'canalv2/r-gone/': { folders: ['archival-093'], files: [] }, 'canalv2/r-gone/archival-093/': { folders: [], files: [f('a.mp4')] } })
+  await page.goto('/')
+  await podCard(page, 'ComfyUI-Dev').getByTestId('pod-outputs').click()
+  const m = page.getByTestId('pod-outputs-modal')
+  await expect(m.getByTestId('pod-outputs-from-storage')).toBeVisible()
+  await expect(m.getByTestId('pod-outputs-from-storage-badge')).toHaveText('Wasabi')
+  await expect(m.getByTestId('pod-outputs-from-storage')).toContainText('canalv2/r-gone')
+  await expect(m.getByTestId('pod-outputs-storage-crumb').last()).toHaveText('r-gone')   // opened in the round's own folder, not at the top of the bucket
+  await expect(m.getByTestId('pod-outputs-storage-folder')).toHaveText(['archival-093'])
+  expect((api.state.storage.calls || []).filter((c) => c.browse).map((c) => `${c.browse}:${c.prefix}`)[0]).toBe('wasabi:canalv2/r-gone/')
+  await m.getByTestId('pod-outputs-from-storage-back').click()
+  await expect(m.getByTestId('pod-outputs-from-storage')).toHaveCount(0)
+  await expect(m.getByTestId('pod-outputs-round-none')).toContainText('does not exist on the volume')
+  await expect(m.getByTestId('pod-outputs-round-none')).toContainText('It is in Wasabi.')
+  await m.getByTestId('pod-outputs-open-storage-copy').click()   // later it is a button
+  await expect(m.getByTestId('pod-outputs-from-storage')).toBeVisible()
+})
+test('a round with no folder on the volume and none on a storage keeps the notice and opens nothing', async ({ page, api }) => {
+  stopAll(api); api.state.history.runs = {}
+  const dev = api.state.pods.find((p) => p.name === 'ComfyUI-Dev'); dev.round = 'canalv2/r-nowhere'; dev.shot = 'All Shots'
+  api.state.s3Outputs = { files: FILES }
+  wasabiCopy(api, { '': { folders: ['other'], files: [] }, 'other/': { folders: [], files: [f('x.mp4')] } })   // a bucket without the round (the mock answers an unknown folder with an error, as a missing one)
+  await page.goto('/')
+  await podCard(page, 'ComfyUI-Dev').getByTestId('pod-outputs').click()
+  const m = page.getByTestId('pod-outputs-modal')
+  await expect(m.getByTestId('pod-outputs-round-none')).toContainText('The folder for the round canalv2/r-nowhere does not exist on the volume')
+  await expect(m.getByTestId('pod-outputs-round-nowhere')).toHaveText('It is not in Wasabi either.')
+  await expect(m.getByTestId('pod-outputs-from-storage')).toHaveCount(0)
+  await expect(m.getByTestId('pod-outputs-open-storage-copy')).toHaveCount(0)
+})
+test('a pod whose round is on the volume never looks at a storage', async ({ page, api }) => {
+  stopAll(api); api.state.history.runs = {}
+  const dev = api.state.pods.find((p) => p.name === 'ComfyUI-Dev'); dev.round = 'archival-080'; dev.shot = 'All Shots'
+  api.state.s3Outputs = { files: FILES }
+  wasabiCopy(api, { 'archival-080/': { folders: [], files: [f('x.mp4')] } })
+  await page.goto('/')
+  await podCard(page, 'ComfyUI-Dev').getByTestId('pod-outputs').click()
+  const m = page.getByTestId('pod-outputs-modal')
+  await expect(m.getByTestId('pod-outputs-volume')).toBeVisible()
+  await expect(m.getByTestId('pod-outputs-from-storage')).toHaveCount(0)
+  expect((api.state.storage.calls || []).filter((c) => c.browse)).toHaveLength(0)
+})

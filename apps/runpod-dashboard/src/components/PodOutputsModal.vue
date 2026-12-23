@@ -53,6 +53,7 @@
     </div>
     <div v-if="!srcStorage && !(activeVolumeId && (vol.ok || vol.loading))" class="d-flex align-items-center gap-3 small mb-1" data-testid="pod-outputs-stereo-toggle-row"><label class="mb-0"><input v-model="showStereo" type="checkbox" class="form-check-input me-1" data-testid="pod-outputs-show-stereo" />{{ $t('outputs.showStereo') }}</label></div>
     <div v-if="dl" class="dl-sticky"><DownloadPanel :key="dl.key" :items="dl.items" :label="dl.label" @close="dl = null" /></div>
+    <div v-if="fromStorage && srcStorage === fromStorage.id" class="alert alert-info py-1 px-2 small d-flex align-items-center gap-2 flex-wrap mb-2" data-testid="pod-outputs-from-storage"><span class="badge text-bg-info" data-testid="pod-outputs-from-storage-badge">{{ fromStorage.name }}</span><span>{{ $t('outputs.fromStorage', { round: pod.round, bucket: fromStorage.bucket }) }}</span><BButton size="sm" variant="outline-light" class="ms-auto" data-testid="pod-outputs-from-storage-back" @click="clearSource">{{ $t('outputs.fromStorageBack') }}</BButton></div>
     <div v-if="srcStorage" class="mb-3" data-testid="pod-outputs-storage">   <!-- a storage (Wasabi, S3, the BH bucket) or this PC as the Source: its folders as buttons, its videos and files below, read-only -->
       <nav class="d-flex align-items-center gap-1 flex-wrap small mb-1" :aria-label="$t('outputs.volumeBreadcrumb')" data-testid="pod-outputs-storage-breadcrumb">
         <i class="fa-solid text-body-secondary me-1" :class="srcStorage === LOCAL ? 'fa-laptop' : 'fa-bucket'"></i>
@@ -84,7 +85,11 @@
       <div v-else-if="scope === 'all' && volAll.stopped" class="text-warning small mb-1" data-testid="pod-outputs-all-stopped">{{ $t('outputs.all.stopped') }}</div>
       <div v-else-if="scope === 'all' && volAll.error" class="alert alert-warning py-1 px-2 small d-flex align-items-center gap-2 mb-1" data-testid="pod-outputs-all-error"><span data-testid="pod-outputs-all-error-text">{{ volAll.error }}</span><BButton size="sm" variant="outline-primary" data-testid="pod-outputs-all-retry" @click="ensureAll(true)">{{ $t('outputs.all.retry') }}</BButton></div>
       <div v-if="vol.loading" class="text-body-secondary small" data-testid="pod-outputs-volume-loading"><BSpinner small class="me-2" />{{ scope === 'all' ? $t('outputs.volumeLoading', { path: `output/${vol.prefix}`.replace(/\/$/, '') }) : $t('outputs.folderLoading') }}</div>
-      <div v-if="roundMissing && !vol.loading" class="alert alert-info py-2 small mb-1" data-testid="pod-outputs-round-none"><i class="fa-solid fa-circle-info me-1"></i>{{ $t('outputs.roundNone', { round: pod.round }) }}</div>
+      <div v-if="roundMissing && !vol.loading" class="alert alert-info py-2 small mb-1" data-testid="pod-outputs-round-none"><i class="fa-solid fa-circle-info me-1"></i>{{ $t('outputs.roundNone', { round: pod.round }) }}
+        <span v-if="storageLook === 'looking'" data-testid="pod-outputs-round-looking"><BSpinner small class="mx-1" />{{ $t('outputs.roundLooking') }}</span>
+        <span v-else-if="storageLook === 'none'" data-testid="pod-outputs-round-nowhere">{{ $t('outputs.roundNotInStorage', { names: storageChecked }) }}</span>
+        <span v-else-if="storageLook === 'nostorage'" data-testid="pod-outputs-round-nostorage">{{ $t('outputs.roundNoStorage') }}</span>
+        <template v-else-if="storageLook === 'found' && storageCopy">{{ $t('outputs.roundInStorage', { name: storageCopy.name }) }}<BButton size="sm" variant="outline-primary" class="ms-2" data-testid="pod-outputs-open-storage-copy" @click="openStorageCopy()">{{ $t('outputs.openStorageCopy', { name: storageCopy.name }) }}</BButton></template></div>
       <div v-if="!roundMissing && (!vol.loading || vol.streaming)">
         <div class="d-flex align-items-center gap-3 small mb-1" data-testid="pod-outputs-stereo-toggle-row"><label class="mb-0"><input v-model="showStereo" type="checkbox" class="form-check-input me-1" data-testid="pod-outputs-show-stereo" />{{ $t('outputs.showStereo') }}</label></div>
         <div class="d-flex align-items-center gap-3 small mb-1" data-testid="pod-outputs-empty-toggle-row"><label class="mb-0"><input v-model="hideEmpty" type="checkbox" class="form-check-input me-1" data-testid="pod-outputs-hide-empty" />{{ $t('outputs.hideEmpty') }}</label><span v-if="hideEmpty && emptyHidden" class="text-body-secondary" data-testid="pod-outputs-empty-hidden">{{ $t('outputs.emptyHidden', { n: emptyHidden }) }}</span></div>
@@ -282,7 +287,8 @@ const LOCAL = '__local'   // srcStorage's value for this PC's output folder
 const srcStorage = ref('')   // a storage adapter (or LOCAL) chosen as the Source: browsed one folder at a time into the gallery
 const stor = reactive({ prefix: '', folders: [], files: [], loading: false, error: '', truncated: false })
 const volumesStore = useVolumesStore(), storages = ref([]), sourceText = ref('')
-onMounted(() => { storageAPI.list().then((r) => { storages.value = r.adapters }).catch(() => {}); if (!volumesStore.volumes.length) volumesStore.load() })
+const storagesReady = ref(null)
+onMounted(() => { storagesReady.value = storageAPI.list().then((r) => { storages.value = r.adapters }).catch(() => {}); if (!volumesStore.volumes.length) volumesStore.load() })
 const storageBucket = computed(() => (srcStorage.value === LOCAL ? t('outputs.source_localRoot') : storages.value.find((x) => x.id === srcStorage.value)?.bucket || ''))
 const storageCrumbs = computed(() => stor.prefix.split('/').filter(Boolean).map((name, i, a) => ({ name, prefix: a.slice(0, i + 1).join('/') + '/' })))
 let storSeq = 0
@@ -316,10 +322,36 @@ const storageRuns = computed(() => {
   return [...groups.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((sub) => ({ prompt_id: `storage:${srcStorage.value}:${sub || '.'}`, started_at: groups.get(sub).map((f) => f.modified).sort().pop() || null,
     duration_s: null, workflow: '', guess: '', saved: false, source: srcStorage.value === LOCAL ? 'local' : 'storage', folder: sub, files: groups.get(sub) }))
 })
-function useStorage(id) {
+function useStorage(id, prefix = '') {
   srcStorage.value = id; srcVol.value = ''; sourceFilter.value = id === LOCAL ? 'local' : 'storage'
   Object.assign(stor, { prefix: '', folders: [], files: [], error: '', truncated: false })
-  goStorage('')
+  goStorage(prefix)
+}
+// The pod's round has no folder on the volume (a cleanup after copying it to a storage): look for its copy in the storages (their keys are the paths below output/) and open it, with a badge. Looked up once per window; later it is the button.
+const storageCopy = ref(null)   // { id, name, bucket, prefix }: where the round's folder was found outside the volume
+const storageLook = ref('')   // '' not looked yet, 'looking', 'found', 'none' (looked, nothing there), 'nostorage' (none is set up to look in)
+const storageChecked = ref('')   // the names of the storages that were looked in
+const fromStorage = ref(null)   // set once the window opened that copy by itself: the badge
+let storageLooked = false
+async function findStorageCopy() {
+  const round = (props.pod.round || '').trim()
+  if (!round || storageLooked) return
+  storageLooked = true; storageLook.value = 'looking'
+  await storagesReady.value
+  const cands = storages.value.filter((x) => x.ready && x.kind !== 'publish' && x.kind !== 'panama').sort((a, b) => Number(!!b.default) - Number(!!a.default))
+  storageChecked.value = cands.map((x) => x.name).join(', ')
+  for (const x of cands) {
+    try {
+      const r = await storageAPI.browse(x.id, `${round}/`)
+      if (r.folders.length || r.files.length) { storageCopy.value = { id: x.id, name: x.name, bucket: x.bucket, prefix: r.prefix || `${round}/` }; break }
+    } catch { /* this storage cannot say (no keys, no answer): the next one */ }
+  }
+  storageLook.value = storageCopy.value ? 'found' : cands.length ? 'none' : 'nostorage'
+  if (storageCopy.value && roundMissing.value && !srcStorage.value && !srcVol.value && sourceFilter.value === 'all') openStorageCopy()
+}
+function openStorageCopy() {
+  const c = storageCopy.value; if (!c) return
+  useStorage(c.id, c.prefix); fromStorage.value = c
 }
 // ----- Save To ComfyUI-Shared (DownloadPanel): from a storage, or the network volume over its S3 API; This PC's files are already here -----
 const dl = ref(null)
@@ -410,6 +442,7 @@ async function loadVolume(prefix, fresh = false) {
     if (prefix === undefined && props.pod.round) {
       roundRoot.value = /pod's round/.test(a.start_note || '') ? sn.prefix : ''   // ADR-082: where the core found the round ('' = no folder for it on the volume yet)
       // no folder for the round: stay on This Round (it says so, over the volume's top level); the listing of every folder runs only when the person picks All Outputs
+      if (roundRoot.value === '') findStorageCopy()
     }
     if (allMode.value) applyOk(sn); else showSnap(sn)
   } catch (e) { if (mine === seq) { vol.ok = false; vol.failed = true; vol.partialWhy = ''; vol.runs = []; vol.folders = []; vol.reason = errorText(e); vol.restart = /no core call/i.test(vol.reason); vol.keysMissing = !vol.restart && /S3_ACCESS_KEY|S3 keys/.test(vol.reason) } } finally { if (mine === seq) { vol.loading = false; vol.streaming = false; vol.loaded = true } }
