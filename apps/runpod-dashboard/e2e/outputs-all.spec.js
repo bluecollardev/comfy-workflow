@@ -127,6 +127,28 @@ test.describe('All outputs', () => {
     await expect(m.getByTestId('pod-outputs-partial')).toContainText('Open a folder above to look inside it')
     await expect(m.getByTestId('pod-outputs-capped')).toHaveCount(0)
   })
+  test('a folder listing streams: the files that have arrived show under the spinner while the rest is still being read, then the spinner goes; one job, no second listing', async ({ page, api }) => {
+    const files = Array.from({ length: 6 }, (_, i) => ({ key: `proxy_v004/archival-084/r${i}/r${i}.png`, bytes: 10, modified: `2026-11-15T08:0${i}:00` }))
+    const m = await open(page, api, { noAll: true, files, folderJob: { steps: 10 } })   // ten polls, 0.6 s apart: the middle of it can be looked at
+    const runs = m.getByTestId('pod-outputs-run')
+    await expect.poll(() => runs.count(), { timeout: 8000 }).toBeGreaterThan(0)   // the first files are on screen ...
+    expect(await runs.count()).toBeLessThan(6)
+    await expect(m.getByTestId('pod-outputs-volume-loading')).toBeVisible()   // ... and the spinner is still there
+    await expect(runs).toHaveCount(6, { timeout: 12000 })
+    await expect(m.getByTestId('pod-outputs-volume-loading')).toHaveCount(0)
+    expect(api.state.outputCalls.filter((c) => c.job && !c.all)).toHaveLength(1)
+  })
+  test('a folder job that fails ends in the error, not an endless spinner', async ({ page, api }) => {
+    api.state.s3Outputs = undefined
+    stopAll(api); api.state.history.runs = {}
+    const dev = api.state.pods.find((p) => p.name === 'ComfyUI-Dev'); dev.shot = 'archival-084'
+    api.state.s3Outputs = { files: FILES, noAll: true, folderJob: { steps: 1 }, folderFail: true }
+    await page.goto('/')
+    await podCard(page, 'ComfyUI-Dev').getByTestId('pod-outputs').click()
+    const m = modalOf(page)
+    await expect(m.getByText('S3 refused the listing (SlowDown)')).toBeVisible({ timeout: 8000 })
+    await expect(m.getByTestId('pod-outputs-volume-loading')).toHaveCount(0)
+  })
   test('an older core that ignores all falls back to the folder scope (the old behaviour): no loader, no error, one request for all', async ({ page, api }) => {
     const m = await open(page, api, { noAll: true })
     await expect(m.getByTestId('pod-outputs-scope-all')).not.toHaveClass(/active/, { timeout: 6000 }); await expect(m.getByTestId('pod-outputs-all-loading')).toHaveCount(0); await expect(m.getByTestId('pod-outputs-all-error')).toHaveCount(0)

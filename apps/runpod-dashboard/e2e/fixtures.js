@@ -1132,7 +1132,20 @@ export async function mockApi(page, state) {
       const groups = new Map()
       for (const f of direct) { const dir = f.key.includes('/') ? f.key.slice(0, f.key.lastIndexOf('/')) : ''; (groups.get(dir) || groups.set(dir, []).get(dir)).push({ filename: f.key.split('/').pop(), subfolder: dir, type: 'output', bytes: f.bytes, modified: f.modified }) }
       const runs = [...groups].map(([dir, files]) => ({ prompt_id: `volume:${query.volume_id}:${dir || '.'}`, workflow: null, started_at: files.map((f) => f.modified).sort().pop() || null, files, source: 'volume-s3', folder: dir })).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))
-      return json({ sources: [{ id: 'volume-s3', name: 'Network volume (S3)', hint: '', ok: true, reason: '' }], runs, folders, prefix, capped: !!s3.capped, total: s3.total ?? direct.length, volume_id: query.volume_id || '', ...(s3.folderInfo ? { folder_info: s3.folderInfo } : {}), ...(note ? { start_note: note } : {}), ...(s3.partial ? { partial: true, partial_reason: s3.partial } : {}) })   // state.s3Outputs.partial: the folder's deep listing was cut short, with this reason
+      const answer = { sources: [{ id: 'volume-s3', name: 'Network volume (S3)', hint: '', ok: true, reason: '' }], runs, folders, prefix, capped: !!s3.capped, total: s3.total ?? direct.length, volume_id: query.volume_id || '', ...(s3.folderInfo ? { folder_info: s3.folderInfo } : {}), ...(note ? { start_note: note } : {}), ...(s3.partial ? { partial: true, partial_reason: s3.partial } : {}) }
+      // state.s3Outputs.folderJob = { steps }: a folder listing asked as a job (job=1) answers { job_id }; each status poll then returns the answer so far (the folders whole, the first k runs) until `steps` polls, then done (folderHang never ends, folderFail fails)
+      if (query.job && !query.all && s3.folderJob) { state.folderListing = { polls: 0, answer }; return json({ job_id: 'ofold-1' }) }
+      return json(answer)   // state.s3Outputs.partial: the folder's deep listing was cut short, with this reason
+    }
+    if (method === 'GET' && path === '/history/outputs/status' && query.job_id === 'ofold-1') {
+      const s3 = state.s3Outputs, f = state.folderListing
+      if (!f) return json({ detail: 'no such listing' }, 404)
+      f.polls++
+      if (s3.folderFail) return json({ state: 'failed', error: 'S3 refused the listing (SlowDown)' })
+      if (f.cancelled) return json({ state: 'cancelled' })
+      const steps = s3.folderJob.steps ?? 2
+      if (s3.folderHang || f.polls <= steps) { const k = Math.floor((f.answer.runs.length * f.polls) / (steps + 1)); return json({ state: 'listing', files_seen: f.polls * 500, elapsed_s: f.polls, partial_result: { ...f.answer, runs: f.answer.runs.slice(0, k), capped: false } }) }
+      return json({ state: 'done', files_seen: f.answer.total, elapsed_s: f.polls, result: f.answer })
     }
     if (method === 'GET' && path === '/history/outputs/status') {
       const s3 = state.s3Outputs, l = state.allListing
@@ -1143,7 +1156,7 @@ export async function mockApi(page, state) {
       if (s3.allHang || l.polls <= (s3.allSteps ?? 1)) return json(s3.noProgress ? { state: 'listing', progress_available: false } : { state: 'listing', files_seen: l.polls * 1234, folders_seen: l.polls * 17, elapsed_s: l.polls })
       return json({ state: 'done', files_seen: l.result.runs.reduce((n, r) => n + r.files.length, 0), folders_seen: l.result.folders.length, elapsed_s: l.polls, result: l.result })
     }
-    if (method === 'POST' && path === '/history/outputs/cancel') { (state.allCancels ||= []).push(body.job_id); if (state.allListing) state.allListing.cancelled = true; return json({ ok: true }) }
+    if (method === 'POST' && path === '/history/outputs/cancel') { (state.allCancels ||= []).push(body.job_id); if (state.allListing && body.job_id !== 'ofold-1') state.allListing.cancelled = true; if (state.folderListing && body.job_id === 'ofold-1') state.folderListing.cancelled = true; return json({ ok: true }) }
     if (method === 'GET' && path === '/history/runs') { const r = state.history.runs[query.pod_id]; return r ? json(r) : json({ detail: `pod ${query.pod_id} is not running` }, 400) }
     if (method === 'GET' && path === '/credits') return state.credits === null ? json({ detail: 'RunPod did not report the account balance' }, 502) : json(state.credits ?? { balance: 36.42, spend_per_hr: 0.053, spend_limit: 80, hours_left: 687.2, level: 'ok' })
     // Retry Later (ADR-042 section 19): the watches the core keeps; `api.state.watches` is what GET /pod-watches answers, `resumeWhenFree` and `createWhenFree` record the asks

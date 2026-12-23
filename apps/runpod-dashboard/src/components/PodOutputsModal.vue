@@ -84,8 +84,8 @@
       <div v-else-if="scope === 'all' && volAll.stopped" class="text-warning small mb-1" data-testid="pod-outputs-all-stopped">{{ $t('outputs.all.stopped') }}</div>
       <div v-else-if="scope === 'all' && volAll.error" class="alert alert-warning py-1 px-2 small d-flex align-items-center gap-2 mb-1" data-testid="pod-outputs-all-error"><span data-testid="pod-outputs-all-error-text">{{ volAll.error }}</span><BButton size="sm" variant="outline-primary" data-testid="pod-outputs-all-retry" @click="ensureAll(true)">{{ $t('outputs.all.retry') }}</BButton></div>
       <div v-if="vol.loading" class="text-body-secondary small" data-testid="pod-outputs-volume-loading"><BSpinner small class="me-2" />{{ scope === 'all' ? $t('outputs.volumeLoading', { path: `output/${vol.prefix}`.replace(/\/$/, '') }) : $t('outputs.folderLoading') }}</div>
-      <div v-else-if="roundMissing" class="alert alert-info py-2 small mb-1" data-testid="pod-outputs-round-none"><i class="fa-solid fa-circle-info me-1"></i>{{ $t('outputs.roundNone', { round: pod.round }) }}</div>
-      <div v-else>
+      <div v-if="roundMissing && !vol.loading" class="alert alert-info py-2 small mb-1" data-testid="pod-outputs-round-none"><i class="fa-solid fa-circle-info me-1"></i>{{ $t('outputs.roundNone', { round: pod.round }) }}</div>
+      <div v-if="!roundMissing && (!vol.loading || vol.streaming)">
         <div class="d-flex align-items-center gap-3 small mb-1" data-testid="pod-outputs-stereo-toggle-row"><label class="mb-0"><input v-model="showStereo" type="checkbox" class="form-check-input me-1" data-testid="pod-outputs-show-stereo" />{{ $t('outputs.showStereo') }}</label></div>
         <div class="d-flex align-items-center gap-3 small mb-1" data-testid="pod-outputs-empty-toggle-row"><label class="mb-0"><input v-model="hideEmpty" type="checkbox" class="form-check-input me-1" data-testid="pod-outputs-hide-empty" />{{ $t('outputs.hideEmpty') }}</label><span v-if="hideEmpty && emptyHidden" class="text-body-secondary" data-testid="pod-outputs-empty-hidden">{{ $t('outputs.emptyHidden', { n: emptyHidden }) }}</span></div>
         <div class="d-flex gap-1 flex-wrap" data-testid="pod-outputs-folders"><BButton v-for="f in shownFolders" :key="f" variant="outline-light" size="sm" data-testid="pod-outputs-folder" :data-name="f" :data-empty="vol.info[f]?.empty ? 'true' : 'false'" :class="{ 'opacity-50': vol.info[f]?.empty }" @click="go(vol.prefix ? `${vol.prefix}/${f}` : f)"><i class="fa-regular fa-folder me-1"></i>{{ f }}<span v-if="vol.info[f]?.empty" class="ms-1 text-body-secondary" data-testid="pod-outputs-folder-empty">{{ $t('outputs.emptyTag') }}</span></BButton></div>
@@ -358,7 +358,7 @@ const fileCount = (rs) => rs.reduce((n, r) => n + (r.files || []).length, 0)
 
 // The volume source: one prefix at a time (the whole tree takes minutes to list), starting in the pod's shot folder when there is one.
 const imports = useImportsStore()
-const vol = reactive({ info: {}, failed: false, restart: false, loaded: false, loading: false, ok: false, reason: '', keysMissing: false, runs: [], folders: [], prefix: '', capped: false, total: 0, shownCount: 0, note: '', partialWhy: '' })
+const vol = reactive({ info: {}, failed: false, restart: false, loaded: false, loading: false, ok: false, reason: '', keysMissing: false, runs: [], folders: [], prefix: '', capped: false, total: 0, shownCount: 0, note: '', partialWhy: '', streaming: false })
 let seq = 0
 const roundRoot = ref(null)   // null: not looked up yet; '': the volume has no folder for the pod's round; else its prefix (ADR-082)
 const roundMissing = computed(() => scope.value === 'round' && roundRoot.value === '')
@@ -373,13 +373,37 @@ const showSnap = (sn) => { for (const k of VIEW_KEYS) vol[k] = sn[k] }
 const allActive = computed(() => scope.value === 'all' && !!allSnap.value)
 const allMode = computed(() => scope.value === 'all' && !volAll.unsupported)   // in All outputs the folder listing never fills the view (it only teaches the pre-selected folder)
 const applyOk = (sn) => { vol.ok = sn.ok; vol.reason = sn.reason; vol.keysMissing = sn.keysMissing }
+const FOLDER_POLL_MS = 600
+let folderJobId = ''
+const stopFolderJob = () => { if (folderJobId) historyAPI.outputsCancel?.(folderJobId)?.catch?.(() => {}); folderJobId = '' }
 async function loadVolume(prefix, fresh = false) {
   if (!activeVolumeId.value) return
   const mine = ++seq
-  vol.loading = true
+  stopFolderJob()   // a newer folder replaces the one still listing
+  vol.loading = true; vol.streaming = false
   try {
     vol.failed = false; vol.restart = false
-    const a = await withTimeout(historyAPI.listOutputs({ pod_id: props.pod.id, volume_id: activeVolumeId.value, shot: shot.value, round: props.pod.round || '' }, { source: 'volume-s3', ...(prefix === undefined ? {} : { prefix }), fresh }), thumbTimeouts().list, 'The volume listing')   // never an endless spinner: a hung call ends in a visible error
+    const ctx = { pod_id: props.pod.id, volume_id: activeVolumeId.value, shot: shot.value, round: props.pod.round || '' }, limit = thumbTimeouts().list
+    let a = await withTimeout(historyAPI.listOutputs(ctx, { source: 'volume-s3', ...(prefix === undefined ? {} : { prefix }), fresh, job: true }), limit, 'The volume listing')   // never an endless spinner: a hung call ends in a visible error
+    if (a?.job_id) {
+      // The core lists a folder as a job: its own level first, then the files below it as RunPod's S3 prints them. What has arrived is shown at once, under the spinner, until the job is done.
+      const id = folderJobId = a.job_id, t0 = Date.now()
+      for (;;) {
+        if (mine !== seq) return
+        if (Date.now() - t0 > limit) { stopFolderJob(); throw new Error(`The volume listing did not answer in ${Math.round(limit / 1000)} s`) }
+        let st
+        try { st = await historyAPI.outputsStatus(id) } catch { st = null }
+        if (mine !== seq) return
+        if (st) {
+          if (st.state === 'failed') throw new Error(st.error || 'The volume listing failed')
+          if (st.state === 'cancelled') return
+          if (st.state === 'done') { a = st.result; break }
+          if (st.partial_result) { const sn = snapOf(st.partial_result, prefix); folderSnap.value = sn; vol.prefix = sn.prefix; vol.streaming = true; if (allMode.value) applyOk(sn); else showSnap(sn) }
+        }
+        await new Promise((r) => setTimeout(r, FOLDER_POLL_MS))
+      }
+      if (folderJobId === id) folderJobId = ''
+    }
     if (mine !== seq) return
     const sn = snapOf(a, prefix)
     folderSnap.value = sn; folderCache.set(sn.prefix, sn); vol.prefix = sn.prefix
@@ -388,7 +412,7 @@ async function loadVolume(prefix, fresh = false) {
       // no folder for the round: stay on This Round (it says so, over the volume's top level); the listing of every folder runs only when the person picks All Outputs
     }
     if (allMode.value) applyOk(sn); else showSnap(sn)
-  } catch (e) { if (mine === seq) { vol.ok = false; vol.failed = true; vol.partialWhy = ''; vol.runs = []; vol.folders = []; vol.reason = errorText(e); vol.restart = /no core call/i.test(vol.reason); vol.keysMissing = !vol.restart && /S3_ACCESS_KEY|S3 keys/.test(vol.reason) } } finally { if (mine === seq) { vol.loading = false; vol.loaded = true } }
+  } catch (e) { if (mine === seq) { vol.ok = false; vol.failed = true; vol.partialWhy = ''; vol.runs = []; vol.folders = []; vol.reason = errorText(e); vol.restart = /no core call/i.test(vol.reason); vol.keysMissing = !vol.restart && /S3_ACCESS_KEY|S3 keys/.test(vol.reason) } } finally { if (mine === seq) { vol.loading = false; vol.streaming = false; vol.loaded = true } }
 }
 // All outputs (docs/ADR-051): the whole comfy-shared/output/ tree in ONE recursive listing (`all: true`, as a job when the core runs it as one: progress and Stop), whatever folder the pod's shot pre-selected.
 // Clicking All outputs always makes sure it is there: a fresh cached result is shown at once, a running listing is followed (never a second one), anything else (stopped, failed, timed out, older than 5 minutes) lists again.
@@ -452,7 +476,7 @@ onMounted(async () => {
 onMounted(async () => { try { await imports.loadAdapters(); useLayouts(imports.adapters) } catch { /* the built-in table stands in */ } })   // ADR-089: the eye folders come from the output adapters
 eyeView.value = 'both'   // DPX Frame Outputs always opens on Both
 onMounted(() => { sharedThumbs().reset(); previewBus.capped = 0; previewBus.loadAll = false; loadVolume(ui.openFolder || (props.pod.round || shot.value ? undefined : '')); if (scope.value === 'all') ensureAll() })   // the automatic preview cap starts again for each open
-onBeforeUnmount(() => { allToken++; if (!previewsStore.running) sharedThumbs().abortAll(); previewBus.capped = 0; previewBus.loadAll = false })   // a running batch is the app's job: closing the window does not stop it
+onBeforeUnmount(() => { allToken++; stopFolderJob(); if (!previewsStore.running) sharedThumbs().abortAll(); previewBus.capped = 0; previewBus.loadAll = false })   // a running batch is the app's job: closing the window does not stop it
 /** The preview cache (IndexedDB): how many are kept, and a Clear that only means they are downloaded again. */
 const cachedCount = ref(0)
 const countCached = async () => { try { cachedCount.value = await sharedThumbs().count() } catch { cachedCount.value = 0 } }
