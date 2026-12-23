@@ -28,7 +28,7 @@ export interface OutputRun {
   folder?: string
 }
 export interface OutputCtx { pod_id?: string; volume_id?: string; shot?: string; round?: string }
-export interface ListOpts extends volumeround.VolumeOpts { /** a folder: how long its deep listing (everything below it) may run before the answer is the part read so far (default DEEP_BUDGET_MS) */ deepBudgetMs?: number; prefix?: string; /** volume-s3: the WHOLE comfy-shared/output/ tree in one recursive listing ("All outputs"), see listAll */ all?: boolean; /** with `all`: start the listing as a job and return `{ job_id }` (outputsJob / outputsStatus) */ job?: boolean; /** stops an `all` listing */ signal?: AbortSignal; /** `all`: how many lines the listing has produced so far */ onProgress?: (lines: number) => void }
+export interface ListOpts extends volumeround.VolumeOpts { /** a folder listing run as a job: called about once a second with the answer so far while the deep listing runs (`onListing` is the same one level down, from a source) */ onPartial?: (a: Answer) => void; onListing?: (l: OutputListing) => void; /** how often a snapshot is sent (ms; default 700) */ partialEveryMs?: number; /** a folder: how long its deep listing (everything below it) may run before the answer is the part read so far (default DEEP_BUDGET_MS) */ deepBudgetMs?: number; prefix?: string; /** volume-s3: the WHOLE comfy-shared/output/ tree in one recursive listing ("All outputs"), see listAll */ all?: boolean; /** with `all`: start the listing as a job and return `{ job_id }` (outputsJob / outputsStatus) */ job?: boolean; /** stops an `all` listing */ signal?: AbortSignal; /** `all`: how many lines the listing has produced so far */ onProgress?: (lines: number) => void }
 export interface OutputListing { source: SourceId; runs: OutputRun[]; /** volume-s3: the folders under `prefix` (names) */ folders: string[]; /** `all`: false when the listing stopped counting at the hard limit (total is then a floor) */ total_exact?: boolean; /** volume-s3: per folder name, what a one-key probe found (`empty: true` is a shell with no files; absent when unknown). `folders` stays an array of names. */ folder_info?: Record<string, { empty?: boolean }>; /** volume-s3: the prefix listed, relative to output/ ('' = the root) */ prefix: string; capped: boolean; total: number; start_note?: string; /** volume-s3 folder: the deep listing was cut short (too slow, or RunPod's S3 went quiet): the folders are whole, the runs are the start of the folder (or only its own files). `partial_reason` says why. */ partial?: boolean; partial_reason?: string }
 export interface OutputSource {
   id: SourceId; name: string; hint: string
@@ -40,7 +40,7 @@ export interface OutputSource {
 
 export const OUTPUT_ROOT = 'comfy-shared/output'
 /** A folder is shown at once from its own level; the listing of everything below it may take this long, then what it has printed is used. */
-export const DEEP_BUDGET_MS = 20_000
+export const DEEP_BUDGET_MS = 20_000, STREAM_BUDGET_MS = 60_000   // a window that is shown what arrives (a job) can wait longer
 export const MAX_OBJECTS = 3000
 export const MAX_OBJECTS_ALL = 25_000, HARD_LIMIT = 200_000, ALL_CACHE_MS = 60_000
 export const PRIORITY: SourceId[] = ['pod-history', 'saved', 'volume-s3']
@@ -275,8 +275,10 @@ export const volumeS3: OutputSource = {
         const rel = k.key.slice(dirKey.length + 1)
         if (k.key.endsWith('/')) { const n = rel.replace(/\/$/, ''); if (n && !n.includes('/')) ownFolders.add(n) } else if (!rel.includes('/')) ownFiles.push(k)
       }
+      const snapshot = (keys: { key: string; bytes: number; modified?: string }[], total: number): OutputListing => ({ source: 'volume-s3', runs: buildRuns(id, keys), folders: [...ownFolders].sort(), folder_info: {}, prefix, capped: false, total })
+      opts.onListing?.(snapshot(ownFiles, ownFiles.length))   // the folder buttons and its own files are on screen before the deep listing has printed a line
       let r: Awaited<ReturnType<typeof podpull.listVolumeKeysChunked>> = null, why = ''
-      try { r = await podpull.listVolumeKeysChunked(id, dirKey, { keep: MAX_OBJECTS_ALL, hardLimit: HARD_LIMIT, budgetMs: opts.deepBudgetMs ?? DEEP_BUDGET_MS, ...(opts.signal ? { signal: opts.signal } : {}) }, opts) }
+      try { r = await podpull.listVolumeKeysChunked(id, dirKey, { keep: MAX_OBJECTS_ALL, hardLimit: HARD_LIMIT, budgetMs: opts.deepBudgetMs ?? (opts.onListing ? STREAM_BUDGET_MS : DEEP_BUDGET_MS), ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.onProgress ? { onSeen: opts.onProgress } : {}), ...(opts.onListing ? { onPartial: (snap) => opts.onListing!(snapshot(snap.keys, snap.counted)), ...(opts.partialEveryMs !== undefined ? { partialEveryMs: opts.partialEveryMs } : {}) } : {}) }, opts) }
       catch (e) { if (opts.signal?.aborted || (e as { status?: number }).status === 499) throw e; why = (e as Error).message }   // the one-level answer stands in
       if (r === null && !why) throw new CoreError(409, (await volumeround.availability(id, opts)).reason || 'This volume cannot be listed over the S3 API.')
       const names = (r && !r.partial ? [...r.dirs.keys()].filter((d) => !d.includes('/')) : [...ownFolders]).sort(), folder_info: Record<string, { empty?: boolean }> = {}
@@ -332,12 +334,14 @@ export function mergeRuns(groups: Partial<Record<SourceId, OutputRun[]>> | Outpu
 export interface Answer { sources: { id: SourceId; name: string; hint: string; ok: boolean; reason: string }[]; runs: OutputRun[]; folders: string[]; folder_info: Record<string, { empty?: boolean }>; prefix: string; capped: boolean; total: number; /** false when an `all` listing stopped counting at the hard limit */ total_exact: boolean; volume_id: string; start_note?: string; partial?: boolean; partial_reason?: string }
 /** What the sources know: every one asked (or just `source`), a failing source reported with its reason and never throwing for the rest. */
 export async function listOutputs(ctx: OutputCtx, o: ListOpts & { source?: string } = {}): Promise<Answer | { job_id: string }> {
-  if (o.all && o.job) return startAllJob(ctx, o)
+  if (o.job) return startJob(ctx, o)
   const want = o.source ? [SOURCES[o.source as SourceId] ?? (() => { throw bad(`Unknown output source: ${o.source}. One of ${PRIORITY.join(', ')}.`) })()] : sources()
   const groups: Partial<Record<SourceId, OutputRun[]>> = {}, st: Answer['sources'] = []
   let vol: OutputListing | null = null
+  const volumeId = o.onPartial ? await volumeOfCtx(ctx, o).catch(() => '') : ''
+  const interim = (l: OutputListing): Answer => ({ sources: [...st, { id: 'volume-s3', name: SOURCES['volume-s3'].name, hint: SOURCES['volume-s3'].hint, ok: true, reason: '' }], runs: mergeRuns({ ...groups, 'volume-s3': l.runs }), folders: l.folders, folder_info: l.folder_info ?? {}, prefix: l.prefix, capped: l.capped, total: l.total, total_exact: true, volume_id: volumeId })
   for (const s of want) {
-    try { const l = await s.list(ctx, o); groups[s.id] = l.runs; if (s.id === 'volume-s3') vol = l; st.push({ id: s.id, name: s.name, hint: s.hint, ok: true, reason: '' }) }
+    try { const l = await s.list(ctx, o.onPartial && s.id === 'volume-s3' ? { ...o, onListing: (x: OutputListing) => o.onPartial!(interim(x)) } : o); groups[s.id] = l.runs; if (s.id === 'volume-s3') vol = l; st.push({ id: s.id, name: s.name, hint: s.hint, ok: true, reason: '' }) }
     catch (e) { st.push({ id: s.id, name: s.name, hint: s.hint, ok: false, reason: (e as Error).message }) }
   }
   return { sources: st, runs: mergeRuns(groups), folders: vol?.folders ?? [], folder_info: vol?.folder_info ?? {}, prefix: vol?.prefix ?? '', capped: !!vol?.capped, total: vol?.total ?? 0, total_exact: vol?.total_exact ?? true, volume_id: await volumeOfCtx(ctx, o).catch(() => ''), ...(vol?.start_note ? { start_note: vol.start_note } : {}), ...(vol?.partial ? { partial: true, partial_reason: vol.partial_reason ?? '' } : {}) }
@@ -384,27 +388,28 @@ export async function signGet(url: string, opts: { client?: volumeround.VolumeOp
 }
 
 // ----- the listing as a job (a live count for the window; Stop cancels it) -----
-export interface OutputsJobStatus { state: 'listing' | 'done' | 'failed' | 'cancelled'; /** lines the S3 listing has produced so far */ files_seen: number; /** known when the listing is done (one S3 listing has no folder count while it runs) */ folders_seen: number; elapsed_s: number; result?: Answer; error?: string }
-interface OutputsJob { state: OutputsJobStatus['state']; files_seen: number; folders_seen: number; started: number; ended?: number; result?: Answer; error?: string; ac: AbortController }
+export interface OutputsJobStatus { state: 'listing' | 'done' | 'failed' | 'cancelled'; /** a folder listing, while it runs: the answer so far (the folder's own level, then the files below it as RunPod's S3 prints them), to show under the spinner */ partial_result?: Answer; /** lines the S3 listing has produced so far */ files_seen: number; /** known when the listing is done (one S3 listing has no folder count while it runs) */ folders_seen: number; elapsed_s: number; result?: Answer; error?: string }
+interface OutputsJob { kind: 'all' | 'folder'; partial?: Answer; state: OutputsJobStatus['state']; files_seen: number; folders_seen: number; started: number; ended?: number; result?: Answer; error?: string; ac: AbortController }
 const outJobs = new Map<string, OutputsJob>()
 let outSeq = 0
-function startAllJob(ctx: OutputCtx, o: ListOpts & { source?: string }): { job_id: string } {
+function startJob(ctx: OutputCtx, o: ListOpts & { source?: string }): { job_id: string } {
   const id = `outputs-${Date.now().toString(36)}-${(outSeq++).toString(36)}`, ac = new AbortController()
-  for (const j of outJobs.values()) if (j.state === 'listing') j.ac.abort()   // a second request cancels the one still running
-  const job: OutputsJob = { state: 'listing', files_seen: 0, folders_seen: 0, started: Date.now(), ac }
+  const kind: OutputsJob['kind'] = o.all ? 'all' : 'folder'
+  for (const j of outJobs.values()) if (j.state === 'listing' && j.kind === kind) j.ac.abort()   // a second request of the same kind cancels the one still running (the whole tree and a folder run side by side)
+  const job: OutputsJob = { kind, state: 'listing', files_seen: 0, folders_seen: 0, started: Date.now(), ac }
   outJobs.set(id, job); while (outJobs.size > 10) outJobs.delete(outJobs.keys().next().value as string)
   void (async () => {
     try {
       const { job: _j, ...rest } = o
-      const res = (await listOutputs(ctx, { ...rest, source: rest.source ?? 'volume-s3', signal: ac.signal, onProgress: (n) => { job.files_seen = n } })) as Answer
+      const res = (await listOutputs(ctx, { ...rest, source: rest.source ?? 'volume-s3', signal: ac.signal, onProgress: (n) => { job.files_seen = n }, ...(kind === 'folder' ? { onPartial: (a: Answer) => { if (job.state === 'listing') job.partial = a } } : {}) })) as Answer
       if (ac.signal.aborted) { job.state = 'cancelled'; return }
-      job.result = res; job.files_seen = Math.max(job.files_seen, res.total); job.folders_seen = Object.keys(res.folder_info ?? {}).length || res.folders.length; job.state = 'done'
+      job.result = res; delete job.partial; job.files_seen = Math.max(job.files_seen, res.total); job.folders_seen = Object.keys(res.folder_info ?? {}).length || res.folders.length; job.state = 'done'
     } catch (e) { job.state = ac.signal.aborted || (e as { status?: number }).status === 499 ? 'cancelled' : 'failed'; if (job.state === 'failed') job.error = (e as Error).message } finally { job.ended = Date.now() }
   })()
   return { job_id: id }
 }
 export function jobStatus(jobId: string): OutputsJobStatus {
   const j = outJobs.get(jobId); if (!j) throw new CoreError(404, `No such outputs listing: ${jobId}`)
-  return { state: j.state, files_seen: j.files_seen, folders_seen: j.folders_seen, elapsed_s: Math.round(((j.ended ?? Date.now()) - j.started) / 100) / 10, ...(j.result ? { result: j.result } : {}), ...(j.error ? { error: j.error } : {}) }
+  return { state: j.state, files_seen: j.files_seen, folders_seen: j.folders_seen, elapsed_s: Math.round(((j.ended ?? Date.now()) - j.started) / 100) / 10, ...(j.result ? { result: j.result } : j.partial && j.state === 'listing' ? { partial_result: j.partial } : {}), ...(j.error ? { error: j.error } : {}) }
 }
 export function jobCancel(jobId: string): OutputsJobStatus { const j = outJobs.get(jobId); if (!j) throw new CoreError(404, `No such outputs listing: ${jobId}`); if (j.state === 'listing') { j.ac.abort(); j.state = 'cancelled'; j.ended = Date.now() } return jobStatus(jobId) }

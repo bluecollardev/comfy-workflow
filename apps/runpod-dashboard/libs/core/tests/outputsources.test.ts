@@ -289,3 +289,45 @@ describe('a folder lists progressively: its own level whole, then the runs below
     await expect(outputsources.volumeS3.list({ volume_id: VOL }, { aws: down, fresh: true, prefix: 'proxy_v004' })).rejects.toThrow()
   })
 })
+
+describe('a folder listing as a job shows what has arrived while it runs', () => {
+  const ctx = { volume_id: VOL }
+  const wait = async (until: () => boolean, ms = 3000) => { const t0 = Date.now(); while (!until()) { if (Date.now() - t0 > ms) throw new Error('timed out waiting'); await new Promise((r) => setTimeout(r, 5)) } }
+  const fileCount = (a: { runs: { files: unknown[] }[] }) => a.runs.reduce((n, r) => n + r.files.length, 0)
+
+  it('the folder\'s own level is shown at once, the files below it arrive in snapshots (a chunk may end in the middle of a line), then the job is done with the same answer a plain call gives', async () => {
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r })
+    const streaming: podpull.AwsRunner = async (args, env, o) => {
+      const all = await aws(args, env, o)
+      if (!args.includes('--recursive')) return all
+      const text = all.stdout, cut = Math.floor(text.length / 2) + 7   // the first chunk ends inside a row
+      o?.onData?.(text.slice(0, cut)); await gate; o?.onData?.(text.slice(cut))
+      return all
+    }
+    const { job_id } = (await outputsources.listOutputs(ctx, { aws: streaming, fresh: true, prefix: 'proxy_v004', source: 'volume-s3', job: true, partialEveryMs: 0 })) as { job_id: string }
+    await wait(() => !!outputsources.jobStatus(job_id).partial_result && fileCount(outputsources.jobStatus(job_id).partial_result!) > 0)
+    const mid = outputsources.jobStatus(job_id)
+    expect(mid.state).toBe('listing'); expect(mid.result).toBeUndefined()
+    expect(mid.partial_result!.folders).toEqual(['archival-080', 'archival-084'])   // whole from the start
+    const seen = fileCount(mid.partial_result!); expect(seen).toBeGreaterThan(0); expect(seen).toBeLessThan(8)
+    release()
+    await wait(() => outputsources.jobStatus(job_id).state === 'done')
+    const done = outputsources.jobStatus(job_id)
+    expect(done.partial_result).toBeUndefined(); expect(fileCount(done.result!)).toBe(8)
+    const plain = (await outputsources.listOutputs(ctx, { ...opts(), prefix: 'proxy_v004', source: 'volume-s3' })) as outputsources.Answer
+    expect(done.result!.runs.map((r) => r.folder)).toEqual(plain.runs.map((r) => r.folder)); expect(done.result!.total).toBe(plain.total)
+  })
+
+  it('a folder job cancelled while it streams ends cancelled; a folder job does not cancel the whole-tree job, a second folder job cancels the first', async () => {
+    let hold!: () => void; const gate = new Promise<void>((r) => { hold = r })
+    const stuck: podpull.AwsRunner = async (args, env, o) => { if (!args.includes('--recursive')) return aws(args, env, o); if (o?.signal?.aborted) return { code: 137, stdout: '', stderr: '' }; o?.onData?.(''); await Promise.race([gate, new Promise<void>((res) => o?.signal?.addEventListener('abort', () => res(), { once: true }))]); return o?.signal?.aborted ? { code: 137, stdout: '', stderr: '' } : aws(args, env, o) }   // like the real runner: an abort ends the call
+    const a = (await outputsources.listOutputs(ctx, { aws: stuck, fresh: true, prefix: 'proxy_v004', source: 'volume-s3', job: true })) as { job_id: string }
+    const all = (await outputsources.listOutputs(ctx, { aws: stuck, fresh: true, all: true, source: 'volume-s3', job: true })) as { job_id: string }
+    expect(outputsources.jobStatus(a.job_id).state).toBe('listing')   // the whole-tree job did not cancel the folder job
+    const b = (await outputsources.listOutputs(ctx, { aws: stuck, fresh: true, prefix: 'proxy_v005', source: 'volume-s3', job: true })) as { job_id: string }
+    await wait(() => outputsources.jobStatus(a.job_id).state === 'cancelled')   // the second folder job did
+    expect(outputsources.jobStatus(all.job_id).state).toBe('listing')
+    outputsources.jobCancel(b.job_id); outputsources.jobCancel(all.job_id); hold()
+    await wait(() => outputsources.jobStatus(b.job_id).state === 'cancelled')
+  })
+})

@@ -1169,7 +1169,7 @@ export function withAwsRetry(inner: AwsRunner): AwsRunner {
     for (let i = 0; i <= AWS_RETRY_WAITS.length; i++) {
       if (r.code === 0) return r
       const text = `${r.stderr}\n${r.stdout}`, connect = AWS_CONNECT_RE.test(text), mid = AWS_MIDREQUEST_RE.test(text) && isAwsRead(args)
-      if (!(connect || mid) || o?.signal?.aborted) return r
+      if (!(connect || mid) || o?.signal?.aborted || (o?.onData && args[1] === 'ls' && r.stdout)) return r   // a listing already handed to a window is never run a second time on top of itself
       if (i === AWS_RETRY_WAITS.length) return { ...r, stderr: STORAGE_UNREACHABLE, transient: true, detail: (r.stderr || r.stdout).trim().split('\n')[0].slice(0, 400) }
       await awsSleep(AWS_RETRY_WAITS[i])
       r = await inner(args, env, o)
@@ -1495,37 +1495,45 @@ export async function probeEmpty(a: { id: string; secret: string; endpoint: stri
   } catch { return undefined } finally { clearTimeout(timer) }
 }
 
+export interface VolumeKeysResult { keys: { key: string; bytes: number; modified?: string }[]; counted: number; limited: boolean; dirs: Map<string, number>; /** the listing was cut short (budget or a stall), or this is a snapshot of one still running: what is here is the start of it */ partial?: boolean }
 /** A recursive listing of a volume prefix for the "All outputs" mode: ONE `aws s3 ls --recursive`, parsed in chunks of 500 lines with a yield between them (the main process stays free), abortable, with a live count of the lines seen. Only the first `keep` files are returned; the others are counted (up to `hardLimit`) and their folders recorded, so a huge volume is honest without being held in memory. null when the volume cannot be listed over the S3 API. */
-export async function listVolumeKeysChunked(volumeId: string, prefix: string, o: { signal?: AbortSignal; onSeen?: (lines: number) => void; keep?: number; hardLimit?: number; match?: (key: string) => boolean; /** stop the listing after this long and keep what it had printed: `partial` is then true (keys come in key order, so the first folders are whole) */ budgetMs?: number } = {}, opts: Opts = {}): Promise<{ keys: { key: string; bytes: number; modified?: string }[]; counted: number; limited: boolean; dirs: Map<string, number>; /** the listing was cut short (budget or a stall): what is here is the start of it */ partial?: boolean } | null> {
+export async function listVolumeKeysChunked(volumeId: string, prefix: string, o: { signal?: AbortSignal; onSeen?: (lines: number) => void; keep?: number; hardLimit?: number; match?: (key: string) => boolean; /** stop the listing after this long and keep what it had printed: `partial` is then true (keys come in key order, so the first folders are whole) */ budgetMs?: number; /** called about every `partialEveryMs` (default 700) while the listing runs, with a snapshot of what has been read so far (`partial: true`): a window can show it under its spinner */ onPartial?: (r: VolumeKeysResult) => void; partialEveryMs?: number } = {}, opts: Opts = {}): Promise<VolumeKeysResult | null> {
   volLabel(volumeId)
   if (!/^[\w .+@=,()/-]{1,300}$/.test(prefix) || prefix.split('/').includes('..') || prefix.startsWith('/')) throw bad(`Not a path inside the volume: ${prefix}`)
   const dir = prefix.replace(/\/+$/, '') + '/', keep = o.keep ?? 25_000, hardLimit = o.hardLimit ?? 200_000
   if (mounts.dryRun(mounts.load())) return { keys: [], counted: 0, limited: false, dirs: new Map() }
   const vol = await volumeOf({ ...opts, volumeId })
   const a = s3Access(vol); if (!a.ok) return null
+  // The listing is parsed as RunPod's S3 prints it (when a window listens: onPartial), so what has arrived can be shown at once, and a listing cut short keeps everything it printed.
+  const keys: { key: string; bytes: number; modified?: string }[] = [], dirs = new Map<string, number>()
+  let counted = 0, limited = false, carry = '', fed = 0
+  const touch = (rel: string, file: boolean) => { const segs = rel.split('/'); if (!file) segs.pop(); let at = ''; for (let i = 0; i < segs.length - (file ? 1 : 0); i++) { at = at ? `${at}/${segs[i]}` : segs[i]; if (!segs[i]) continue; if (dirs.size < 20_000 || dirs.has(at)) dirs.set(at, (dirs.get(at) ?? 0) + (file ? 1 : 0)) } }
+  const take = (line: string) => {
+    if (limited) return
+    const f = /^(\d{4}-\d\d-\d\d)\s+(\d\d:\d\d:\d\d)\s+(\d+)\s+(.+)$/.exec(line); if (!f) return
+    const key = f[4], rel = key.startsWith(dir) ? key.slice(dir.length) : key
+    if (key.endsWith('/')) { touch(rel, false); return }   // a folder's own marker object: an empty folder if nothing else is under it
+    if (counted >= hardLimit) { limited = true; return }
+    counted++; touch(rel, true)
+    if (keys.length < keep && (!o.match || o.match(key))) keys.push({ key, bytes: Number(f[3]), modified: `${f[1]}T${f[2]}` })
+  }
+  const feed = (text: string) => { fed += text.length; const ls = (carry + text).split('\n'); carry = ls.pop() ?? ''; for (const l of ls) take(l) }
+  let lastEmit = 0
+  const onData = o.onPartial ? (chunk: string) => { feed(chunk); const now = Date.now(); if (now - lastEmit >= (o.partialEveryMs ?? 700)) { lastEmit = now; o.onPartial!({ keys: keys.slice(), counted, limited: true, dirs: new Map(dirs), partial: true }) } } : undefined
   const ac = new AbortController(), forward = () => ac.abort(); let outOfTime = false
   if (o.signal?.aborted) ac.abort(); else o.signal?.addEventListener('abort', forward, { once: true })
   const clock = o.budgetMs ? setTimeout(() => { outOfTime = true; ac.abort() }, o.budgetMs) : null
   let r: Awaited<ReturnType<AwsRunner>>
-  try { r = await (opts.aws ?? defaultAws)(['s3', 'ls', `s3://${a.bucket}/${dir}`, '--recursive', '--endpoint-url', a.endpoint, '--region', a.region], { AWS_ACCESS_KEY_ID: a.id, AWS_SECRET_ACCESS_KEY: a.secret }, { stallMs: opts.s3StallMs ?? S3_STALL_MS, signal: ac.signal, ...(o.onSeen ? { onLines: o.onSeen } : {}) }) } finally { if (clock) clearTimeout(clock); o.signal?.removeEventListener('abort', forward) }
+  try { r = await (opts.aws ?? defaultAws)(['s3', 'ls', `s3://${a.bucket}/${dir}`, '--recursive', '--endpoint-url', a.endpoint, '--region', a.region], { AWS_ACCESS_KEY_ID: a.id, AWS_SECRET_ACCESS_KEY: a.secret }, { stallMs: opts.s3StallMs ?? S3_STALL_MS, signal: ac.signal, ...(o.onSeen ? { onLines: o.onSeen } : {}), ...(onData ? { onData } : {}) }) } finally { if (clock) clearTimeout(clock); o.signal?.removeEventListener('abort', forward) }
   if (o.signal?.aborted) throw new CoreError(499, 'The listing was cancelled')
   // A listing that ran out of time, or went quiet for the stall limit, still has everything it printed before that: keep it (RunPod's S3 answers in key order, so the first folders are whole).
   const partial = (outOfTime || r.code === AWS_STALLED) && r.stdout.trim() !== ''
   if (outOfTime && !partial) throw new CoreError(504, `RunPod's S3 had not listed anything in ${dir} after ${Math.round((o.budgetMs ?? 0) / 1000)} s`)
   if (!partial && r.code !== 0 && !emptyLs(r)) throw s3Error(r)
-  const keys: { key: string; bytes: number; modified?: string }[] = [], dirs = new Map<string, number>()
-  const lines = r.stdout.split('\n'); if (partial && !r.stdout.endsWith('\n')) lines.pop()   // the last line may be cut mid-key
-  let counted = 0, limited = false
-  const touch = (rel: string, file: boolean) => { const segs = rel.split('/'); if (!file) segs.pop(); let at = ''; for (let i = 0; i < segs.length - (file ? 1 : 0); i++) { at = at ? `${at}/${segs[i]}` : segs[i]; if (!segs[i]) continue; if (dirs.size < 20_000 || dirs.has(at)) dirs.set(at, (dirs.get(at) ?? 0) + (file ? 1 : 0)) } }
-  for (let i = 0; i < lines.length && !limited; i += 500) {
-    for (const line of lines.slice(i, i + 500)) {
-      const f = /^(\d{4}-\d\d-\d\d)\s+(\d\d:\d\d:\d\d)\s+(\d+)\s+(.+)$/.exec(line); if (!f) continue
-      const key = f[4], rel = key.startsWith(dir) ? key.slice(dir.length) : key
-      if (key.endsWith('/')) { touch(rel, false); continue }   // a folder's own marker object: an empty folder if nothing else is under it
-      if (counted >= hardLimit) { limited = true; break }
-      counted++; touch(rel, true)
-      if (keys.length < keep && (!o.match || o.match(key))) keys.push({ key, bytes: Number(f[3]), modified: `${f[1]}T${f[2]}` })
-    }
+  // what the runner printed that was not fed yet (all of it when nobody listened) goes in slices of 500 lines with a yield between them, so the main process stays free
+  const rest = (carry + r.stdout.slice(fed)).split('\n'); if (partial && !r.stdout.endsWith('\n')) rest.pop()   // the last line may be cut mid-key
+  for (let i = 0; i < rest.length && !limited; i += 500) {
+    for (const line of rest.slice(i, i + 500)) take(line)
     await new Promise<void>((res) => setImmediate(res))
     if (o.signal?.aborted) throw new CoreError(499, 'The listing was cancelled')
   }
