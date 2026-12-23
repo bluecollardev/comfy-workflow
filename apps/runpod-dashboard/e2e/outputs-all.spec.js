@@ -121,6 +121,12 @@ test.describe('All outputs', () => {
     await m.getByTestId('pod-outputs-scope-all').click()
     await expect(m.getByTestId('pod-outputs-capped')).toHaveText('Showing 3 of 41,213 files: open a folder to see the rest', { timeout: 6000 })
   })
+  test('a folder whose deep listing was cut short says so with the reason and keeps its folder buttons: not an empty list, not the plain cap message', async ({ page, api }) => {
+    const m = await open(page, api, { noAll: true, capped: true, total: 3, partial: "RunPod's S3 was slow, so only the first 3 files below this folder are listed" })
+    await expect(m.getByTestId('pod-outputs-partial')).toContainText("RunPod's S3 was slow, so only the first 3 files below this folder are listed", { timeout: 6000 })
+    await expect(m.getByTestId('pod-outputs-partial')).toContainText('Open a folder above to look inside it')
+    await expect(m.getByTestId('pod-outputs-capped')).toHaveCount(0)
+  })
   test('an older core that ignores all falls back to the folder scope (the old behaviour): no loader, no error, one request for all', async ({ page, api }) => {
     const m = await open(page, api, { noAll: true })
     await expect(m.getByTestId('pod-outputs-scope-all')).not.toHaveClass(/active/, { timeout: 6000 }); await expect(m.getByTestId('pod-outputs-all-loading')).toHaveCount(0); await expect(m.getByTestId('pod-outputs-all-error')).toHaveCount(0)

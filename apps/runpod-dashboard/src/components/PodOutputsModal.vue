@@ -90,7 +90,8 @@
         <div class="d-flex align-items-center gap-3 small mb-1" data-testid="pod-outputs-empty-toggle-row"><label class="mb-0"><input v-model="hideEmpty" type="checkbox" class="form-check-input me-1" data-testid="pod-outputs-hide-empty" />{{ $t('outputs.hideEmpty') }}</label><span v-if="hideEmpty && emptyHidden" class="text-body-secondary" data-testid="pod-outputs-empty-hidden">{{ $t('outputs.emptyHidden', { n: emptyHidden }) }}</span></div>
         <div class="d-flex gap-1 flex-wrap" data-testid="pod-outputs-folders"><BButton v-for="f in shownFolders" :key="f" variant="outline-light" size="sm" data-testid="pod-outputs-folder" :data-name="f" :data-empty="vol.info[f]?.empty ? 'true' : 'false'" :class="{ 'opacity-50': vol.info[f]?.empty }" @click="go(vol.prefix ? `${vol.prefix}/${f}` : f)"><i class="fa-regular fa-folder me-1"></i>{{ f }}<span v-if="vol.info[f]?.empty" class="ms-1 text-body-secondary" data-testid="pod-outputs-folder-empty">{{ $t('outputs.emptyTag') }}</span></BButton></div>
         <div v-if="sourceFilter === 'volume' && !allSnap && !vol.runs.length && vol.folders.length" class="text-body-secondary small mt-1" data-testid="pod-outputs-volume-hint"><i class="fa-solid fa-circle-info me-1"></i>{{ $t('outputs.source_volumeHint') }}</div>
-        <div v-if="vol.capped" class="text-warning small mt-1" data-testid="pod-outputs-capped">{{ allActive ? $t('outputs.all.capped', { n: vol.shownCount.toLocaleString('en-US'), total: vol.total.toLocaleString('en-US') }) : $t('outputs.volumeCapped', { n: vol.shownCount, total: vol.total }) }}</div>
+        <div v-if="vol.partialWhy" class="text-warning small mt-1" data-testid="pod-outputs-partial"><i class="fa-solid fa-triangle-exclamation me-1"></i>{{ $t('outputs.volumePartial', { why: vol.partialWhy }) }}</div>
+        <div v-else-if="vol.capped" class="text-warning small mt-1" data-testid="pod-outputs-capped">{{ allActive ? $t('outputs.all.capped', { n: vol.shownCount.toLocaleString('en-US'), total: vol.total.toLocaleString('en-US') }) : $t('outputs.volumeCapped', { n: vol.shownCount, total: vol.total }) }}</div>
         <div v-if="vol.note" class="text-body-secondary small mt-1" data-testid="pod-outputs-volume-note">{{ vol.note }}</div>
       </div>
     </div>
@@ -357,14 +358,14 @@ const fileCount = (rs) => rs.reduce((n, r) => n + (r.files || []).length, 0)
 
 // The volume source: one prefix at a time (the whole tree takes minutes to list), starting in the pod's shot folder when there is one.
 const imports = useImportsStore()
-const vol = reactive({ info: {}, failed: false, restart: false, loaded: false, loading: false, ok: false, reason: '', keysMissing: false, runs: [], folders: [], prefix: '', capped: false, total: 0, shownCount: 0, note: '' })
+const vol = reactive({ info: {}, failed: false, restart: false, loaded: false, loading: false, ok: false, reason: '', keysMissing: false, runs: [], folders: [], prefix: '', capped: false, total: 0, shownCount: 0, note: '', partialWhy: '' })
 let seq = 0
 const roundRoot = ref(null)   // null: not looked up yet; '': the volume has no folder for the pod's round; else its prefix (ADR-082)
 const roundMissing = computed(() => scope.value === 'round' && roundRoot.value === '')
-const VIEW_KEYS = ['ok', 'reason', 'keysMissing', 'runs', 'folders', 'info', 'capped', 'total', 'shownCount', 'note']
+const VIEW_KEYS = ['ok', 'reason', 'keysMissing', 'runs', 'folders', 'info', 'capped', 'total', 'shownCount', 'note', 'partialWhy']
 const snapOf = (a, prefix) => {
   const st = (a.sources || []).find((x) => x.id === 'volume-s3') || { ok: false, reason: '' }, runs = volumeAsRuns(a.runs)
-  return { ok: !!st.ok, reason: st.reason || '', keysMissing: !st.ok && /S3_ACCESS_KEY|S3 keys/.test(st.reason || ''), runs, folders: a.folders || [], info: a.folder_info || {}, capped: !!a.capped, total: a.total || 0, shownCount: runs.reduce((n, r) => n + r.files.length, 0), note: prefix === undefined ? a.start_note || '' : '', prefix: a.prefix || '' }
+  return { ok: !!st.ok, reason: st.reason || '', keysMissing: !st.ok && /S3_ACCESS_KEY|S3 keys/.test(st.reason || ''), runs, folders: a.folders || [], info: a.folder_info || {}, capped: !!a.capped, total: a.total || 0, shownCount: runs.reduce((n, r) => n + r.files.length, 0), note: prefix === undefined ? a.start_note || '' : '', partialWhy: a.partial ? a.partial_reason || 'The listing of this folder is not complete' : '', prefix: a.prefix || '' }
 }
 /** Two listings are kept while the window is open and swapped instantly: the one-folder listing (folderSnap, one per prefix in folderCache) and the whole tree (allSnap, `all: true`). `vol` is the one on screen. */
 const folderSnap = shallowRef(null), allSnap = shallowRef(null), folderCache = new Map()
@@ -387,7 +388,7 @@ async function loadVolume(prefix, fresh = false) {
       // no folder for the round: stay on This Round (it says so, over the volume's top level); the listing of every folder runs only when the person picks All Outputs
     }
     if (allMode.value) applyOk(sn); else showSnap(sn)
-  } catch (e) { if (mine === seq) { vol.ok = false; vol.failed = true; vol.runs = []; vol.folders = []; vol.reason = errorText(e); vol.restart = /no core call/i.test(vol.reason); vol.keysMissing = !vol.restart && /S3_ACCESS_KEY|S3 keys/.test(vol.reason) } } finally { if (mine === seq) { vol.loading = false; vol.loaded = true } }
+  } catch (e) { if (mine === seq) { vol.ok = false; vol.failed = true; vol.partialWhy = ''; vol.runs = []; vol.folders = []; vol.reason = errorText(e); vol.restart = /no core call/i.test(vol.reason); vol.keysMissing = !vol.restart && /S3_ACCESS_KEY|S3 keys/.test(vol.reason) } } finally { if (mine === seq) { vol.loading = false; vol.loaded = true } }
 }
 // All outputs (docs/ADR-051): the whole comfy-shared/output/ tree in ONE recursive listing (`all: true`, as a job when the core runs it as one: progress and Stop), whatever folder the pod's shot pre-selected.
 // Clicking All outputs always makes sure it is there: a fresh cached result is shown at once, a running listing is followed (never a second one), anything else (stopped, failed, timed out, older than 5 minutes) lists again.

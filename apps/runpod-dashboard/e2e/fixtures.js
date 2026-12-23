@@ -1132,7 +1132,7 @@ export async function mockApi(page, state) {
       const groups = new Map()
       for (const f of direct) { const dir = f.key.includes('/') ? f.key.slice(0, f.key.lastIndexOf('/')) : ''; (groups.get(dir) || groups.set(dir, []).get(dir)).push({ filename: f.key.split('/').pop(), subfolder: dir, type: 'output', bytes: f.bytes, modified: f.modified }) }
       const runs = [...groups].map(([dir, files]) => ({ prompt_id: `volume:${query.volume_id}:${dir || '.'}`, workflow: null, started_at: files.map((f) => f.modified).sort().pop() || null, files, source: 'volume-s3', folder: dir })).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))
-      return json({ sources: [{ id: 'volume-s3', name: 'Network volume (S3)', hint: '', ok: true, reason: '' }], runs, folders, prefix, capped: !!s3.capped, total: s3.total ?? direct.length, volume_id: query.volume_id || '', ...(s3.folderInfo ? { folder_info: s3.folderInfo } : {}), ...(note ? { start_note: note } : {}) })
+      return json({ sources: [{ id: 'volume-s3', name: 'Network volume (S3)', hint: '', ok: true, reason: '' }], runs, folders, prefix, capped: !!s3.capped, total: s3.total ?? direct.length, volume_id: query.volume_id || '', ...(s3.folderInfo ? { folder_info: s3.folderInfo } : {}), ...(note ? { start_note: note } : {}), ...(s3.partial ? { partial: true, partial_reason: s3.partial } : {}) })   // state.s3Outputs.partial: the folder's deep listing was cut short, with this reason
     }
     if (method === 'GET' && path === '/history/outputs/status') {
       const s3 = state.s3Outputs, l = state.allListing
