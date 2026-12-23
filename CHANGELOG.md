@@ -3,7 +3,7 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
-## Unreleased
+## v1.11.31 (2026-12-23)
 
 - **fix(outputs): a round with no folder on the volume no longer shows the whole project** (`outputsources.ts`, `outputsources.test.ts`). A pod whose round is named `canalv2/<round>` and whose folder was removed from the volume fell back to the folder its graphs write under, `output/canalv2`, and listed every other round's outputs (BincTemporal and the rest) as if they were the pod's. A project's own folder is not the round: the window now says the folder for the round does not exist on the volume.
 - **feat(outputs): the window looks for a missing round in Wasabi and opens it with a badge** (`PodOutputsModal.vue`, `en.json`, `outputs-volume.spec.js`). When the round's folder is not on the volume, the ready storages (Wasabi first) are asked for `<round>/` (their keys are the paths below `output/`). A copy is opened at once as the Source, with a badge naming the storage and a Back to the Volume button; browsing it is the existing storage view. The notice says so in every case: the folder does not exist on the volume, and it is in Wasabi (a button, once the window has opened it), or it is not in Wasabi either, or no storage is set up.
