@@ -3,11 +3,13 @@
 export const TYPES = ['graph', 'proxy', 'video', 'previews']
 export const STATUSES = ['running', 'done', 'failed', 'cancelled']
 export const SORTS = ['updated', 'created', 'progress']
+import { isPartial } from './runjobs.js'
 export const statusOf = (state) => (state === 'done' ? 'done' : state === 'failed' || state === 'error' ? 'failed' : state === 'cancelled' || state === 'stopped' ? 'cancelled' : 'running')
 /** `item`: { type: 'run' | 'preview' | 'render', job }; `facts`: { element, pod, percent } read by the caller from each kind's own helpers. */
 export function rowOf(item, facts) {
   const j = item.job
-  return { ...item, kind: item.type === 'run' ? 'graph' : item.type === 'preview' ? 'previews' : j.kind === 'review' ? 'video' : 'proxy', status: statusOf(j.state), element: facts.element || '', pod: facts.pod || '', percent: facts.percent ?? null, created: j.started_at || '', updated: j.finished_at || j.updated_at || j.started_at || '' }
+  return { ...item, kind: item.type === 'run' ? 'graph' : item.type === 'preview' ? 'previews' : j.kind === 'review' ? 'video' : 'proxy', status: item.type === 'run' && isPartial(j) ? 'failed' : statusOf(j.state),   // a run with a graph that failed is not a success, whatever the others did
+    element: facts.element || '', pod: facts.pod || '', percent: facts.percent ?? null, created: j.started_at || '', updated: j.finished_at || j.updated_at || j.started_at || '' }
 }
 /** Nothing picked in a group = everything of that group. */
 export const filterRows = (rows, f) => rows.filter((r) => (!f.types.length || f.types.includes(r.kind)) && (!f.statuses.length || f.statuses.includes(r.status)) && (!f.pod || r.pod === f.pod) && (!f.text || r.element.toLowerCase().includes(f.text.trim().toLowerCase())))

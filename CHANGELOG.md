@@ -3,6 +3,10 @@
 What is done, by day, newest first. Open work is in [`NEXT-STEPS.md`](./NEXT-STEPS.md);
 completed items move here. Commit hashes are on `develop`.
 
+## v1.11.32 (2026-12-23)
+
+- **fix(queue): the Generations pane no longer shows a green Done for a run with a failed graph** (`runflows.ts`, `runjobs.js`, `joblist.js`, `RunJobCard.vue`, `GenerationsPane.vue`, `en.json`, `runflows.test.ts`, `joblist.test.mjs`, `queue-render-jobs.spec.js`). A run with several graphs is `done` for the core when any of them ran, so one that failed beside one that worked read as a success. The run row now carries `ok`, `failed` and `total` and the reason (the failed graph's error, named by its element), and names the graph that failed. The compact list calls such a run Failed (red, and the Failed filter finds it); the card says `1 of 2 failed` in red with the reason; Dismiss Failed counts it. A run with every graph ok is still green Done.
+
 ## v1.11.31 (2026-12-23)
 
 - **fix(outputs): a round with no folder on the volume no longer shows the whole project** (`outputsources.ts`, `outputsources.test.ts`). A pod whose round is named `canalv2/<round>` and whose folder was removed from the volume fell back to the folder its graphs write under, `output/canalv2`, and listed every other round's outputs (BincTemporal and the rest) as if they were the pod's. A project's own folder is not the round: the window now says the folder for the round does not exist on the volume.

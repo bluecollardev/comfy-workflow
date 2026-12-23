@@ -171,17 +171,19 @@ export function progressOf(pg: RunProgress, cp: autochunk.Checkpoint, t0: number
 /** One line per render run for the Queue (Generations): the app's own runs (started through its window, its queue or its MCP endpoint) and those of another process (the tool server, a script) from the shared registry. */
 export interface RunJobRow {
   job_id: string; pod_id: string; pod_name: string; element: string; path: string; state: 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'; started_at: string; finished_at?: string
-  external: boolean; origin?: string; client?: string; frames_done?: number; frames_total?: number; chunk?: number; chunks?: number; rate_spf?: number; eta?: string; live?: jobsregistry.Live; error?: string; seconds?: number
+  external: boolean; origin?: string; client?: string; /** the graphs of the run: finished ok, failed, and all of them (a run with one failed graph is `done`; these say so) */ ok?: number; failed?: number; total?: number; frames_done?: number; frames_total?: number; chunk?: number; chunks?: number; rate_spf?: number; eta?: string; live?: jobsregistry.Live; error?: string; seconds?: number
 }
 export function jobsList(limit = 30): RunJobRow[] {
   const rows: RunJobRow[] = []
   const own = new Set<string>()
   for (const i of jobs.values()) {
     const j = i.job; own.add(j.id)
-    const run = j.results.find((x) => i.prog?.[x.path] && j.state === 'running' && x.stage !== undefined && !x.error && !x.files) ?? j.results.find((x) => i.prog?.[x.path]) ?? j.results[0]
+    const bad = j.results.filter((x) => x.state === 'failed')
+    const run = (j.state !== 'running' && bad[0]) || (j.results.find((x) => i.prog?.[x.path] && j.state === 'running' && x.stage !== undefined && !x.error && !x.files) ?? j.results.find((x) => i.prog?.[x.path]) ?? j.results[0])   // a finished run with a failed graph is named by the graph that failed
+    const why = j.error ?? (bad[0]?.error ? `${elementOf(bad[0].path)}: ${bad[0].error}${bad.length > 1 ? ` (and ${bad.length - 1} more failed)` : ''}` : '')
     const pg = run ? i.prog?.[run.path] : undefined
-    rows.push({ job_id: j.id, pod_id: j.pod_id, pod_name: j.pod_name, element: pg?.element ?? (run ? elementOf(run.path) : ''), path: run?.path ?? '', state: j.state, started_at: j.started_at, ...(j.finished_at ? { finished_at: j.finished_at } : {}), external: false,
-      ...(pg ? { frames_done: pg.frames_done, frames_total: pg.frames_total, chunk: pg.chunk, chunks: pg.chunks, ...(pg.rate_spf !== undefined ? { rate_spf: pg.rate_spf } : {}), ...(pg.eta ? { eta: pg.eta } : {}), ...(pg.live ? { live: pg.live } : {}) } : {}), ...(j.error ? { error: j.error } : {}), ...(run?.seconds ? { seconds: run.seconds } : {}) })
+    rows.push({ job_id: j.id, pod_id: j.pod_id, pod_name: j.pod_name, element: pg?.element ?? (run ? elementOf(run.path) : ''), path: run?.path ?? '', state: j.state, started_at: j.started_at, ...(j.finished_at ? { finished_at: j.finished_at } : {}), external: false, ok: j.ok, failed: j.failed, total: j.results.length,
+      ...(pg ? { frames_done: pg.frames_done, frames_total: pg.frames_total, chunk: pg.chunk, chunks: pg.chunks, ...(pg.rate_spf !== undefined ? { rate_spf: pg.rate_spf } : {}), ...(pg.eta ? { eta: pg.eta } : {}), ...(pg.live ? { live: pg.live } : {}) } : {}), ...(why ? { error: why } : {}), ...(run?.seconds ? { seconds: run.seconds } : {}) })
   }
   for (const x of jobsregistry.externals('render')) {
     if (!x.label.startsWith('chunked run') || own.has(x.id)) continue

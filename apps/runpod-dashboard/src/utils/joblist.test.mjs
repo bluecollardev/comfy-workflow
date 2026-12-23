@@ -9,6 +9,12 @@ const rows = [
   row('render', { job_id: 'c', state: 'failed', started_at: '2026-12-03T10:00:00Z' }, { element: 'archival-083', pod: 'p1' }),
   row('preview', { job_id: 'd', state: 'cancelled', started_at: '2026-11-30T10:00:00Z' }, { element: 'Thumbnails', pod: 'p2', percent: 10 }),
 ]
+test('a run that is done but had a graph fail is failed, in the list and its Failed filter; an all-ok run stays done', () => {
+  const part = row('run', { job_id: 'p', state: 'done', ok: 1, failed: 1, total: 2, started_at: '2026-12-04T10:00:00Z' }, { element: 'cgi-050' }), good = row('run', { job_id: 'g', state: 'done', ok: 2, failed: 0, total: 2, started_at: '2026-12-04T11:00:00Z' }, { element: 'cgi-051' })
+  assert.equal(part.status, 'failed'); assert.equal(good.status, 'done')
+  assert.deepEqual(filterRows([part, good], { types: [], statuses: ['failed'], pod: '', text: '' }).map((r) => r.key), ['p'])
+  assert.equal(row('render', { job_id: 'r', state: 'done', failed: 1 }).status, 'done')   // only a graph run carries these counts
+})
 const none = { types: [], statuses: [], pod: '', text: '' }
 const ids = (l) => l.map((r) => r.key).join('')
 

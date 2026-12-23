@@ -5,7 +5,7 @@
       <span class="text-body-secondary" data-testid="queue-runjob-pod" :title="j.pod_id">{{ podLabel(j) }}</span>
       <span v-if="cardOf(j)" class="badge text-bg-dark fw-normal" data-testid="queue-runjob-card">{{ cardOf(j) }}</span>
       <span v-if="j.external" class="badge text-bg-secondary fw-normal" :title="$t('queue.run.externalTip')" data-testid="queue-runjob-external">{{ j.client || $t('queue.run.external') }}</span>
-      <span class="badge" :class="chip(j)" data-testid="queue-runjob-state">{{ j.state }}</span>
+      <span class="badge" :class="chip(j)" data-testid="queue-runjob-state" :data-partial="isPartial(j) ? 'true' : 'false'">{{ isPartial(j) ? $t('queue.run.partial', { failed: j.failed, total: j.total }) : j.state }}</span>
       <span class="ms-auto d-inline-flex align-items-center gap-2">
         <BButton v-if="j.pod_id && !j.external" size="sm" variant="outline-light" data-testid="queue-runjob-open" @click="openRun(j)">{{ $t('queue.run.viewLogs') }}</BButton>
         <BButton v-if="j.state === 'running'" size="sm" variant="outline-warning" data-testid="queue-runjob-cancel" @click="cancel(j)"><i class="fa-solid fa-stop me-1"></i>{{ $t('queue.cancel') }}</BButton>
@@ -34,7 +34,7 @@ import { useUiStore } from '../stores/ui'
 import { useConfirmStore } from '../stores/confirm'
 import { usePodsStore } from '../stores/pods'
 import { gpuLine } from '../utils/podcard'
-import { podLabel, framesText, genLine, percentOf, rateText, etaText, liveState } from '../utils/runjobs'
+import { podLabel, framesText, genLine, percentOf, rateText, etaText, liveState, isPartial } from '../utils/runjobs'
 import { whenText } from '../utils/when'
 import { t } from '../i18n'
 
@@ -43,7 +43,7 @@ const runjobs = useRunJobsStore(), ui = useUiStore(), confirm = useConfirmStore(
 /** The card the run's pod has, as the pod card says it: `RTX PRO 6000 x2 · 192 GB VRAM`; empty when the pod is not in the list (deleted, or someone else's). */
 const cardOf = (j) => { const p = (podsStore.pods || []).find((x) => x.id === j.pod_id); if (!p?.gpu) return ''; const g = gpuLine(p); return `${g.name} · ${g.vram}` }
 const when = (at) => whenText(at)
-const chip = (j) => (j.state === 'running' ? 'text-bg-primary' : j.state === 'done' ? 'text-bg-success' : j.state === 'cancelled' ? 'text-bg-secondary' : 'text-bg-danger')
+const chip = (j) => (j.state === 'running' ? 'text-bg-primary' : isPartial(j) ? 'text-bg-danger' : j.state === 'done' ? 'text-bg-success' : j.state === 'cancelled' ? 'text-bg-secondary' : 'text-bg-danger')
 const openRun = (j) => { ui.podLogsFor = { pod_id: j.pod_id } }   // the pod's Logs window: RunPod's stream of ComfyUI's output, which answers while the pod is busy (the Run Workflows window reads ComfyUI's own log endpoint and times out then)
 async function cancel(j) {
   if (!(await confirm.ask(t('queue.run.confirmCancel', { element: j.element, pod: podLabel(j) }), { okLabel: t('queue.cancel') }))) return
