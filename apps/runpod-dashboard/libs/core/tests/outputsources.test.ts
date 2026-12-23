@@ -88,6 +88,18 @@ describe('volume-s3 source', () => {
     const l = await outputsources.volumeS3.list({ volume_id: VOL, round: 'nf-v030-production_20261207', shot: 'All Shots' }, { aws: cp, fresh: true })
     expect(l.prefix).toBe('nf-v030-production'); expect(l.start_note).toMatch(/pod's round writes/); expect(l.runs[0].files[0].filename).toBe('135308.dpx')
   })
+  it('a round named <project>/<round> whose folder is gone has no folder here: the project folder its graphs write under is not the round (the window then looks in a storage)', async () => {
+    const graph = '{"w":"/workspace/comfy-shared/output/canalv2/BincGone_v052a/archival-093/B/LEFT"}'
+    TREE['comfy-shared/workflows/canalv2/BincGone_v052a/archival-093__b_c7/archival-093__b_c7__BincGone_v052a.json'] = [10, '2026-12-17 10:00:00']
+    TREE[`${O}/canalv2/BincTemporal_v005_Delta_1222/cgi-042/x/f.dpx`] = [10, '2026-12-22 10:00:00']   // another round's outputs under the same project
+    const cp: podpull.AwsRunner = async (args, ...rest) => (args[1] === 'cp' ? { code: 0, stdout: graph, stderr: '' } : aws(args, ...rest))
+    const gone = await outputsources.volumeS3.list({ volume_id: VOL, round: 'canalv2/BincGone_v052a', shot: 'All Shots' }, { aws: cp, fresh: true })
+    expect(gone.prefix).toBe(''); expect(gone.start_note).toMatch(/No output folder for the round canalv2\/BincGone_v052a/); expect(gone.start_note).not.toMatch(/pod's round/)
+    expect(gone.runs.some((r) => /Delta_1222/.test(r.folder ?? ''))).toBe(false)   // nothing of the other round is listed
+    TREE[`${O}/canalv2/BincGone_v052a/archival-093/B/LEFT/a.0001.dpx`] = [10, '2026-12-17 11:00:00']
+    const back = await outputsources.volumeS3.list({ volume_id: VOL, round: 'canalv2/BincGone_v052a', shot: 'All Shots' }, { aws: cp, fresh: true })
+    expect(back.prefix).toBe('canalv2/BincGone_v052a'); expect(back.start_note).toMatch(/pod's round/)   // its own folder is found as before
+  })
   it('starts in output/*/<shot>/ when the pod has a shot, else the root', async () => {
     const l = await outputsources.volumeS3.list({ volume_id: VOL, shot: 'archival-084' }, opts())
     expect(l.prefix).toBe('proxy_v004/archival-084'); expect(l.runs[0].folder).toBe('proxy_v004/archival-084/x')

@@ -145,7 +145,8 @@ export async function startPrefix(volumeId: string, ctx: OutputCtx, opts: ListOp
   if (hasRound) {
     // no folder is named after the round: ask the output adapter where the round's graphs write (ADR-089)
     const found = await writtenFolder(volumeId, round, opts).catch(() => null)
-    if (found) {
+    // a project's own folder (output/canalv2) is where all its rounds write, not this round's outputs: a round named `<project>/<round>` whose folder is gone has none here (the window then looks for its copy in a storage)
+    if (found && !(project && !found.folder.includes('/'))) {
       if (hasShot) {
         const inner = (await volumeround.listPrefix(volumeId, `${OUTPUT_ROOT}/${found.folder}`, { recursive: false }, opts)).map((k) => k.key)
         if (inner.includes(`${OUTPUT_ROOT}/${found.folder}/${shot}/`)) return { prefix: `${found.folder}/${shot}`, note: `Started in ${found.folder}/${shot}, where the pod's round writes (${found.adapter}).` }
