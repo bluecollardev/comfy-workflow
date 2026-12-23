@@ -238,6 +238,9 @@ describe('running', () => {
     const j = await finish(j0.id)
     expect(j.results.map((r) => r.state)).toEqual(['done', 'failed']); expect(j).toMatchObject({ ok: 1, failed: 1, state: 'done' })
     expect(j.results[1].error).toBe('boom (node 4, KSampler)')
+    // the Queue's row for a run with one failed graph: `done` (the other ran) but it says what failed, and names the graph that failed
+    const row = runflows.jobsList().find((r) => r.job_id === j.id)!
+    expect(row).toMatchObject({ state: 'done', ok: 1, failed: 1, total: 2, path: 'rounds/r/b.json' }); expect(row.error).toBe('b: boom (node 4, KSampler)')
     expect(c.calls.queued).toHaveLength(2); expect((c.calls.queued[0] as { prompt: unknown }).prompt).toEqual(API)
     expect((c.calls.queued[0] as { extra_data: { pod_manager: { workflow: string } } }).extra_data.pod_manager.workflow).toMatch(/\.json$/)   // each prompt is tagged with the workflow it came from: ComfyUI keeps it in its history
     const ev = history.list({ kind: 'job' }).filter((e) => e.kind === 'job' && e.job === 'run')

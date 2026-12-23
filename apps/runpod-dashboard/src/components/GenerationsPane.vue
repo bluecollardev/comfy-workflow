@@ -147,7 +147,7 @@ import RunJobCard from './RunJobCard.vue'
 import PreviewJobCard from './PreviewJobCard.vue'
 import { useRunJobsStore } from '../stores/runjobs'
 import { usePreviewJobsStore } from '../stores/previewjobs'
-import { selectRows, podLabel as runPod, percentOf as runPercent } from '../utils/runjobs'
+import { selectRows, podLabel as runPod, percentOf as runPercent, isPartial } from '../utils/runjobs'
 import { rowKind, percentOf as previewPercent, podName } from '../utils/previewjobs'
 import { TYPES, STATUSES, SORTS, rowOf, filterRows, sortRows } from '../utils/joblist'
 import JobRow from './JobRow.vue'
@@ -203,7 +203,7 @@ async function retryJob(j) { retrying.value = j.job_id; retryError.value = ''; r
 const failedJobs = computed(() => finishedJobs.value.filter((j) => j.state === 'failed' || j.state === 'cancelled' || j.error))
 // Graph runs are dismissed too, all of them and not only the newest the list shows: otherwise older ones take their place
 const finishedRuns = computed(() => (runjobs.old ? [] : runjobs.listed.filter((j) => j.job_id && j.state !== 'running')))
-const failedRuns = computed(() => finishedRuns.value.filter((j) => j.state !== 'done'))
+const failedRuns = computed(() => finishedRuns.value.filter((j) => j.state !== 'done' || isPartial(j)))
 function dismissFailed() { failedJobs.value.forEach((j) => renders.dismiss(j.job_id)); runjobs.dismiss(failedRuns.value.map((j) => j.job_id)) }
 function dismissAllFinished() { finishedJobs.value.forEach((j) => renders.dismiss(j.job_id)); runjobs.dismiss(finishedRuns.value.map((j) => j.job_id)) }
 // The failed previews of the batch: open when the batch has just ended with failures, paged (5, 10 or 25; a new size starts at page 1)

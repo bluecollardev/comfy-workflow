@@ -131,3 +131,37 @@ test('failed graph runs are dismissed one by one or all at once, older ones do n
   await expect(rows).toHaveCount(1)
   await expect(rows).toContainText('nf-99 v030')
 })
+
+// A run with a graph that failed is `done` for the core (the others ran), but it is not a success: the row says how many failed, in red, with why (it was a green "done").
+test('a finished run with a failed graph is red with "1 of 2 failed" and the reason; an all-ok run stays green; Dismiss Failed counts it', async ({ page, api }) => {
+  api.state.runJobs = [
+    { job_id: 'run-part-1', pod_id: 'so7icc2vb2j80o', pod_name: 'ComfyUI-v008-ram-test', element: 'cgi-050 left', state: 'done', ok: 1, failed: 1, total: 2, error: 'cgi-050 left: boom (node 4, KSampler)', started_at: '2026-11-21T09:00:00.000Z', finished_at: '2026-11-21T09:50:00.000Z', external: false, path: 'p' },
+    { job_id: 'run-ok-1', pod_id: 'so7icc2vb2j80o', pod_name: 'ComfyUI-v008-ram-test', element: 'cgi-072 backhalf-b', state: 'done', ok: 2, failed: 0, total: 2, started_at: '2026-11-21T08:00:00.000Z', finished_at: '2026-11-21T08:50:00.000Z', external: false, path: 'p' },
+  ]
+  await page.goto('/')
+  await queueTab(page, 'generations')
+  const rows = page.getByTestId('queue-modal').getByTestId('queue-generations').getByTestId('queue-runjob')
+  const bad = rows.filter({ hasText: 'cgi-050 left' }), ok = rows.filter({ hasText: 'cgi-072 backhalf-b' })
+  await expect(bad.getByTestId('queue-runjob-state')).toHaveText('1 of 2 failed')
+  await expect(bad.getByTestId('queue-runjob-state')).toHaveAttribute('data-partial', 'true')
+  await expect(bad.getByTestId('queue-runjob-state')).toHaveClass(/text-bg-danger/)
+  await expect(bad.getByTestId('queue-runjob-error')).toHaveText('cgi-050 left: boom (node 4, KSampler)')
+  await expect(ok.getByTestId('queue-runjob-state')).toHaveText('done')
+  await expect(ok.getByTestId('queue-runjob-state')).toHaveClass(/text-bg-success/)
+  await expect(page.getByTestId('generations-dismiss-failed')).toContainText('1')
+})
+test('the compact list (the default in the app) calls a run with a failed graph Failed, red, and the Failed filter finds it; an all-ok run is Done', async ({ page, api }) => {
+  api.state.runJobs = [
+    { job_id: 'run-part-1', pod_id: 'so7icc2vb2j80o', pod_name: 'ComfyUI-v008-ram-test', element: 'cgi-050 left', state: 'done', ok: 1, failed: 1, total: 2, error: 'cgi-050 left: boom (node 4, KSampler)', started_at: '2026-11-21T09:00:00.000Z', finished_at: '2026-11-21T09:50:00.000Z', external: false, path: 'p' },
+    { job_id: 'run-ok-1', pod_id: 'so7icc2vb2j80o', pod_name: 'ComfyUI-v008-ram-test', element: 'cgi-072 backhalf-b', state: 'done', ok: 2, failed: 0, total: 2, started_at: '2026-11-21T08:00:00.000Z', finished_at: '2026-11-21T08:50:00.000Z', external: false, path: 'p' },
+  ]
+  await page.addInitScript(() => localStorage.setItem('queue.compact', '1'))
+  await page.goto('/')
+  await queueTab(page, 'generations')
+  const q = page.getByTestId('queue-modal'), rows = q.getByTestId('job-row')
+  const bad = rows.filter({ hasText: 'cgi-050 left' }), ok = rows.filter({ hasText: 'cgi-072 backhalf-b' })
+  await expect(bad.getByTestId('job-row-status')).toHaveText('Failed'); await expect(bad).toHaveAttribute('data-status', 'failed')
+  await expect(ok.getByTestId('job-row-status')).toHaveText('Done'); await expect(ok).toHaveAttribute('data-status', 'done')
+  await q.getByTestId('generations-status-failed').click(); await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('cgi-050 left')
+})

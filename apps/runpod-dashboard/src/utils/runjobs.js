@@ -2,6 +2,8 @@
 
 import { whenShort } from './when.js'
 export const isRunning = (j) => j?.state === 'running'
+/** A run that finished with some graphs failed: the run is `done` (the others ran), but it is not a success. */
+export const isPartial = (j) => j?.state === 'done' && j?.failed > 0
 export const isFinished = (j) => ['done', 'failed', 'cancelled', 'interrupted'].includes(j?.state)
 
 /** The pod the run is on: its name, else its id. */
